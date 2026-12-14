@@ -9,6 +9,14 @@ In air-gapped Windows environments where operators must modify code and rebuild 
 - **No vendor directory or offline package cache** required (`go.mod` has 0 external dependencies)
 - **Single Go installer** is enough to edit, test, and rebuild `dok3search.exe`
 
+## Feature Parity
+
+- **Search & Analysis**: Lock-free `atomic.Pointer[Snapshot]` BM25 inverted index, delta-varint disk segments with CRC32, Korean lexicon/compound/particle DP + `DKKODIC\0` v1 (`--compile-kodic`) + `DOK3_USER_DICT_PATH`, chosung, char n-grams, synonyms, 128-dim FNV-1a hash embeddings (`hybrid` / `semantic` modes), ACL-first filtering, `matched_section_id`.
+- **Parsers (Pure Go, Zero External Deps)**: Markdown, PlainText, HTML, DOCX, PDF (`FlateDecode`, `Tj`/`TJ`, UTF-16BE, `ToUnicode` CMap), HWPX (`archive/zip` + `encoding/xml`), and Code symbols (Rust, Go, Java, JSP, JS/TS/TSX, Python, SQL).
+- **Agent Protocols**: MCP 7 tools (`--mcp-stdio` & `POST/GET /mcp` with `DOK3_MCP_AUTH_TOKENS` Bearer auth), ACP (`--acp-stdio` & `POST /acp`), A2A (`/.well-known/agent.json`, `POST /a2a`), `/llms.txt`.
+- **Connectors & Operations**: Read-only SQL guard, pure-Go PostgreSQL v3 & MySQL HandshakeV10 wire drivers, SQLite/Oracle adapters, Git/SVN connectors, durable `sources.json`/`index_jobs.json`/`source_cursors.json`/`scan_state.json`, incremental mtime+size directory scan, Blue-Green generations/rollback/recovery, offline LLM classifier (`DOK3_CLASSIFIER_ENDPOINT`, loopback/RFC1918 only), default manual & `DOK3_DESIGN_DIR` seed mode.
+- **Air-Gap Windows Operations**: Pure `cmd.exe` scripts (`deploy/windows/*.cmd`) and native Windows SCM service (`--windows-service` via `advapi32.dll`, no NSSM required).
+
 ## Quick Start (Windows `cmd.exe` or Unix)
 
 ```bat

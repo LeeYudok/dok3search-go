@@ -11,9 +11,12 @@ Machine-readable metadata lives in `AGENTS.yaml`. Keep `AGENTS.md` and `AGENTS.y
 - Architecture layers (enforced by `scripts/go/rulecheck`):
   - `internal/domain`: pure stdlib only (no `os`, no `net/http`, no other internal packages).
   - `internal/analyzer`, `internal/index`, `internal/storage`, `internal/indexmgr`, `internal/search`: core engine (no `net/http`; `archive/zip` & `encoding/xml` confined to `internal/parser`).
-  - `internal/parser`: format parsers (`archive/zip`, `encoding/xml` allowed here only; no `net/http`).
+  - `internal/parser`: format parsers (`md`, `txt`, `html`, `docx`, `pdf`, `hwpx`, code symbols; `archive/zip`, `encoding/xml`, `compress/zlib` allowed here only; no `net/http`).
+  - `internal/connectors`: read-only SQL guard, 5-dialect relational adapters (pure-Go PostgreSQL v3 & MySQL HandshakeV10 wire drivers, SQLite CLI), Git & SVN connectors.
+  - `internal/classifier`: offline OpenAI-compatible LLM classifier with strict `http://` loopback/RFC1918 SSRF guard.
+  - `internal/agent`: MCP (`--mcp-stdio`, `POST/GET /mcp`), ACP (`--acp-stdio`, `POST /acp`), A2A (`/.well-known/agent.json`, `POST /a2a`), and `/llms.txt`.
   - `internal/auth`, `internal/api`: HTTP adapter layer (`net/http`, `compress/gzip` allowed; routes through `internal/search`).
-  - `cmd/`, `scripts/`: CLI and verification tools.
+  - `cmd/`, `scripts/`: CLI (`--windows-service`, `--mcp-stdio`, `--acp-stdio`, `--compile-kodic`) and verification tools.
 - Forbidden in `internal/` non-test files: `any` in type positions, `interface{}`, `panic(...)`, `func init()`.
 - Empty slices in JSON DTOs must serialize as `[]` (never `null`).
 - Windows-safe atomic file replacement: always `Sync()` then `Close()` before `os.Rename()`, with retry on `os.ErrPermission`.
