@@ -1,0 +1,1 @@
+@rules zero_external_deps layer_imports no_any_type no_panic_internal no_init_internal
