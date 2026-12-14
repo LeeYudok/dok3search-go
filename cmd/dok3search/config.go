@@ -28,6 +28,7 @@ type ServerConfig struct {
 	SynonymsPath         string
 	FastStartup          bool
 	Auth                 auth.Config
+	MCPAuth              auth.Config
 }
 
 // LoadConfigFromEnv loads and validates ServerConfig from environment variables.
@@ -90,6 +91,10 @@ func LoadConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
 	)
 	if err != nil {
 		return ServerConfig{}, err
+	}
+	cfg.MCPAuth, err = auth.ParseConfig("bearer", "", "", getenv("DOK3_MCP_AUTH_TOKENS"))
+	if err != nil {
+		return ServerConfig{}, fmt.Errorf("DOK3_MCP_AUTH_TOKENS: %w", err)
 	}
 
 	if err := cfg.Validate(); err != nil {

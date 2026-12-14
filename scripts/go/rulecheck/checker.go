@@ -251,10 +251,13 @@ func classifyArea(rel string) string {
 		strings.HasPrefix(rel, "internal/index/"),
 		strings.HasPrefix(rel, "internal/storage/"),
 		strings.HasPrefix(rel, "internal/indexmgr/"),
-		strings.HasPrefix(rel, "internal/search/"):
+		strings.HasPrefix(rel, "internal/search/"),
+		strings.HasPrefix(rel, "internal/connectors/"):
 		return "core"
 	case strings.HasPrefix(rel, "internal/auth/"),
-		strings.HasPrefix(rel, "internal/api/"):
+		strings.HasPrefix(rel, "internal/api/"),
+		strings.HasPrefix(rel, "internal/agent/"),
+		strings.HasPrefix(rel, "internal/classifier/"):
 		return "adapter"
 	case strings.HasPrefix(rel, "cmd/"),
 		strings.HasPrefix(rel, "scripts/"):

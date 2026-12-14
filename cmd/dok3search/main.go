@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/LeeYudok/dok3search-go/internal/agent"
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
 	"github.com/LeeYudok/dok3search-go/internal/api"
 	"github.com/LeeYudok/dok3search-go/internal/domain"
@@ -22,8 +23,10 @@ import (
 )
 
 func main() {
+	cliMode := "http"
 	if len(os.Args) > 1 {
-		if os.Args[1] == "--compile-kodic" {
+		switch os.Args[1] {
+		case "--compile-kodic":
 			if len(os.Args) != 4 {
 				fmt.Fprintln(os.Stderr, "usage: dok3search --compile-kodic <mecab-ko-dic-src-dir> <out-bin>")
 				os.Exit(2)
@@ -33,9 +36,22 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "--mcp-stdio":
+			if len(os.Args) != 2 {
+				fmt.Fprintln(os.Stderr, "--mcp-stdio cannot be combined with other arguments")
+				os.Exit(2)
+			}
+			cliMode = "mcp-stdio"
+		case "--acp-stdio":
+			if len(os.Args) != 2 {
+				fmt.Fprintln(os.Stderr, "--acp-stdio cannot be combined with other arguments")
+				os.Exit(2)
+			}
+			cliMode = "acp-stdio"
+		default:
+			fmt.Fprintf(os.Stderr, "unknown argument: %s\n", os.Args[1])
+			os.Exit(2)
 		}
-		fmt.Fprintf(os.Stderr, "unknown argument: %s\n", os.Args[1])
-		os.Exit(2)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -46,10 +62,70 @@ func main() {
 		fmt.Fprintf(os.Stderr, "dok3search config error: %v\n", err)
 		os.Exit(1)
 	}
+	if cliMode == "mcp-stdio" || cliMode == "acp-stdio" {
+		if err := runStdioAgent(cliMode, cfg); err != nil {
+			fmt.Fprintf(os.Stderr, "dok3search %s error: %v\n", cliMode, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := runServer(ctx, cfg, nil); err != nil {
 		fmt.Fprintf(os.Stderr, "dok3search server error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func runStdioAgent(cliMode string, cfg ServerConfig) error {
+	eng, err := buildAnalyzerEngine(cfg)
+	if err != nil {
+		return err
+	}
+	reg := parser.NewRegistry()
+	var st *storage.Store
+	var idx *index.Index
+	var mgr *indexmgr.Manager
+	var mode string
+	if cfg.DataDir != "" {
+		mode = "pure-go-persistent"
+		st, err = storage.OpenFileStore(cfg.DataDir)
+		if err != nil {
+			return err
+		}
+		var recovered bool
+		mgr, recovered, err = indexmgr.OpenManager(cfg.DataDir, eng, st)
+		if err != nil {
+			return err
+		}
+		idx = mgr.Index()
+		svc := search.NewService(idx, st)
+		if cfg.SourceDir != "" && !recovered {
+			rt := newAdminRuntime(svc, mgr, reg, cfg.SourceDir, 0)
+			if _, err := rt.SyncAll("startup", domain.IndexJobFull); err != nil {
+				return err
+			}
+		}
+		return serveStdioProtocol(cliMode, svc, mode)
+	}
+	mode = "pure-go-memory"
+	st = storage.NewInMemoryStore(nil)
+	idx = index.NewInMemory("gen-memory-000001", eng)
+	svc := search.NewService(idx, st)
+	if cfg.SourceDir != "" {
+		rt := newAdminRuntime(svc, nil, reg, cfg.SourceDir, 0)
+		if _, err := rt.SyncAll("startup", domain.IndexJobFull); err != nil {
+			return err
+		}
+	}
+	return serveStdioProtocol(cliMode, svc, mode)
+}
+
+func serveStdioProtocol(cliMode string, svc *search.Service, mode string) error {
+	if cliMode == "mcp-stdio" {
+		fmt.Fprintf(os.Stderr, "dok3search MCP stdio ready (docs=%d, mode=%s)\n", svc.Index().DocCount(), mode)
+		return agent.NewMCPServer(svc, domain.AnonymousPublic()).ServeReaderWriter(os.Stdin, os.Stdout)
+	}
+	fmt.Fprintf(os.Stderr, "dok3search ACP stdio ready (docs=%d, mode=%s)\n", svc.Index().DocCount(), mode)
+	return agent.NewACPAdapter(svc).ServeIO(domain.AnonymousPublic(), os.Stdin, os.Stdout)
 }
 
 func runCompileKodic(srcDir, outBin string) error {
@@ -158,6 +234,13 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 		Auth:             cfg.Auth,
 		StaticDir:        staticDir,
 		Admin:            adminPorts,
+		ExtraRoutes: func(mux *http.ServeMux) {
+			agent.MountRoutes(mux, agent.HTTPConfig{
+				Search:    svc,
+				Mode:      mode,
+				MCPTokens: cfg.MCPAuth,
+			})
+		},
 	})
 
 	addr := fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port)

@@ -44,6 +44,7 @@ type Config struct {
 	Auth             auth.Config
 	StaticDir        string
 	Admin            AdminPorts
+	ExtraRoutes      func(mux *http.ServeMux)
 }
 
 // NewHandler constructs the complete dok3search-compatible HTTP handler.
@@ -88,6 +89,9 @@ func NewHandler(cfg Config) http.Handler {
 
 	mux.HandleFunc("/api", s.handleAPINotFound)
 	mux.HandleFunc("/api/", s.handleAPINotFound)
+	if cfg.ExtraRoutes != nil {
+		cfg.ExtraRoutes(mux)
+	}
 	mux.HandleFunc("/", s.handleSPAFallback)
 
 	return s.wrapMiddleware(mux)
