@@ -1,0 +1,155 @@
+package main
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/LeeYudok/dok3search-go/internal/analyzer"
+	"github.com/LeeYudok/dok3search-go/internal/auth"
+)
+
+// ServerConfig holds runtime configuration loaded from DOK3_* environment variables.
+type ServerConfig struct {
+	Bind                 string
+	Port                 int
+	SourceDir            string
+	DataDir              string
+	StaticDir            string
+	DesignDir            string
+	RefreshIntervalSecs  uint64
+	EnableAdmin          bool
+	AllowNonLoopbackBind bool
+	AnalyzerProfile      analyzer.Profile
+	DictPath             string
+	UserDictPath         string
+	SynonymsPath         string
+	FastStartup          bool
+	Auth                 auth.Config
+}
+
+// LoadConfigFromEnv loads and validates ServerConfig from environment variables.
+func LoadConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
+	cfg := ServerConfig{
+		Bind:            strings.TrimSpace(getenv("DOK3_BIND")),
+		Port:            8080,
+		SourceDir:       strings.TrimSpace(getenv("DOK3_SOURCE_DIR")),
+		DataDir:         strings.TrimSpace(getenv("DOK3_DATA_DIR")),
+		StaticDir:       strings.TrimSpace(getenv("DOK3_STATIC_DIR")),
+		DesignDir:       strings.TrimSpace(getenv("DOK3_DESIGN_DIR")),
+		DictPath:        strings.TrimSpace(getenv("DOK3_DICT_PATH")),
+		UserDictPath:    strings.TrimSpace(getenv("DOK3_USER_DICT_PATH")),
+		SynonymsPath:    strings.TrimSpace(getenv("DOK3_SYNONYMS_PATH")),
+		FastStartup:     true,
+		AnalyzerProfile: analyzer.ProfileBuiltin,
+	}
+	if cfg.Bind == "" {
+		cfg.Bind = "127.0.0.1"
+	}
+	if rawPort := strings.TrimSpace(getenv("DOK3_PORT")); rawPort != "" {
+		p, err := strconv.Atoi(rawPort)
+		if err != nil || p <= 0 || p > 65535 {
+			return ServerConfig{}, fmt.Errorf("invalid DOK3_PORT %q", rawPort)
+		}
+		cfg.Port = p
+	}
+	if rawRef := strings.TrimSpace(getenv("DOK3_REFRESH_INTERVAL_SECS")); rawRef != "" {
+		v, err := strconv.ParseUint(rawRef, 10, 64)
+		if err != nil || v == 0 {
+			return ServerConfig{}, fmt.Errorf("invalid DOK3_REFRESH_INTERVAL_SECS %q", rawRef)
+		}
+		cfg.RefreshIntervalSecs = v
+	}
+
+	var err error
+	if cfg.EnableAdmin, err = parseStrictBool(getenv("DOK3_ENABLE_ADMIN"), false); err != nil {
+		return ServerConfig{}, fmt.Errorf("DOK3_ENABLE_ADMIN: %w", err)
+	}
+	if cfg.AllowNonLoopbackBind, err = parseStrictBool(getenv("DOK3_ALLOW_NON_LOOPBACK_BIND"), false); err != nil {
+		return ServerConfig{}, fmt.Errorf("DOK3_ALLOW_NON_LOOPBACK_BIND: %w", err)
+	}
+	if cfg.FastStartup, err = parseStrictBool(getenv("DOK3_FAST_STARTUP"), true); err != nil {
+		return ServerConfig{}, fmt.Errorf("DOK3_FAST_STARTUP: %w", err)
+	}
+
+	rawProfile := strings.TrimSpace(getenv("DOK3_ANALYZER_PROFILE"))
+	if rawProfile == "" && cfg.DictPath != "" {
+		rawProfile = string(analyzer.ProfileNoriMixed)
+	}
+	if cfg.AnalyzerProfile, err = analyzer.ParseProfile(rawProfile); err != nil {
+		return ServerConfig{}, fmt.Errorf("DOK3_ANALYZER_PROFILE: %w", err)
+	}
+
+	cfg.Auth, err = auth.ParseConfig(
+		getenv("DOK3_AUTH_MODE"),
+		getenv("DOK3_AUTH_USER_HEADER"),
+		getenv("DOK3_AUTH_GROUPS_HEADER"),
+		getenv("DOK3_AUTH_TOKENS"),
+	)
+	if err != nil {
+		return ServerConfig{}, err
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return ServerConfig{}, err
+	}
+	return cfg, nil
+}
+
+// Validate enforces bind and mode invariants matching dok3search.
+func (c ServerConfig) Validate() error {
+	if c.EnableAdmin {
+		if err := validateIPv4Loopback(c.Bind, "DOK3_ENABLE_ADMIN"); err != nil {
+			return err
+		}
+	}
+	if c.RefreshIntervalSecs > 0 && (c.SourceDir == "" || c.DataDir == "") {
+		return fmt.Errorf("DOK3_REFRESH_INTERVAL_SECS requires both DOK3_SOURCE_DIR and DOK3_DATA_DIR")
+	}
+	if c.DataDir != "" && c.SourceDir == "" {
+		return fmt.Errorf("DOK3_DATA_DIR requires DOK3_SOURCE_DIR")
+	}
+	if c.SourceDir != "" && !c.AllowNonLoopbackBind {
+		if err := validateIPv4Loopback(c.Bind, "DOK3_SOURCE_DIR"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateIPv4Loopback(bind, feature string) error {
+	ip := net.ParseIP(bind)
+	if ip == nil || ip.To4() == nil || !ip.IsLoopback() {
+		return fmt.Errorf("%s requires an IPv4 loopback DOK3_BIND (got %q)", feature, bind)
+	}
+	return nil
+}
+
+func parseStrictBool(raw string, defaultVal bool) (bool, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return defaultVal, nil
+	}
+	switch trimmed {
+	case "true", "1":
+		return true, nil
+	case "false", "0":
+		return false, nil
+	default:
+		return false, fmt.Errorf("expected true/false/1/0, got %q", raw)
+	}
+}
+
+func resolveStaticDir(configured string) string {
+	if configured != "" {
+		return configured
+	}
+	for _, cand := range []string{"frontend/dist", "../dok3search/frontend/dist"} {
+		if st, err := os.Stat(cand + "/index.html"); err == nil && !st.IsDir() {
+			return cand
+		}
+	}
+	return ""
+}
