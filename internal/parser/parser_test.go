@@ -1,0 +1,98 @@
+package parser
+
+import (
+	"archive/zip"
+	"bytes"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/LeeYudok/dok3search-go/internal/domain"
+)
+
+func TestParseMarkdown(t *testing.T) {
+	src := "# Title\n\nIntro line.\n\n## Section A\nBody A.\n\n```go\n# not a heading\n```\n\n## Section A\nSecond body.\n"
+	doc, err := ParseMarkdown("guide.md", []byte(src))
+	if err != nil {
+		t.Fatalf("ParseMarkdown: %v", err)
+	}
+	if doc.Title != "Title" {
+		t.Errorf("Title = %q, want Title", doc.Title)
+	}
+	if len(doc.Sections) != 3 {
+		t.Fatalf("got %d sections, want 3: %+v", len(doc.Sections), doc.Sections)
+	}
+	if doc.Sections[1].SectionID != "section-a" || doc.Sections[2].SectionID != "section-a-2" {
+		t.Errorf("unexpected duplicate slugs: %s, %s", doc.Sections[1].SectionID, doc.Sections[2].SectionID)
+	}
+}
+
+func TestParseHTML(t *testing.T) {
+	src := "<html><head><title>Doc Title</title><style>body{color:red}</style></head><body><h1>Intro</h1><p>Hello &amp; world</p><script>alert(1)</script></body></html>"
+	doc, err := ParseHTML("page.html", []byte(src))
+	if err != nil {
+		t.Fatalf("ParseHTML: %v", err)
+	}
+	if doc.Title != "Doc Title" {
+		t.Errorf("Title = %q, want Doc Title", doc.Title)
+	}
+	if strings.Contains(doc.NormalizedText, "alert(1)") || strings.Contains(doc.NormalizedText, "color:red") {
+		t.Fatalf("script/style leaked into text: %q", doc.NormalizedText)
+	}
+	if !strings.Contains(doc.NormalizedText, "Hello & world") {
+		t.Fatalf("HTML entity not unescaped: %q", doc.NormalizedText)
+	}
+}
+
+func TestParseDOCX(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("word/document.xml")
+	if err != nil {
+		t.Fatalf("zip create: %v", err)
+	}
+	xmlDoc := `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>보안 정책</w:t></w:r></w:p>
+    <w:p><w:r><w:t>폐쇄망 문서 검색 테스트</w:t></w:r></w:p>
+  </w:body>
+</w:document>`
+	if _, err := w.Write([]byte(xmlDoc)); err != nil {
+		t.Fatalf("zip write: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip close: %v", err)
+	}
+
+	doc, err := ParseDOCX("policy.docx", buf.Bytes())
+	if err != nil {
+		t.Fatalf("ParseDOCX: %v", err)
+	}
+	if doc.Title != "보안 정책" {
+		t.Errorf("Title = %q, want 보안 정책", doc.Title)
+	}
+	if !strings.Contains(doc.NormalizedText, "폐쇄망 문서 검색 테스트") {
+		t.Errorf("missing body text: %q", doc.NormalizedText)
+	}
+}
+
+func TestParseCodeAndRegistry(t *testing.T) {
+	reg := NewRegistry()
+	goSrc := "package main\n\ntype SearchEngine struct{}\n\nfunc (s *SearchEngine) RunQuery() {}\n"
+	doc, err := reg.Parse("engine.go", []byte(goSrc))
+	if err != nil {
+		t.Fatalf("Parse go: %v", err)
+	}
+	if !slices.Contains(doc.Symbols, "SearchEngine") || !slices.Contains(doc.Symbols, "RunQuery") {
+		t.Errorf("missing Go symbols: %v", doc.Symbols)
+	}
+
+	if _, err := reg.Parse("bad.bin", []byte("abc")); !errors.Is(err, domain.ErrParse) {
+		t.Errorf("expected ErrParse for unsupported ext, got %v", err)
+	}
+	if _, err := reg.Parse("empty.md", []byte("   \n")); !errors.Is(err, domain.ErrParse) {
+		t.Errorf("expected ErrParse for empty md, got %v", err)
+	}
+}

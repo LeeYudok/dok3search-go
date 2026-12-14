@@ -1,0 +1,82 @@
+package parser
+
+import (
+	"path/filepath"
+	"strings"
+
+	"github.com/LeeYudok/dok3search-go/internal/domain"
+)
+
+// DefaultDocumentExtensions lists file extensions supported by the local directory scanner.
+var DefaultDocumentExtensions = map[string]bool{
+	"md": true, "markdown": true, "mdown": true, "mkd": true,
+	"html": true, "htm": true,
+	"docx": true,
+	"rs":   true, "java": true, "go": true, "sql": true, "jsp": true,
+	"ts": true, "tsx": true, "mts": true, "cts": true,
+	"js": true, "jsx": true, "mjs": true, "cjs": true,
+	"py": true, "txt": true, "log": true,
+}
+
+// Registry dispatches file parsing based on normalized extension.
+type Registry struct{}
+
+// NewRegistry returns the default parser registry.
+func NewRegistry() *Registry {
+	return &Registry{}
+}
+
+// SupportsExtension reports whether ext (with or without leading dot) is supported.
+func (r *Registry) SupportsExtension(ext string) bool {
+	clean := strings.ToLower(strings.TrimPrefix(ext, "."))
+	return DefaultDocumentExtensions[clean]
+}
+
+// Parse parses raw bytes according to filename's extension.
+func (r *Registry) Parse(filename string, raw []byte) (domain.ParsedDocument, error) {
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
+	switch ext {
+	case "md", "markdown", "mdown", "mkd":
+		return ParseMarkdown(filename, raw)
+	case "html", "htm":
+		return ParseHTML(filename, raw)
+	case "docx":
+		return ParseDOCX(filename, raw)
+	case "rs", "java", "go", "sql", "jsp", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "py":
+		return ParseCode(filename, raw)
+	case "txt", "log":
+		return ParsePlainText(filename, raw)
+	default:
+		return domain.ParsedDocument{}, domain.NewError(domain.ErrKindParse, "unsupported file extension: "+ext)
+	}
+}
+
+// LanguageForExtension maps a file extension to a canonical language label.
+func LanguageForExtension(ext string) string {
+	switch strings.ToLower(strings.TrimPrefix(ext, ".")) {
+	case "md", "markdown", "mdown", "mkd":
+		return "markdown"
+	case "html", "htm":
+		return "html"
+	case "docx":
+		return "docx"
+	case "rs":
+		return "rust"
+	case "go":
+		return "go"
+	case "java":
+		return "java"
+	case "jsp":
+		return "jsp"
+	case "ts", "tsx", "mts", "cts":
+		return "typescript"
+	case "js", "jsx", "mjs", "cjs":
+		return "javascript"
+	case "py":
+		return "python"
+	case "sql":
+		return "sql"
+	default:
+		return "text"
+	}
+}
