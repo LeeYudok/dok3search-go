@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -22,10 +23,10 @@ import (
 )
 
 type cachedFileEntry struct {
-	ModTimeNano int64           `json:"mod_time_nano"`
-	Size        int64           `json:"size"`
-	Doc         domain.Document `json:"doc"`
-	Filename    string          `json:"filename"`
+	ModTimeNano int64  `json:"mod_time_nano"`
+	Size        int64  `json:"size"`
+	DocID       string `json:"doc_id"`
+	Filename    string `json:"filename"`
 }
 
 type scanResult struct {
@@ -37,7 +38,7 @@ type scanResult struct {
 	Changed   bool
 }
 
-func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag string, reg *parser.Registry, prevCache map[string]cachedFileEntry, full bool, llm *classifier.OfflineLLMClassifier) (scanResult, error) {
+func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag string, reg *parser.Registry, prevCache map[string]cachedFileEntry, full bool, llm *classifier.OfflineLLMClassifier, existingDoc func(docID string) (domain.Document, bool)) (scanResult, error) {
 	res := scanResult{
 		Originals: make(map[string][]byte),
 		Filenames: make(map[string]string),
@@ -72,6 +73,19 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 	}
 	sort.Strings(paths)
 
+	type fileMeta struct {
+		absPath     string
+		relSlash    string
+		docID       string
+		modTimeNano int64
+		size        int64
+		hasStat     bool
+		cacheHit    bool
+		cachedName  string
+	}
+
+	metas := make([]fileMeta, 0, len(paths))
+	anyChanged := prevCache == nil
 	for _, absPath := range paths {
 		rel, err := filepath.Rel(absRoot, absPath)
 		if err != nil {
@@ -80,104 +94,205 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 		}
 		relSlash := filepath.ToSlash(rel)
 		docID := sourceID + ":" + relSlash
+		fm := fileMeta{
+			absPath:  absPath,
+			relSlash: relSlash,
+			docID:    docID,
+		}
+		if info, statErr := os.Stat(absPath); statErr == nil {
+			fm.hasStat = true
+			fm.modTimeNano = info.ModTime().UnixNano()
+			fm.size = info.Size()
+			if !full && prevCache != nil {
+				if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == fm.modTimeNano && cached.Size == fm.size {
+					fm.cacheHit = true
+					fm.cachedName = cached.Filename
+				} else {
+					anyChanged = true
+				}
+			} else {
+				anyChanged = true
+			}
+		} else {
+			anyChanged = true
+		}
+		metas = append(metas, fm)
+	}
+	if prevCache != nil && len(metas) != len(prevCache) {
+		anyChanged = true
+	}
 
-		info, statErr := os.Stat(absPath)
-		if statErr == nil && !full && prevCache != nil {
-			if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == info.ModTime().UnixNano() && cached.Size == info.Size() {
-				res.Docs = append(res.Docs, cached.Doc)
-				res.Filenames[docID] = cached.Filename
-				res.NextCache[relSlash] = cached
-				continue
+	// Fast no-op path: every file matches mtime+size and count is identical.
+	if !anyChanged && !full && prevCache != nil {
+		for _, fm := range metas {
+			res.NextCache[fm.relSlash] = cachedFileEntry{
+				ModTimeNano: fm.modTimeNano,
+				Size:        fm.size,
+				DocID:       fm.docID,
+				Filename:    fm.cachedName,
 			}
 		}
+		res.Changed = false
+		return res, nil
+	}
 
-		res.Changed = true
-		raw, err := os.ReadFile(absPath)
-		if err != nil {
-			res.Skipped = append(res.Skipped, fmt.Sprintf("%s: %v", relSlash, err))
+	res.Changed = true
+
+	type parseSlot struct {
+		ok       bool
+		skipped  string
+		doc      domain.Document
+		raw      []byte
+		filename string
+		cache    cachedFileEntry
+		hasCache bool
+	}
+
+	slots := make([]parseSlot, len(metas))
+	workers := runtime.NumCPU()
+	if workers > len(metas) {
+		workers = len(metas)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+
+	var wg sync.WaitGroup
+	jobs := make(chan int, len(metas))
+	for i := range metas {
+		jobs <- i
+	}
+	close(jobs)
+
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				fm := metas[idx]
+				if fm.cacheHit && existingDoc != nil {
+					if doc, ok := existingDoc(fm.docID); ok {
+						slots[idx] = parseSlot{
+							ok:       true,
+							doc:      doc,
+							filename: fm.cachedName,
+							hasCache: fm.hasStat,
+							cache: cachedFileEntry{
+								ModTimeNano: fm.modTimeNano,
+								Size:        fm.size,
+								DocID:       fm.docID,
+								Filename:    fm.cachedName,
+							},
+						}
+						continue
+					}
+				}
+
+				raw, err := os.ReadFile(fm.absPath)
+				if err != nil {
+					slots[idx] = parseSlot{skipped: fmt.Sprintf("%s: %v", fm.relSlash, err)}
+					continue
+				}
+				parsed, err := reg.Parse(fm.relSlash, raw)
+				if err != nil {
+					slots[idx] = parseSlot{skipped: fmt.Sprintf("%s: %v", fm.relSlash, err)}
+					continue
+				}
+
+				ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(fm.relSlash), "."))
+				cat, topic := classifyByPath(fm.relSlash, ext, defaultCategory)
+				tag := defaultTag
+				if tag == "" {
+					tag = inferTagFromPath(fm.relSlash, cat)
+				}
+				tags := []string{tag}
+				if topic != nil && *topic != "" && *topic != tag {
+					tags = append(tags, *topic)
+				}
+
+				hash := storage.SHA256Hex(raw)
+				sp := fm.relSlash
+				var mdPtr *string
+				if ext == "md" || ext == "markdown" || ext == "mdown" || ext == "mkd" {
+					s := string(raw)
+					mdPtr = &s
+				}
+
+				doc := domain.Document{
+					ID:          fm.docID,
+					RevisionID:  "sha256:" + hash,
+					SourceID:    sourceID,
+					Source:      sourceLabel,
+					Title:       parsed.Title,
+					Summary:     parsed.Summary,
+					Category:    cat,
+					Topic:       topic,
+					Tag:         tag,
+					Tags:        tags,
+					Keywords:    parsed.Symbols,
+					Language:    parser.LanguageForExtension(ext),
+					Version:     "v1",
+					SourceURI:   "file:///" + fm.relSlash,
+					SamplePath:  &sp,
+					AclScope:    domain.PublicScope(),
+					ContentHash: hash,
+					Body:        parsed.NormalizedText,
+					Markdown:    mdPtr,
+					Sections:    parsed.Sections,
+				}
+				if llm != nil {
+					if clsRes, clsErr := llm.Classify(doc); clsErr == nil {
+						doc.Category = clsRes.Category
+						if clsRes.Summary != "" {
+							doc.Summary = clsRes.Summary
+						}
+						if len(clsRes.Tags) > 0 {
+							doc.Tags = clsRes.Tags
+							doc.Tag = clsRes.Tags[0]
+						}
+						if len(clsRes.Keywords) > 0 {
+							doc.Keywords = clsRes.Keywords
+						}
+					}
+				}
+
+				fname := filepath.Base(fm.relSlash)
+				slots[idx] = parseSlot{
+					ok:       true,
+					doc:      doc,
+					raw:      raw,
+					filename: fname,
+					hasCache: fm.hasStat,
+					cache: cachedFileEntry{
+						ModTimeNano: fm.modTimeNano,
+						Size:        fm.size,
+						DocID:       fm.docID,
+						Filename:    fname,
+					},
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	res.Docs = make([]domain.Document, 0, len(metas))
+	for i := range slots {
+		sl := &slots[i]
+		if sl.skipped != "" {
+			res.Skipped = append(res.Skipped, sl.skipped)
 			continue
 		}
-		parsed, err := reg.Parse(relSlash, raw)
-		if err != nil {
-			res.Skipped = append(res.Skipped, fmt.Sprintf("%s: %v", relSlash, err))
+		if !sl.ok {
 			continue
 		}
-
-		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(relSlash), "."))
-		cat, topic := classifyByPath(relSlash, ext, defaultCategory)
-		tag := defaultTag
-		if tag == "" {
-			tag = inferTagFromPath(relSlash, cat)
+		res.Docs = append(res.Docs, sl.doc)
+		if sl.raw != nil {
+			res.Originals[sl.doc.ID] = sl.raw
 		}
-		tags := []string{tag}
-		if topic != nil && *topic != "" && *topic != tag {
-			tags = append(tags, *topic)
+		res.Filenames[sl.doc.ID] = sl.filename
+		if sl.hasCache {
+			res.NextCache[metas[i].relSlash] = sl.cache
 		}
-
-		hash := storage.SHA256Hex(raw)
-		sp := relSlash
-		var mdPtr *string
-		if ext == "md" || ext == "markdown" || ext == "mdown" || ext == "mkd" {
-			s := string(raw)
-			mdPtr = &s
-		}
-
-		doc := domain.Document{
-			ID:          docID,
-			RevisionID:  "sha256:" + hash,
-			SourceID:    sourceID,
-			Source:      sourceLabel,
-			Title:       parsed.Title,
-			Summary:     parsed.Summary,
-			Category:    cat,
-			Topic:       topic,
-			Tag:         tag,
-			Tags:        tags,
-			Keywords:    parsed.Symbols,
-			Language:    parser.LanguageForExtension(ext),
-			Version:     "v1",
-			SourceURI:   "file:///" + relSlash,
-			SamplePath:  &sp,
-			AclScope:    domain.PublicScope(),
-			ContentHash: hash,
-			Body:        parsed.NormalizedText,
-			Markdown:    mdPtr,
-			Sections:    parsed.Sections,
-		}
-		if llm != nil {
-			if clsRes, clsErr := llm.Classify(doc); clsErr == nil {
-				doc.Category = clsRes.Category
-				if clsRes.Summary != "" {
-					doc.Summary = clsRes.Summary
-				}
-				if len(clsRes.Tags) > 0 {
-					doc.Tags = clsRes.Tags
-					doc.Tag = clsRes.Tags[0]
-				}
-				if len(clsRes.Keywords) > 0 {
-					doc.Keywords = clsRes.Keywords
-				}
-			}
-		}
-
-		fname := filepath.Base(relSlash)
-		res.Docs = append(res.Docs, doc)
-		res.Originals[docID] = raw
-		res.Filenames[docID] = fname
-		if statErr == nil {
-			res.NextCache[relSlash] = cachedFileEntry{
-				ModTimeNano: info.ModTime().UnixNano(),
-				Size:        info.Size(),
-				Doc:         doc,
-				Filename:    fname,
-			}
-		}
-	}
-	if prevCache != nil && len(res.NextCache) != len(prevCache) {
-		res.Changed = true
-	}
-	if prevCache == nil {
-		res.Changed = true
 	}
 	return res, nil
 }
@@ -420,7 +535,7 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 		prevCache := a.scanCache[src.SourceID]
 		a.mu.Unlock()
 
-		sr, err := scanDirectory(src.SourceID, src.Label, src.Path, src.DefaultCategory, src.DefaultTag, a.reg, prevCache, mode == domain.IndexJobFull, a.llm)
+		sr, err := scanDirectory(src.SourceID, src.Label, src.Path, src.DefaultCategory, src.DefaultTag, a.reg, prevCache, mode == domain.IndexJobFull, a.llm, a.svc.Store().GetDocument)
 		if err != nil {
 			msg := err.Error()
 			rec.State = domain.IndexJobFailed
@@ -459,7 +574,7 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 		g := meta.GenerationID
 		rec.ActiveGeneration = &g
 		rec.ActiveEpoch = meta.Epoch
-		rec.IndexedDocuments = len(allDocs)
+		rec.IndexedDocuments = a.svc.Index().DocCount()
 		rec.Rebuilt = false
 		rec.State = domain.IndexJobSucceeded
 		rec.FinishedAtMs = &nowMs
@@ -478,7 +593,7 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 	}
 
 	if a.mgr != nil {
-		gen, err := a.mgr.RebuildAndActivate()
+		gen, err := a.mgr.RebuildAndActivateDocs(allDocs)
 		if err != nil {
 			msg := err.Error()
 			nowMs := uint64(time.Now().UnixMilli())

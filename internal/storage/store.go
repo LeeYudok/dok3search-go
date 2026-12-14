@@ -2,11 +2,15 @@ package storage
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -41,6 +45,9 @@ type Store struct {
 	filenames       map[string]string
 	originalsMem    map[string][]byte
 	classifications map[string]domain.DocumentClassification
+	bodyIndex       map[string]bodyRef
+	bodyOffsets     []uint32
+	bodyStart       int64
 }
 
 // NewInMemoryStore creates an in-memory document store (no disk I/O).
@@ -50,6 +57,7 @@ func NewInMemoryStore(docs []domain.Document) *Store {
 		filenames:       make(map[string]string),
 		originalsMem:    make(map[string][]byte),
 		classifications: make(map[string]domain.DocumentClassification),
+		bodyIndex:       make(map[string]bodyRef),
 	}
 	for _, d := range docs {
 		s.seq++
@@ -78,10 +86,47 @@ func OpenFileStore(root string) (*Store, error) {
 		docs:            make(map[string]domain.Document),
 		filenames:       make(map[string]string),
 		classifications: make(map[string]domain.DocumentClassification),
+		bodyIndex:       make(map[string]bodyRef),
 	}
 
-	metaPath := filepath.Join(root, "documents.json")
-	if raw, err := os.ReadFile(metaPath); err == nil {
+	gzMetaPath := filepath.Join(root, "documents_meta.json.gz")
+	legacyMetaPath := filepath.Join(root, "documents.json")
+
+	if rawGz, err := os.ReadFile(gzMetaPath); err == nil {
+		gr, gErr := gzip.NewReader(bytes.NewReader(rawGz))
+		if gErr != nil {
+			return nil, domain.WrapError(domain.ErrKindStorage, "open documents_meta.json.gz", gErr)
+		}
+		raw, rErr := io.ReadAll(gr)
+		_ = gr.Close()
+		if rErr != nil {
+			return nil, domain.WrapError(domain.ErrKindStorage, "read documents_meta.json.gz", rErr)
+		}
+		var pm persistedMeta
+		if err := json.Unmarshal(raw, &pm); err != nil {
+			return nil, domain.WrapError(domain.ErrKindStorage, "decode documents_meta.json.gz", err)
+		}
+		s.seq = pm.Sequence
+		for _, d := range pm.Documents {
+			s.docs[d.ID] = d
+		}
+		if pm.Filenames != nil {
+			s.filenames = pm.Filenames
+		}
+		if pm.ClassMap != nil {
+			s.classifications = pm.ClassMap
+		}
+		packPath := filepath.Join(root, "documents_bodies.pack")
+		if idx, offs, start, pErr := readBodyPackHeader(packPath); pErr == nil {
+			s.bodyIndex = idx
+			s.bodyOffsets = offs
+			s.bodyStart = start
+		} else if !errors.Is(pErr, os.ErrNotExist) {
+			return nil, pErr
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, domain.WrapError(domain.ErrKindStorage, "read documents_meta.json.gz", err)
+	} else if raw, lErr := os.ReadFile(legacyMetaPath); lErr == nil {
 		var pm persistedMeta
 		if err := json.Unmarshal(raw, &pm); err != nil {
 			return nil, domain.WrapError(domain.ErrKindStorage, "decode documents.json", err)
@@ -96,11 +141,11 @@ func OpenFileStore(root string) (*Store, error) {
 		if pm.ClassMap != nil {
 			s.classifications = pm.ClassMap
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, domain.WrapError(domain.ErrKindStorage, "read documents.json", err)
+	} else if !errors.Is(lErr, os.ErrNotExist) {
+		return nil, domain.WrapError(domain.ErrKindStorage, "read documents.json", lErr)
 	}
 
-	// Recover highest sequence from journal.jsonl if ahead of documents.json.
+	// Recover highest sequence from journal.jsonl if ahead of metadata.
 	if jSeq, err := readMaxJournalSeq(filepath.Join(root, "journal.jsonl")); err == nil && jSeq > s.seq {
 		s.seq = jSeq
 	}
@@ -121,8 +166,8 @@ func (s *Store) DocumentCount() int {
 	return len(s.docs)
 }
 
-// ListDocuments returns a deterministic sorted snapshot of all documents.
-func (s *Store) ListDocuments() []domain.Document {
+// ListDocumentMetas returns a deterministic sorted snapshot of document metadata without inflating bodies.
+func (s *Store) ListDocumentMetas() []domain.Document {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]domain.Document, 0, len(s.docs))
@@ -135,12 +180,73 @@ func (s *Store) ListDocuments() []domain.Document {
 	return out
 }
 
+// ListDocuments returns a deterministic sorted snapshot of all documents with full bodies and sections.
+func (s *Store) ListDocuments() []domain.Document {
+	s.mu.RLock()
+	out := make([]domain.Document, 0, len(s.docs))
+	for _, d := range s.docs {
+		out = append(out, d)
+	}
+	root := s.root
+	hasPack := root != "" && len(s.bodyIndex) > 0 && len(s.bodyOffsets) > 1
+	bodyStart := s.bodyStart
+	bodyOffsets := s.bodyOffsets
+	s.mu.RUnlock()
+
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].ID < out[j].ID
+	})
+
+	if hasPack {
+		packPath := filepath.Join(root, "documents_bodies.pack")
+		if bodies, err := readAllBodyPack(packPath, bodyStart, bodyOffsets); err == nil {
+			for i := range out {
+				if e, ok := bodies[out[i].ID]; ok {
+					out[i].Body = e.Body
+					out[i].Markdown = e.Markdown
+					out[i].Sections = e.Sections
+				}
+			}
+		}
+	}
+	return out
+}
+
 // GetDocument fetches a document by ID without ACL filtering (callers enforce ACL).
 func (s *Store) GetDocument(id string) (domain.Document, bool) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	d, ok := s.docs[id]
-	return d, ok
+	if !ok {
+		s.mu.RUnlock()
+		return domain.Document{}, false
+	}
+	root := s.root
+	ref, hasRef := s.bodyIndex[id]
+	bodyStart := s.bodyStart
+	bodyOffsets := s.bodyOffsets
+	s.mu.RUnlock()
+
+	if root != "" && hasRef && d.Body == "" && len(bodyOffsets) > 1 {
+		packPath := filepath.Join(root, "documents_bodies.pack")
+		if entries, err := readBodyPackBlock(packPath, bodyStart, bodyOffsets, ref.blockIdx); err == nil {
+			if int(ref.entryIdx) < len(entries) && entries[ref.entryIdx].ID == id {
+				e := entries[ref.entryIdx]
+				d.Body = e.Body
+				d.Markdown = e.Markdown
+				d.Sections = e.Sections
+			} else {
+				for _, e := range entries {
+					if e.ID == id {
+						d.Body = e.Body
+						d.Markdown = e.Markdown
+						d.Sections = e.Sections
+						break
+					}
+				}
+			}
+		}
+	}
+	return d, true
 }
 
 // UpsertDocument stores document metadata, original bytes (content-addressed), and appends a journal entry.
@@ -173,10 +279,15 @@ func (s *Store) UpsertDocument(doc domain.Document, originalBytes []byte, filena
 	}
 
 	s.seq++
-	s.docs[doc.ID] = doc
 	s.filenames[doc.ID] = filename
 
 	if s.root != "" {
+		fullDocs := s.loadAllFullDocsLocked()
+		fullDocs[doc.ID] = doc
+		s.docs[doc.ID] = stripHeavyFields(doc)
+		if err := s.persistAllLocked(fullDocs); err != nil {
+			return 0, err
+		}
 		if err := s.appendJournalLocked(JournalEntry{
 			Sequence:    s.seq,
 			Op:          "upsert",
@@ -186,21 +297,33 @@ func (s *Store) UpsertDocument(doc domain.Document, originalBytes []byte, filena
 		}); err != nil {
 			return 0, err
 		}
-		if err := s.saveMetaLocked(); err != nil {
-			return 0, err
-		}
+	} else {
+		s.docs[doc.ID] = doc
 	}
 	return s.seq, nil
 }
 
-// ReplaceAllBatch stores a full batch of documents efficiently with a single metadata flush.
+// ReplaceAllBatch stores a full batch of documents efficiently with parallel original writes and block compression.
 func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]byte, filenames map[string]string) (uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	nextDocs := make(map[string]domain.Document, len(docs))
-	nextNames := make(map[string]string, len(docs))
-	for _, doc := range docs {
+	type origTask struct {
+		hash string
+		data []byte
+	}
+	var origTasks []origTask
+	seenHash := make(map[string]bool, len(docs))
+
+	sortedDocs := make([]domain.Document, len(docs))
+	copy(sortedDocs, docs)
+	sort.Slice(sortedDocs, func(i, j int) bool { return sortedDocs[i].ID < sortedDocs[j].ID })
+
+	nextDocs := make(map[string]domain.Document, len(sortedDocs))
+	nextNames := make(map[string]string, len(sortedDocs))
+
+	for i := range sortedDocs {
+		doc := &sortedDocs[i]
 		raw := originals[doc.ID]
 		if raw == nil {
 			raw = []byte(doc.Body)
@@ -211,8 +334,9 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 			doc.RevisionID = "sha256:" + hash
 		}
 		if s.root != "" {
-			if err := s.writeOriginalLocked(hash, raw); err != nil {
-				return 0, err
+			if !seenHash[hash] {
+				seenHash[hash] = true
+				origTasks = append(origTasks, origTask{hash: hash, data: raw})
 			}
 		} else {
 			s.originalsMem[hash] = append([]byte(nil), raw...)
@@ -227,7 +351,11 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 				doc.Tag = cls.Tags[0]
 			}
 		}
-		nextDocs[doc.ID] = doc
+		if s.root != "" {
+			nextDocs[doc.ID] = stripHeavyFields(*doc)
+		} else {
+			nextDocs[doc.ID] = *doc
+		}
 		name := filenames[doc.ID]
 		if name == "" {
 			name = doc.ID + ".txt"
@@ -235,15 +363,62 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 		nextNames[doc.ID] = name
 	}
 
+	if s.root != "" && len(origTasks) > 0 {
+		workers := runtime.NumCPU()
+		if workers > len(origTasks) {
+			workers = len(origTasks)
+		}
+		if workers < 1 {
+			workers = 1
+		}
+		jobs := make(chan origTask, len(origTasks))
+		for _, t := range origTasks {
+			jobs <- t
+		}
+		close(jobs)
+		var firstErr error
+		var errMu sync.Mutex
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for t := range jobs {
+					if err := s.writeOriginalLocked(t.hash, t.data); err != nil {
+						errMu.Lock()
+						if firstErr == nil {
+							firstErr = err
+						}
+						errMu.Unlock()
+						return
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		if firstErr != nil {
+			return 0, firstErr
+		}
+	}
+
 	s.seq++
 	s.docs = nextDocs
 	s.filenames = nextNames
 
 	if s.root != "" {
+		packPath := filepath.Join(s.root, "documents_bodies.pack")
+		idx, offs, start, err := writeBodyPack(packPath, sortedDocs)
+		if err != nil {
+			return 0, err
+		}
+		s.bodyIndex = idx
+		s.bodyOffsets = offs
+		s.bodyStart = start
+
 		if err := s.appendJournalLocked(JournalEntry{
 			Sequence:    s.seq,
 			Op:          "batch_sync",
-			DocumentID:  fmt.Sprintf("count:%d", len(docs)),
+			DocumentID:  fmt.Sprintf("count:%d", len(sortedDocs)),
 			TimestampMs: uint64(time.Now().UnixMilli()),
 		}); err != nil {
 			return 0, err
@@ -263,21 +438,26 @@ func (s *Store) DeleteDocument(id string) (bool, uint64, error) {
 	if _, ok := s.docs[id]; !ok {
 		return false, s.seq, nil
 	}
+	var fullDocs map[string]domain.Document
+	if s.root != "" {
+		fullDocs = s.loadAllFullDocsLocked()
+		delete(fullDocs, id)
+	}
 	delete(s.docs, id)
 	delete(s.filenames, id)
 	delete(s.classifications, id)
 	s.seq++
 
 	if s.root != "" {
+		if err := s.persistAllLocked(fullDocs); err != nil {
+			return false, 0, err
+		}
 		if err := s.appendJournalLocked(JournalEntry{
 			Sequence:    s.seq,
 			Op:          "delete",
 			DocumentID:  id,
 			TimestampMs: uint64(time.Now().UnixMilli()),
 		}); err != nil {
-			return false, 0, err
-		}
-		if err := s.saveMetaLocked(); err != nil {
 			return false, 0, err
 		}
 	}
@@ -431,6 +611,52 @@ func (s *Store) UpdateClassification(id string, req domain.UpdateClassificationR
 	return cls, doc, nil
 }
 
+func stripHeavyFields(d domain.Document) domain.Document {
+	d.Body = ""
+	d.Markdown = nil
+	d.Sections = nil
+	return d
+}
+
+func (s *Store) loadAllFullDocsLocked() map[string]domain.Document {
+	full := make(map[string]domain.Document, len(s.docs))
+	for id, d := range s.docs {
+		full[id] = d
+	}
+	if s.root != "" && len(s.bodyIndex) > 0 && len(s.bodyOffsets) > 1 {
+		packPath := filepath.Join(s.root, "documents_bodies.pack")
+		if bodies, err := readAllBodyPack(packPath, s.bodyStart, s.bodyOffsets); err == nil {
+			for id, d := range full {
+				if e, ok := bodies[id]; ok {
+					d.Body = e.Body
+					d.Markdown = e.Markdown
+					d.Sections = e.Sections
+					full[id] = d
+				}
+			}
+		}
+	}
+	return full
+}
+
+func (s *Store) persistAllLocked(fullDocs map[string]domain.Document) error {
+	sorted := make([]domain.Document, 0, len(fullDocs))
+	for _, d := range fullDocs {
+		sorted = append(sorted, d)
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+
+	packPath := filepath.Join(s.root, "documents_bodies.pack")
+	idx, offs, start, err := writeBodyPack(packPath, sorted)
+	if err != nil {
+		return err
+	}
+	s.bodyIndex = idx
+	s.bodyOffsets = offs
+	s.bodyStart = start
+	return s.saveMetaLocked()
+}
+
 func (s *Store) writeOriginalLocked(hash string, data []byte) error {
 	p := originalBlobPath(s.root, hash)
 	if _, err := os.Stat(p); err == nil {
@@ -475,7 +701,7 @@ func (s *Store) appendJournalLocked(entry JournalEntry) error {
 func (s *Store) saveMetaLocked() error {
 	docs := make([]domain.Document, 0, len(s.docs))
 	for _, d := range s.docs {
-		docs = append(docs, d)
+		docs = append(docs, stripHeavyFields(d))
 	}
 	sort.Slice(docs, func(i, j int) bool { return docs[i].ID < docs[j].ID })
 	pm := persistedMeta{
@@ -486,9 +712,25 @@ func (s *Store) saveMetaLocked() error {
 	}
 	raw, err := json.Marshal(pm)
 	if err != nil {
-		return domain.WrapError(domain.ErrKindStorage, "marshal documents.json", err)
+		return domain.WrapError(domain.ErrKindStorage, "marshal documents_meta.json.gz", err)
 	}
-	return AtomicWrite(filepath.Join(s.root, "documents.json"), raw)
+	var gzBuf bytes.Buffer
+	gw, err := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed)
+	if err != nil {
+		return domain.WrapError(domain.ErrKindStorage, "create gzip writer", err)
+	}
+	if _, err := gw.Write(raw); err != nil {
+		_ = gw.Close()
+		return domain.WrapError(domain.ErrKindStorage, "compress documents_meta.json.gz", err)
+	}
+	if err := gw.Close(); err != nil {
+		return domain.WrapError(domain.ErrKindStorage, "close gzip writer", err)
+	}
+	if err := AtomicWrite(filepath.Join(s.root, "documents_meta.json.gz"), gzBuf.Bytes()); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Join(s.root, "documents.json"))
+	return nil
 }
 
 func readMaxJournalSeq(path string) (uint64, error) {

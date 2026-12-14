@@ -158,7 +158,7 @@ func (s *Service) GetSection(principal domain.Principal, req domain.SectionReadR
 
 // ListCorpora returns the ACL-scoped corpus catalog.
 func (s *Service) ListCorpora(principal domain.Principal, mode string) domain.CorpusCatalogResponse {
-	docs := s.store.ListDocuments()
+	docs := s.store.ListDocumentMetas()
 	total, corpora := domain.BuildCorpusCatalog(docs, principal)
 	return domain.CorpusCatalogResponse{
 		Mode:           mode,
@@ -170,7 +170,7 @@ func (s *Service) ListCorpora(principal domain.Principal, mode string) domain.Co
 
 // RecommendTerms returns ACL-scoped recommended search terms.
 func (s *Service) RecommendTerms(principal domain.Principal, query string, category *string, limit int) domain.SearchRecommendationsResponse {
-	docs := s.store.ListDocuments()
+	docs := s.store.ListDocumentMetas()
 	recs := domain.BuildRecommendedTerms(docs, principal, query, category, limit)
 	return domain.SearchRecommendationsResponse{
 		Query:           query,

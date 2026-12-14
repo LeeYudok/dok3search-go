@@ -102,13 +102,17 @@ func (m *Manager) ActiveGeneration() (string, uint64) {
 
 // RebuildAndActivate builds a new Blue-Green generation from store, persists it, and activates it atomically.
 func (m *Manager) RebuildAndActivate() (GenerationRecord, error) {
+	return m.RebuildAndActivateDocs(m.store.ListDocuments())
+}
+
+// RebuildAndActivateDocs builds a new Blue-Green generation from the provided document slice without re-reading bodies from disk.
+func (m *Manager) RebuildAndActivateDocs(docs []domain.Document) (GenerationRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	nextEpoch := m.state.ActiveEpoch + 1
 	genID := fmt.Sprintf("gen-%06d-%d", nextEpoch, time.Now().UnixMilli())
 	seq := m.store.CurrentSequence()
-	docs := m.store.ListDocuments()
 
 	snap := index.BuildSnapshot(genID, nextEpoch, seq, m.engine, docs)
 	genDir := filepath.Join(m.root, genID)
