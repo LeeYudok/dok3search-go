@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -73,10 +74,23 @@ func run() error {
 		return fmt.Errorf("windows cross-compile: %w", err)
 	}
 
-	// 6. go test -race ./...
-	fmt.Println("[6/7] go test -race ./...")
-	if _, err := runCmd(env, "go", "test", "-race", "./..."); err != nil {
-		return fmt.Errorf("go test -race: %w", err)
+	// 6. go test (-race when supported; pure CGO_ENABLED=0 fallback on air-gap Windows without gcc)
+	useRace := runtime.GOOS != "windows"
+	if !useRace {
+		if _, err := exec.LookPath("gcc"); err == nil {
+			useRace = true
+		}
+	}
+	if useRace {
+		fmt.Println("[6/7] go test -race ./...")
+		if _, err := runCmd(env, "go", "test", "-race", "./..."); err != nil {
+			return fmt.Errorf("go test -race: %w", err)
+		}
+	} else {
+		fmt.Println("[6/7] CGO_ENABLED=0 go test ./... (gcc not found on Windows; skipping -race)")
+		if _, err := runCmd(cgoOff, "go", "test", "./..."); err != nil {
+			return fmt.Errorf("go test: %w", err)
+		}
 	}
 
 	// 7. AST rulecheck

@@ -345,46 +345,99 @@ func (s *Snapshot) scoreBM25(eng *analyzer.Engine, freeQuery string, fuzzy bool,
 		}
 	}
 
-	// Split original query into words so multi-word queries reward matching all clauses.
+	// Build per-word clauses:
+	// - AND across distinct query words.
+	// - Within one word: whole word OR (AND of its compound/identifier components) OR (synonyms of the whole word only).
 	words := analyzer.Words(freeQuery)
-	terms := eng.NormalizeQueryTerms(freeQuery)
 	primaryFields := []int{fieldTitle, fieldSymbols, fieldTagsText, fieldPathText, fieldSummary, fieldBody}
 
-	for _, term := range terms {
-		for _, f := range primaryFields {
-			addPostingBM25(f, term, 1.0)
-		}
-		for _, syn := range eng.Synonyms().Expand(term) {
-			for _, f := range primaryFields {
-				addPostingBM25(f, syn, 0.55)
+	scoreTermInto := func(dst map[uint32]float64, term string, boost float64) {
+		for _, field := range primaryFields {
+			pl, ok := s.Postings[field][term]
+			if !ok || len(pl.DocIDs) == 0 {
+				continue
+			}
+			df := float64(len(pl.DocIDs))
+			idf := math.Log(1.0 + (numDocs-df+0.5)/(df+0.5))
+			avgLen := s.AvgFieldLen[field]
+			weight := fieldWeights[field] * boost
+			fieldLens := s.FieldLens[field]
+			for i, docID := range pl.DocIDs {
+				if !allowed[docID] {
+					continue
+				}
+				tf := float64(pl.Freqs[i])
+				dl := float64(fieldLens[docID])
+				denom := tf + bm25K1*(1.0-bm25B+bm25B*(dl/avgLen))
+				dst[docID] += weight * idf * ((tf * (bm25K1 + 1.0)) / denom)
 			}
 		}
 	}
 
-	// Boost documents matching multiple distinct query words (soft AND preference).
-	if len(words) > 1 && len(scores) > 0 {
-		for docID := range scores {
-			matchedWords := 0
-			doc := &s.Docs[docID]
-			lowerBody := strings.ToLower(doc.Body)
-			lowerTitle := strings.ToLower(doc.Title)
-			for _, w := range words {
-				wl := strings.ToLower(w)
-				if strings.Contains(lowerTitle, wl) || strings.Contains(lowerBody, wl) {
-					matchedWords++
-				} else {
-					for _, exp := range analyzer.KoreanExpansions(wl) {
-						if strings.Contains(lowerTitle, exp) || strings.Contains(lowerBody, exp) {
-							matchedWords++
-							break
-						}
-					}
-				}
+	evalWordClause := func(w string) map[uint32]float64 {
+		cs := make(map[uint32]float64)
+		whole := strings.ToLower(w)
+		scoreTermInto(cs, whole, 1.0)
+
+		// Identifier or Korean expansions.
+		comps := analyzer.IdentifierComponents(w)
+		if len(comps) > 1 {
+			partMaps := make([]map[uint32]float64, len(comps))
+			for i, comp := range comps {
+				pm := make(map[uint32]float64)
+				scoreTermInto(pm, strings.ToLower(comp), 0.9)
+				partMaps[i] = pm
 			}
-			if matchedWords > 1 {
-				scores[docID] *= 1.0 + 0.35*float64(matchedWords-1)
+			intersectInto(cs, partMaps)
+		}
+
+		koExps := analyzer.KoreanExpansions(whole)
+		if len(koExps) == 1 {
+			scoreTermInto(cs, koExps[0], 0.95)
+		} else if len(koExps) > 1 {
+			// KoreanExpansions returns either [p1, p2, ...] for a compound
+			// or [stem, p1, p2, ...] when a particle was stripped from a compound.
+			if len(koExps) >= 3 && strings.HasPrefix(whole, koExps[0]) {
+				scoreTermInto(cs, koExps[0], 0.95)
+				parts := koExps[1:]
+				partMaps := make([]map[uint32]float64, len(parts))
+				for i, p := range parts {
+					pm := make(map[uint32]float64)
+					scoreTermInto(pm, p, 0.9)
+					partMaps[i] = pm
+				}
+				intersectInto(cs, partMaps)
+			} else {
+				partMaps := make([]map[uint32]float64, len(koExps))
+				for i, p := range koExps {
+					pm := make(map[uint32]float64)
+					scoreTermInto(pm, p, 0.9)
+					partMaps[i] = pm
+				}
+				intersectInto(cs, partMaps)
 			}
 		}
+
+		// Synonyms of the whole word (not compound sub-parts) when whole word didn't already hit,
+		// or as gentle expansion for single-word queries.
+		if len(cs) == 0 {
+			for _, syn := range eng.Synonyms().Expand(whole) {
+				scoreTermInto(cs, syn, 0.55)
+			}
+		}
+		return cs
+	}
+
+	if len(words) == 1 {
+		for docID, sc := range evalWordClause(words[0]) {
+			scores[docID] = sc
+		}
+	} else if len(words) > 1 {
+		clauseScores := make([]map[uint32]float64, len(words))
+		for wi, w := range words {
+			clauseScores[wi] = evalWordClause(w)
+		}
+		intersectInto(scores, clauseScores)
 	}
 
 	// Character n-gram fallback when primary terms yield no hits and fuzzy is enabled.
@@ -423,6 +476,33 @@ func (s *Snapshot) scoreBM25(eng *analyzer.Engine, freeQuery string, fuzzy bool,
 	}
 
 	return scores
+}
+
+func intersectInto(dst map[uint32]float64, maps []map[uint32]float64) {
+	if len(maps) == 0 {
+		return
+	}
+	smallest := 0
+	for i := 1; i < len(maps); i++ {
+		if len(maps[i]) < len(maps[smallest]) {
+			smallest = i
+		}
+	}
+	for docID := range maps[smallest] {
+		sum := 0.0
+		okAll := true
+		for _, m := range maps {
+			sc, ok := m[docID]
+			if !ok {
+				okAll = false
+				break
+			}
+			sum += sc
+		}
+		if okAll {
+			dst[docID] += sum
+		}
+	}
 }
 
 // LookupFiles performs exact path/svcid/name batch lookup under ACL.
