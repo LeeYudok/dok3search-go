@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/LeeYudok/dok3search-go/internal/classifier"
+	"github.com/LeeYudok/dok3search-go/internal/connectors"
 	"github.com/LeeYudok/dok3search-go/internal/domain"
 	"github.com/LeeYudok/dok3search-go/internal/indexmgr"
 	"github.com/LeeYudok/dok3search-go/internal/parser"
@@ -18,17 +21,27 @@ import (
 	"github.com/LeeYudok/dok3search-go/internal/storage"
 )
 
+type cachedFileEntry struct {
+	ModTimeNano int64           `json:"mod_time_nano"`
+	Size        int64           `json:"size"`
+	Doc         domain.Document `json:"doc"`
+	Filename    string          `json:"filename"`
+}
+
 type scanResult struct {
 	Docs      []domain.Document
 	Originals map[string][]byte
 	Filenames map[string]string
 	Skipped   []string
+	NextCache map[string]cachedFileEntry
+	Changed   bool
 }
 
-func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag string, reg *parser.Registry) (scanResult, error) {
+func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag string, reg *parser.Registry, prevCache map[string]cachedFileEntry, full bool, llm *classifier.OfflineLLMClassifier) (scanResult, error) {
 	res := scanResult{
 		Originals: make(map[string][]byte),
 		Filenames: make(map[string]string),
+		NextCache: make(map[string]cachedFileEntry),
 	}
 	absRoot, err := filepath.Abs(rootDir)
 	if err != nil {
@@ -66,6 +79,19 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 			continue
 		}
 		relSlash := filepath.ToSlash(rel)
+		docID := sourceID + ":" + relSlash
+
+		info, statErr := os.Stat(absPath)
+		if statErr == nil && !full && prevCache != nil {
+			if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == info.ModTime().UnixNano() && cached.Size == info.Size() {
+				res.Docs = append(res.Docs, cached.Doc)
+				res.Filenames[docID] = cached.Filename
+				res.NextCache[relSlash] = cached
+				continue
+			}
+		}
+
+		res.Changed = true
 		raw, err := os.ReadFile(absPath)
 		if err != nil {
 			res.Skipped = append(res.Skipped, fmt.Sprintf("%s: %v", relSlash, err))
@@ -88,7 +114,6 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 			tags = append(tags, *topic)
 		}
 
-		docID := sourceID + ":" + relSlash
 		hash := storage.SHA256Hex(raw)
 		sp := relSlash
 		var mdPtr *string
@@ -119,9 +144,40 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 			Markdown:    mdPtr,
 			Sections:    parsed.Sections,
 		}
+		if llm != nil {
+			if clsRes, clsErr := llm.Classify(doc); clsErr == nil {
+				doc.Category = clsRes.Category
+				if clsRes.Summary != "" {
+					doc.Summary = clsRes.Summary
+				}
+				if len(clsRes.Tags) > 0 {
+					doc.Tags = clsRes.Tags
+					doc.Tag = clsRes.Tags[0]
+				}
+				if len(clsRes.Keywords) > 0 {
+					doc.Keywords = clsRes.Keywords
+				}
+			}
+		}
+
+		fname := filepath.Base(relSlash)
 		res.Docs = append(res.Docs, doc)
 		res.Originals[docID] = raw
-		res.Filenames[docID] = filepath.Base(relSlash)
+		res.Filenames[docID] = fname
+		if statErr == nil {
+			res.NextCache[relSlash] = cachedFileEntry{
+				ModTimeNano: info.ModTime().UnixNano(),
+				Size:        info.Size(),
+				Doc:         doc,
+				Filename:    fname,
+			}
+		}
+	}
+	if prevCache != nil && len(res.NextCache) != len(prevCache) {
+		res.Changed = true
+	}
+	if prevCache == nil {
+		res.Changed = true
 	}
 	return res, nil
 }
@@ -181,44 +237,131 @@ func inferTagFromPath(relSlash, cat string) string {
 	return cat
 }
 
-// adminRuntime implements api.AdminPorts for persistent mode.
+// adminRuntime implements api.AdminPorts for persistent mode with durable sources/jobs/cursors.
 type adminRuntime struct {
 	svc             *search.Service
 	mgr             *indexmgr.Manager
 	reg             *parser.Registry
+	dataDir         string
+	llm             *classifier.OfflineLLMClassifier
 	refreshInterval *uint64
 	mu              sync.Mutex
 	jobs            []domain.IndexJobRecord
 	sources         map[string]domain.RegisteredSource
+	cursors         map[string]connectors.CursorValue
+	scanCache       map[string]map[string]cachedFileEntry
 	jobSeq          atomic.Uint64
 }
 
-func newAdminRuntime(svc *search.Service, mgr *indexmgr.Manager, reg *parser.Registry, rootSourceDir string, refreshSecs uint64) *adminRuntime {
+func newAdminRuntime(svc *search.Service, mgr *indexmgr.Manager, reg *parser.Registry, dataDir, rootSourceDir string, refreshSecs uint64, llm *classifier.OfflineLLMClassifier) *adminRuntime {
 	var refPtr *uint64
 	if refreshSecs > 0 {
 		v := refreshSecs
 		refPtr = &v
 	}
-	now := uint64(time.Now().UnixMilli())
-	sources := make(map[string]domain.RegisteredSource)
-	if rootSourceDir != "" {
-		sources["local-markdown"] = domain.RegisteredSource{
-			SourceID:        "local-markdown",
-			Label:           "Local Documents",
-			Path:            rootSourceDir,
-			Kind:            domain.SourceLocalDir,
-			DefaultCategory: "guide",
-			DefaultTag:      "local",
-			ManagedByEnv:    true,
-			CreatedAtMs:     now,
-		}
-	}
-	return &adminRuntime{
+	a := &adminRuntime{
 		svc:             svc,
 		mgr:             mgr,
 		reg:             reg,
+		dataDir:         dataDir,
+		llm:             llm,
 		refreshInterval: refPtr,
-		sources:         sources,
+		sources:         make(map[string]domain.RegisteredSource),
+		cursors:         make(map[string]connectors.CursorValue),
+		scanCache:       make(map[string]map[string]cachedFileEntry),
+	}
+	a.loadPersistedState()
+	if rootSourceDir != "" {
+		if existing, ok := a.sources["local-markdown"]; ok {
+			existing.Path = rootSourceDir
+			existing.ManagedByEnv = true
+			a.sources["local-markdown"] = existing
+		} else {
+			a.sources["local-markdown"] = domain.RegisteredSource{
+				SourceID:        "local-markdown",
+				Label:           "Local Documents",
+				Path:            rootSourceDir,
+				Kind:            domain.SourceLocalDir,
+				DefaultCategory: "guide",
+				DefaultTag:      "local",
+				ManagedByEnv:    true,
+				CreatedAtMs:     uint64(time.Now().UnixMilli()),
+			}
+		}
+	}
+	return a
+}
+
+func (a *adminRuntime) loadPersistedState() {
+	if a.dataDir == "" {
+		return
+	}
+	if raw, err := os.ReadFile(filepath.Join(a.dataDir, "sources.json")); err == nil {
+		var srcs []domain.RegisteredSource
+		if json.Unmarshal(raw, &srcs) == nil {
+			for _, s := range srcs {
+				a.sources[s.SourceID] = s
+			}
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(a.dataDir, "index_jobs.json")); err == nil {
+		var jobs []domain.IndexJobRecord
+		if json.Unmarshal(raw, &jobs) == nil {
+			a.jobs = jobs
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(a.dataDir, "source_cursors.json")); err == nil {
+		var cursors map[string]connectors.CursorValue
+		if json.Unmarshal(raw, &cursors) == nil && cursors != nil {
+			a.cursors = cursors
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(a.dataDir, "scan_state.json")); err == nil {
+		var sc map[string]map[string]cachedFileEntry
+		if json.Unmarshal(raw, &sc) == nil && sc != nil {
+			a.scanCache = sc
+		}
+	}
+}
+
+func (a *adminRuntime) persistSourcesLocked() {
+	if a.dataDir == "" {
+		return
+	}
+	srcs := make([]domain.RegisteredSource, 0, len(a.sources))
+	for _, s := range a.sources {
+		srcs = append(srcs, s)
+	}
+	sort.Slice(srcs, func(i, j int) bool { return srcs[i].SourceID < srcs[j].SourceID })
+	if raw, err := json.MarshalIndent(srcs, "", "  "); err == nil {
+		_ = storage.AtomicWrite(filepath.Join(a.dataDir, "sources.json"), raw)
+	}
+}
+
+func (a *adminRuntime) persistJobsLocked() {
+	if a.dataDir == "" {
+		return
+	}
+	if raw, err := json.MarshalIndent(a.jobs, "", "  "); err == nil {
+		_ = storage.AtomicWrite(filepath.Join(a.dataDir, "index_jobs.json"), raw)
+	}
+}
+
+func (a *adminRuntime) persistCursorsLocked() {
+	if a.dataDir == "" {
+		return
+	}
+	if raw, err := json.MarshalIndent(a.cursors, "", "  "); err == nil {
+		_ = storage.AtomicWrite(filepath.Join(a.dataDir, "source_cursors.json"), raw)
+	}
+}
+
+func (a *adminRuntime) persistScanCacheLocked() {
+	if a.dataDir == "" {
+		return
+	}
+	if raw, err := json.Marshal(a.scanCache); err == nil {
+		_ = storage.AtomicWrite(filepath.Join(a.dataDir, "scan_state.json"), raw)
 	}
 }
 
@@ -244,10 +387,40 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 	var allDocs []domain.Document
 	allOriginals := make(map[string][]byte)
 	allFilenames := make(map[string]string)
+	anyChanged := mode == domain.IndexJobFull || a.svc.Index().DocCount() == 0
 
 	for _, src := range sources {
-		sr, err := scanDirectory(src.SourceID, src.Label, src.Path, src.DefaultCategory, src.DefaultTag, a.reg)
 		nowMs := uint64(time.Now().UnixMilli())
+		if src.Kind == domain.SourceSqlite || src.Kind == domain.SourcePostgres || src.Kind == domain.SourceMysql {
+			dbDocs, dbErr := a.syncRelationalSource(src)
+			if dbErr != nil {
+				msg := dbErr.Error()
+				rec.State = domain.IndexJobFailed
+				rec.Error = &msg
+				rec.FinishedAtMs = &nowMs
+				a.appendJob(rec)
+				return rec, dbErr
+			}
+			allDocs = append(allDocs, dbDocs...)
+			if len(dbDocs) > 0 {
+				anyChanged = true
+			}
+			a.mu.Lock()
+			s := a.sources[src.SourceID]
+			s.LastSyncedAtMs = &nowMs
+			s.DocumentCount = len(dbDocs)
+			s.LastError = nil
+			a.sources[src.SourceID] = s
+			a.persistSourcesLocked()
+			a.mu.Unlock()
+			continue
+		}
+
+		a.mu.Lock()
+		prevCache := a.scanCache[src.SourceID]
+		a.mu.Unlock()
+
+		sr, err := scanDirectory(src.SourceID, src.Label, src.Path, src.DefaultCategory, src.DefaultTag, a.reg, prevCache, mode == domain.IndexJobFull, a.llm)
 		if err != nil {
 			msg := err.Error()
 			rec.State = domain.IndexJobFailed
@@ -255,6 +428,9 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 			rec.FinishedAtMs = &nowMs
 			a.appendJob(rec)
 			return rec, err
+		}
+		if sr.Changed {
+			anyChanged = true
 		}
 		allDocs = append(allDocs, sr.Docs...)
 		for k, v := range sr.Originals {
@@ -271,7 +447,24 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 		s.DocumentCount = len(sr.Docs)
 		s.LastError = nil
 		a.sources[src.SourceID] = s
+		a.scanCache[src.SourceID] = sr.NextCache
+		a.persistSourcesLocked()
+		a.persistScanCacheLocked()
 		a.mu.Unlock()
+	}
+
+	if !anyChanged {
+		nowMs := uint64(time.Now().UnixMilli())
+		meta := a.svc.Index().SnapshotMeta()
+		g := meta.GenerationID
+		rec.ActiveGeneration = &g
+		rec.ActiveEpoch = meta.Epoch
+		rec.IndexedDocuments = len(allDocs)
+		rec.Rebuilt = false
+		rec.State = domain.IndexJobSucceeded
+		rec.FinishedAtMs = &nowMs
+		a.appendJob(rec)
+		return rec, nil
 	}
 
 	if _, err := a.svc.Store().ReplaceAllBatch(allDocs, allOriginals, allFilenames); err != nil {
@@ -318,6 +511,79 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 	return rec, nil
 }
 
+func (a *adminRuntime) syncRelationalSource(src domain.RegisteredSource) ([]domain.Document, error) {
+	if src.Relational == nil {
+		return nil, domain.NewError(domain.ErrKindInvalidInput, "relational options required for DB source")
+	}
+	var reader connectors.DbRowReader
+	var dialect connectors.Dialect
+	var err error
+	switch src.Kind {
+	case domain.SourceSqlite:
+		dialect = connectors.DialectSQLite
+		reader = connectors.NewSQLiteCLIRowReader(src.Path, nil)
+	case domain.SourcePostgres:
+		dialect = connectors.DialectPostgreSQL
+		dsn := os.Getenv(src.Relational.DsnEnv)
+		reader, err = connectors.NewPostgresRowReader(dsn)
+		if err != nil {
+			return nil, err
+		}
+	case domain.SourceMysql:
+		dialect = connectors.DialectMySQL
+		dsn := os.Getenv(src.Relational.DsnEnv)
+		reader, err = connectors.NewMySQLRowReader(dsn)
+		if err != nil {
+			return nil, err
+		}
+	default:
+		return nil, domain.NewError(domain.ErrKindInvalidInput, "unsupported DB source kind")
+	}
+
+	adp, err := connectors.NewRelationalSourceAdapter(connectors.RelationalSourceConfig{
+		Dialect:         dialect,
+		SourceID:        src.SourceID,
+		SourceLabel:     src.Label,
+		ConnectionLabel: src.Relational.ConnectionLabel,
+		SelectQuery:     src.Relational.SelectQuery,
+		Columns: connectors.ColumnMapping{
+			IDColumn:      src.Relational.IDColumn,
+			TitleColumn:   src.Relational.TitleColumn,
+			BodyColumn:    src.Relational.BodyColumn,
+			SummaryColumn: src.Relational.SummaryColumn,
+		},
+		CursorMode:      connectors.CursorMode(src.Relational.CursorMode),
+		CursorColumn:    src.Relational.CursorColumn,
+		TombstoneMode:   connectors.TombstoneMode(src.Relational.TombstoneMode),
+		TombstoneColumn: src.Relational.TombstoneColumn,
+		Category:        src.DefaultCategory,
+		DefaultTag:      src.DefaultTag,
+		AclScope:        domain.PublicScope(),
+		BatchLimit:      src.Relational.BatchLimit,
+	}, reader)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	cur := a.cursors[src.SourceID]
+	a.mu.Unlock()
+	var curPtr *connectors.CursorValue
+	if cur.HasCursor {
+		curPtr = &cur
+	}
+	batch, err := adp.Collect(curPtr)
+	if err != nil {
+		return nil, err
+	}
+	if batch.NextCursor.HasCursor {
+		a.mu.Lock()
+		a.cursors[src.SourceID] = batch.NextCursor
+		a.persistCursorsLocked()
+		a.mu.Unlock()
+	}
+	return batch.Documents, nil
+}
+
 func (a *adminRuntime) appendJob(rec domain.IndexJobRecord) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -325,6 +591,7 @@ func (a *adminRuntime) appendJob(rec domain.IndexJobRecord) {
 	if len(a.jobs) > 100 {
 		a.jobs = a.jobs[len(a.jobs)-100:]
 	}
+	a.persistJobsLocked()
 }
 
 func (a *adminRuntime) ListIndexJobs() domain.IndexJobListResponse {
@@ -390,11 +657,21 @@ func (a *adminRuntime) CreateSource(req domain.CreateSourceRequest) (domain.Regi
 	if id == "" || len(id) > domain.MaxSourceIDLen {
 		return domain.RegisteredSource{}, domain.NewError(domain.ErrKindInvalidInput, "invalid source_id")
 	}
-	if strings.TrimSpace(req.Path) == "" {
-		return domain.RegisteredSource{}, domain.NewError(domain.ErrKindInvalidInput, "source path is required")
+	kind := req.Kind
+	if kind == "" {
+		kind = domain.SourceLocalDir
 	}
-	if st, err := os.Stat(req.Path); err != nil || !st.IsDir() {
-		return domain.RegisteredSource{}, domain.NewError(domain.ErrKindInvalidInput, "source path must be an existing directory")
+	if kind == domain.SourceLocalDir {
+		if strings.TrimSpace(req.Path) == "" {
+			return domain.RegisteredSource{}, domain.NewError(domain.ErrKindInvalidInput, "source path is required")
+		}
+		if st, err := os.Stat(req.Path); err != nil || !st.IsDir() {
+			return domain.RegisteredSource{}, domain.NewError(domain.ErrKindInvalidInput, "source path must be an existing directory")
+		}
+	} else if req.Relational == nil {
+		return domain.RegisteredSource{}, domain.NewError(domain.ErrKindInvalidInput, "relational options required for database source")
+	} else if _, err := connectors.ValidateReadOnlySelect(req.Relational.SelectQuery); err != nil {
+		return domain.RegisteredSource{}, err
 	}
 	cat := req.DefaultCategory
 	if cat == "" {
@@ -412,7 +689,8 @@ func (a *adminRuntime) CreateSource(req domain.CreateSourceRequest) (domain.Regi
 		SourceID:        id,
 		Label:           label,
 		Path:            req.Path,
-		Kind:            domain.SourceLocalDir,
+		Kind:            kind,
+		Relational:      req.Relational,
 		DefaultCategory: cat,
 		DefaultTag:      tag,
 		ManagedByEnv:    false,
@@ -424,6 +702,7 @@ func (a *adminRuntime) CreateSource(req domain.CreateSourceRequest) (domain.Regi
 		return domain.RegisteredSource{}, domain.NewError(domain.ErrKindInvalidInput, fmt.Sprintf("source %q already exists", id))
 	}
 	a.sources[id] = src
+	a.persistSourcesLocked()
 	a.mu.Unlock()
 	return src, nil
 }
@@ -438,6 +717,11 @@ func (a *adminRuntime) DeleteSource(id string) error {
 		return domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("source %q not found", id))
 	}
 	delete(a.sources, id)
+	delete(a.cursors, id)
+	delete(a.scanCache, id)
+	a.persistSourcesLocked()
+	a.persistCursorsLocked()
+	a.persistScanCacheLocked()
 	return nil
 }
 

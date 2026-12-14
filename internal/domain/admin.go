@@ -146,31 +146,53 @@ type SourceKind string
 
 const (
 	SourceLocalDir SourceKind = "local_dir"
+	SourceSqlite   SourceKind = "sqlite"
+	SourcePostgres SourceKind = "postgres"
+	SourceMysql    SourceKind = "mysql"
 )
+
+// RelationalSourceOptions configures read-only SQLite/PostgreSQL/MySQL sources.
+// Only dsn_env (environment variable name) is stored; raw DSNs are never persisted.
+type RelationalSourceOptions struct {
+	DsnEnv          string `json:"dsn_env,omitempty"`
+	ConnectionLabel string `json:"connection_label,omitempty"`
+	SelectQuery     string `json:"select_query"`
+	IDColumn        string `json:"id_column"`
+	TitleColumn     string `json:"title_column"`
+	BodyColumn      string `json:"body_column"`
+	SummaryColumn   string `json:"summary_column,omitempty"`
+	CursorMode      string `json:"cursor_mode"`
+	CursorColumn    string `json:"cursor_column"`
+	TombstoneMode   string `json:"tombstone_mode,omitempty"`
+	TombstoneColumn string `json:"tombstone_column,omitempty"`
+	BatchLimit      int    `json:"batch_limit,omitempty"`
+}
 
 // RegisteredSource is a durable source definition.
 type RegisteredSource struct {
-	SourceID        string     `json:"source_id"`
-	Label           string     `json:"label"`
-	Path            string     `json:"path"`
-	Kind            SourceKind `json:"kind"`
-	DefaultCategory string     `json:"default_category"`
-	DefaultTag      string     `json:"default_tag"`
-	ManagedByEnv    bool       `json:"managed_by_env"`
-	CreatedAtMs     uint64     `json:"created_at_ms"`
-	LastSyncedAtMs  *uint64    `json:"last_synced_at_ms"`
-	DocumentCount   int        `json:"document_count"`
-	LastError       *string    `json:"last_error"`
+	SourceID        string                   `json:"source_id"`
+	Label           string                   `json:"label"`
+	Path            string                   `json:"path"`
+	Kind            SourceKind               `json:"kind"`
+	Relational      *RelationalSourceOptions `json:"relational,omitempty"`
+	DefaultCategory string                   `json:"default_category"`
+	DefaultTag      string                   `json:"default_tag"`
+	ManagedByEnv    bool                     `json:"managed_by_env"`
+	CreatedAtMs     uint64                   `json:"created_at_ms"`
+	LastSyncedAtMs  *uint64                  `json:"last_synced_at_ms"`
+	DocumentCount   int                      `json:"document_count"`
+	LastError       *string                  `json:"last_error"`
 }
 
 // CreateSourceRequest is the payload for POST /api/v1/sources.
 type CreateSourceRequest struct {
-	SourceID        string     `json:"source_id"`
-	Label           string     `json:"label"`
-	Path            string     `json:"path"`
-	Kind            SourceKind `json:"kind,omitempty"`
-	DefaultCategory string     `json:"default_category,omitempty"`
-	DefaultTag      string     `json:"default_tag,omitempty"`
+	SourceID        string                   `json:"source_id"`
+	Label           string                   `json:"label"`
+	Path            string                   `json:"path"`
+	Kind            SourceKind               `json:"kind,omitempty"`
+	Relational      *RelationalSourceOptions `json:"relational,omitempty"`
+	DefaultCategory string                   `json:"default_category,omitempty"`
+	DefaultTag      string                   `json:"default_tag,omitempty"`
 }
 
 // UpsertDocumentRequest is the payload for PUT /api/v1/documents/{id}.

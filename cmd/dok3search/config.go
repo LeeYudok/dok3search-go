@@ -26,6 +26,8 @@ type ServerConfig struct {
 	DictPath             string
 	UserDictPath         string
 	SynonymsPath         string
+	ClassifierEndpoint   string
+	ClassifierModel      string
 	FastStartup          bool
 	Auth                 auth.Config
 	MCPAuth              auth.Config
@@ -34,17 +36,19 @@ type ServerConfig struct {
 // LoadConfigFromEnv loads and validates ServerConfig from environment variables.
 func LoadConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
 	cfg := ServerConfig{
-		Bind:            strings.TrimSpace(getenv("DOK3_BIND")),
-		Port:            8080,
-		SourceDir:       strings.TrimSpace(getenv("DOK3_SOURCE_DIR")),
-		DataDir:         strings.TrimSpace(getenv("DOK3_DATA_DIR")),
-		StaticDir:       strings.TrimSpace(getenv("DOK3_STATIC_DIR")),
-		DesignDir:       strings.TrimSpace(getenv("DOK3_DESIGN_DIR")),
-		DictPath:        strings.TrimSpace(getenv("DOK3_DICT_PATH")),
-		UserDictPath:    strings.TrimSpace(getenv("DOK3_USER_DICT_PATH")),
-		SynonymsPath:    strings.TrimSpace(getenv("DOK3_SYNONYMS_PATH")),
-		FastStartup:     true,
-		AnalyzerProfile: analyzer.ProfileBuiltin,
+		Bind:               strings.TrimSpace(getenv("DOK3_BIND")),
+		Port:               8080,
+		SourceDir:          strings.TrimSpace(getenv("DOK3_SOURCE_DIR")),
+		DataDir:            strings.TrimSpace(getenv("DOK3_DATA_DIR")),
+		StaticDir:          strings.TrimSpace(getenv("DOK3_STATIC_DIR")),
+		DesignDir:          strings.TrimSpace(getenv("DOK3_DESIGN_DIR")),
+		DictPath:           strings.TrimSpace(getenv("DOK3_DICT_PATH")),
+		UserDictPath:       strings.TrimSpace(getenv("DOK3_USER_DICT_PATH")),
+		SynonymsPath:       strings.TrimSpace(getenv("DOK3_SYNONYMS_PATH")),
+		ClassifierEndpoint: strings.TrimSpace(getenv("DOK3_CLASSIFIER_ENDPOINT")),
+		ClassifierModel:    strings.TrimSpace(getenv("DOK3_CLASSIFIER_MODEL")),
+		FastStartup:        true,
+		AnalyzerProfile:    analyzer.ProfileBuiltin,
 	}
 	if cfg.Bind == "" {
 		cfg.Bind = "127.0.0.1"

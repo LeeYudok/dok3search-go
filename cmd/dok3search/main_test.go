@@ -11,6 +11,10 @@ import (
 	"time"
 
 	"github.com/LeeYudok/dok3search-go/internal/domain"
+	"github.com/LeeYudok/dok3search-go/internal/indexmgr"
+	"github.com/LeeYudok/dok3search-go/internal/parser"
+	"github.com/LeeYudok/dok3search-go/internal/search"
+	"github.com/LeeYudok/dok3search-go/internal/storage"
 )
 
 func TestConfigBindGuards(t *testing.T) {
@@ -133,5 +137,52 @@ func TestServerPersistentStartupSearchAndAdmin(t *testing.T) {
 	cancel()
 	if err := <-errCh; err != nil {
 		t.Fatalf("server shutdown error: %v", err)
+	}
+
+	// Verify durable sources.json and index_jobs.json were persisted on disk.
+	if _, err := os.Stat(filepath.Join(dataDir, "sources.json")); err != nil {
+		t.Fatalf("sources.json not persisted: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "index_jobs.json")); err != nil {
+		t.Fatalf("index_jobs.json not persisted: %v", err)
+	}
+}
+
+func TestIncrementalNoOpSkipsRebuildAndSeedMode(t *testing.T) {
+	srcDir := t.TempDir()
+	dataDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(srcDir, "a.md"), []byte("# A\ncontent\n"), 0o644)
+
+	cfg, err := LoadConfigFromEnv(func(k string) string {
+		switch k {
+		case "DOK3_SOURCE_DIR":
+			return srcDir
+		case "DOK3_DATA_DIR":
+			return dataDir
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("config: %v", err)
+	}
+	eng, _ := buildAnalyzerEngine(cfg)
+	st, _ := storage.OpenFileStore(dataDir)
+	mgr, _, _ := indexmgr.OpenManager(dataDir, eng, st)
+	svc := search.NewService(mgr.Index(), st)
+	rt := newAdminRuntime(svc, mgr, parser.NewRegistry(), dataDir, srcDir, 0, nil)
+
+	r1, err := rt.SyncAll("test1", domain.IndexJobFull)
+	if err != nil || !r1.Rebuilt {
+		t.Fatalf("first sync = %+v, err=%v", r1, err)
+	}
+	r2, err := rt.SyncAll("test2", domain.IndexJobIncremental)
+	if err != nil || r2.Rebuilt {
+		t.Fatalf("second incremental sync should skip rebuild (rebuilt=false), got %+v, err=%v", r2, err)
+	}
+
+	// Default seed mode produces at least the built-in operations manual.
+	docs, _, _ := loadSeedDocuments("")
+	if len(docs) == 0 || docs[0].ID != "dok3search-manual" {
+		t.Fatalf("unexpected seed docs: %+v", docs)
 	}
 }

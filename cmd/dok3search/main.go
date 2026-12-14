@@ -14,6 +14,7 @@ import (
 	"github.com/LeeYudok/dok3search-go/internal/agent"
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
 	"github.com/LeeYudok/dok3search-go/internal/api"
+	"github.com/LeeYudok/dok3search-go/internal/classifier"
 	"github.com/LeeYudok/dok3search-go/internal/domain"
 	"github.com/LeeYudok/dok3search-go/internal/index"
 	"github.com/LeeYudok/dok3search-go/internal/indexmgr"
@@ -99,7 +100,7 @@ func runStdioAgent(cliMode string, cfg ServerConfig) error {
 		idx = mgr.Index()
 		svc := search.NewService(idx, st)
 		if cfg.SourceDir != "" && !recovered {
-			rt := newAdminRuntime(svc, mgr, reg, cfg.SourceDir, 0)
+			rt := newAdminRuntime(svc, mgr, reg, cfg.DataDir, cfg.SourceDir, 0, nil)
 			if _, err := rt.SyncAll("startup", domain.IndexJobFull); err != nil {
 				return err
 			}
@@ -111,10 +112,17 @@ func runStdioAgent(cliMode string, cfg ServerConfig) error {
 	idx = index.NewInMemory("gen-memory-000001", eng)
 	svc := search.NewService(idx, st)
 	if cfg.SourceDir != "" {
-		rt := newAdminRuntime(svc, nil, reg, cfg.SourceDir, 0)
+		rt := newAdminRuntime(svc, nil, reg, "", cfg.SourceDir, 0, nil)
 		if _, err := rt.SyncAll("startup", domain.IndexJobFull); err != nil {
 			return err
 		}
+	} else {
+		seedDocs, seedOrig, seedNames := loadSeedDocuments(cfg.DesignDir)
+		_, _ = st.ReplaceAllBatch(seedDocs, seedOrig, seedNames)
+		for _, d := range st.ListDocuments() {
+			idx.UpsertDocument(d)
+		}
+		idx.Commit(nil)
 	}
 	return serveStdioProtocol(cliMode, svc, mode)
 }
@@ -197,8 +205,16 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 		idx = index.NewInMemory("gen-memory-000001", eng)
 	}
 
+	var llm *classifier.OfflineLLMClassifier
+	if cfg.ClassifierEndpoint != "" {
+		llm, err = classifier.NewOfflineLLMClassifier(cfg.ClassifierEndpoint, cfg.ClassifierModel)
+		if err != nil {
+			return err
+		}
+	}
+
 	svc := search.NewService(idx, st)
-	adminRT := newAdminRuntime(svc, mgr, reg, cfg.SourceDir, cfg.RefreshIntervalSecs)
+	adminRT := newAdminRuntime(svc, mgr, reg, cfg.DataDir, cfg.SourceDir, cfg.RefreshIntervalSecs, llm)
 
 	bgSyncDone := make(chan struct{})
 	if cfg.SourceDir != "" {
@@ -221,6 +237,12 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 		}
 	} else {
 		close(bgSyncDone)
+		seedDocs, seedOrig, seedNames := loadSeedDocuments(cfg.DesignDir)
+		_, _ = st.ReplaceAllBatch(seedDocs, seedOrig, seedNames)
+		for _, d := range st.ListDocuments() {
+			idx.UpsertDocument(d)
+		}
+		idx.Commit(nil)
 	}
 
 	defaultPrincipal := domain.AnonymousPublic()
