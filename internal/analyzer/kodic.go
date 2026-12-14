@@ -1,0 +1,1225 @@
+package analyzer
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+var (
+	kodicMagic   = [8]byte{'D', 'K', 'K', 'O', 'D', 'I', 'C', 0}
+	kodicEnd     = [4]byte{'E', 'N', 'D', 0}
+	kodicVersion = uint32(1)
+)
+
+const (
+	kodicMaxBytes    = 512 << 20
+	kodicMaxCount    = 32_000_000
+	kodicPathClamp   = int32(2147483647 - 131072)
+	kodicMaxSentence = 32 * 1024
+)
+
+// KodicCategory describes a character category from char.def.
+type KodicCategory struct {
+	Name   string
+	Invoke bool
+	Group  bool
+	Length uint32
+}
+
+// KodicCharRange maps a Unicode codepoint range [Lo, Hi] to category IDs.
+type KodicCharRange struct {
+	Lo         uint32
+	Hi         uint32
+	Categories []uint16
+}
+
+// KodicPenaltyRule defines a left-space penalty for matching POS tags.
+type KodicPenaltyRule struct {
+	Cost int32
+	Tags []string
+}
+
+// KodicLexicon stores parallel arrays of morphological entries and feature strings.
+type KodicLexicon struct {
+	LeftID   []uint16
+	RightID  []uint16
+	Cost     []int16
+	Features []string
+}
+
+// KodicDictionary is a compiled mecab-ko-dic dictionary in DKKODIC v1 format.
+type KodicDictionary struct {
+	Label         string
+	Categories    []KodicCategory
+	Ranges        []KodicCharRange
+	Penalties     []KodicPenaltyRule
+	RightSize     uint32
+	LeftSize      uint32
+	Matrix        []int16
+	UnknownCat    []uint16
+	Unknown       KodicLexicon
+	TrieLabels    []uint32
+	TrieChildren  []uint32
+	TrieEntries   []uint32
+	Words         KodicLexicon
+	unknownByCat  map[uint16][]int
+	spaceCatIndex int
+}
+
+// KodicMorpheme is one segmented token from Viterbi decoding.
+type KodicMorpheme struct {
+	Surface  string
+	Start    int
+	End      int
+	POS      string
+	Kind     string
+	Expr     string
+	Features string
+}
+
+// LoadKodicDictionary reads and validates a compiled ko-dic.bin file.
+func LoadKodicDictionary(path string) (*KodicDictionary, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read kodic dictionary %s: %w", path, err)
+	}
+	return ReadKodicDictionary(data)
+}
+
+// SaveKodicDictionary writes a KodicDictionary atomically to path.
+func SaveKodicDictionary(d *KodicDictionary, path string) error {
+	data := WriteKodicDictionary(d)
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create kodic dir %s: %w", dir, err)
+		}
+	}
+	tmp := path + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return fmt.Errorf("create temp kodic %s: %w", tmp, err)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("write temp kodic %s: %w", tmp, err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("sync temp kodic %s: %w", tmp, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("close temp kodic %s: %w", tmp, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("rename kodic %s: %w", path, err)
+	}
+	return nil
+}
+
+// WriteKodicDictionary serializes d into DKKODIC v1 little-endian binary format.
+func WriteKodicDictionary(d *KodicDictionary) []byte {
+	var buf bytes.Buffer
+	w := &kodicWriter{buf: &buf}
+	w.bytes(kodicMagic[:])
+	w.u32(kodicVersion)
+	w.str(d.Label)
+
+	w.u32(uint32(len(d.Categories)))
+	for _, c := range d.Categories {
+		w.str(c.Name)
+		if c.Invoke {
+			w.u8(1)
+		} else {
+			w.u8(0)
+		}
+		if c.Group {
+			w.u8(1)
+		} else {
+			w.u8(0)
+		}
+		w.u32(c.Length)
+	}
+
+	w.u32(uint32(len(d.Ranges)))
+	for _, r := range d.Ranges {
+		w.u32(r.Lo)
+		w.u32(r.Hi)
+		w.u16s(r.Categories)
+	}
+
+	w.u32(uint32(len(d.Penalties)))
+	for _, p := range d.Penalties {
+		w.i32(p.Cost)
+		w.u32(uint32(len(p.Tags)))
+		for _, tag := range p.Tags {
+			w.str(tag)
+		}
+	}
+
+	w.u32(d.RightSize)
+	w.u32(d.LeftSize)
+	w.i16s(d.Matrix)
+
+	w.u16s(d.UnknownCat)
+	w.lexicon(&d.Unknown)
+
+	w.u32s(d.TrieLabels)
+	w.u32s(d.TrieChildren)
+	w.u32s(d.TrieEntries)
+
+	w.lexicon(&d.Words)
+	w.bytes(kodicEnd[:])
+	return buf.Bytes()
+}
+
+// ReadKodicDictionary decodes and validates DKKODIC v1 bytes without panicking.
+func ReadKodicDictionary(data []byte) (*KodicDictionary, error) {
+	if len(data) < len(kodicMagic)+4+len(kodicEnd) || len(data) > kodicMaxBytes {
+		return nil, errors.New("kodic: invalid dictionary size")
+	}
+	r := &kodicReader{data: data}
+	magic, err := r.bytes(8)
+	if err != nil || !bytes.Equal(magic, kodicMagic[:]) {
+		return nil, errors.New("kodic: invalid magic header")
+	}
+	ver, err := r.u32()
+	if err != nil || ver != kodicVersion {
+		return nil, fmt.Errorf("kodic: unsupported format version %d", ver)
+	}
+	label, err := r.str()
+	if err != nil {
+		return nil, err
+	}
+
+	catCount, err := r.count(16)
+	if err != nil {
+		return nil, err
+	}
+	cats := make([]KodicCategory, catCount)
+	for i := range catCount {
+		name, err := r.str()
+		if err != nil {
+			return nil, err
+		}
+		inv, err := r.u8()
+		if err != nil {
+			return nil, err
+		}
+		grp, err := r.u8()
+		if err != nil {
+			return nil, err
+		}
+		length, err := r.u32()
+		if err != nil {
+			return nil, err
+		}
+		cats[i] = KodicCategory{Name: name, Invoke: inv != 0, Group: grp != 0, Length: length}
+	}
+
+	rangeCount, err := r.count(12)
+	if err != nil {
+		return nil, err
+	}
+	ranges := make([]KodicCharRange, rangeCount)
+	for i := range rangeCount {
+		lo, err := r.u32()
+		if err != nil {
+			return nil, err
+		}
+		hi, err := r.u32()
+		if err != nil {
+			return nil, err
+		}
+		cs, err := r.u16s()
+		if err != nil {
+			return nil, err
+		}
+		ranges[i] = KodicCharRange{Lo: lo, Hi: hi, Categories: cs}
+	}
+
+	penCount, err := r.count(8)
+	if err != nil {
+		return nil, err
+	}
+	penalties := make([]KodicPenaltyRule, penCount)
+	for i := range penCount {
+		cost, err := r.i32()
+		if err != nil {
+			return nil, err
+		}
+		tc, err := r.count(4)
+		if err != nil {
+			return nil, err
+		}
+		tags := make([]string, tc)
+		for j := range tc {
+			t, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			tags[j] = t
+		}
+		penalties[i] = KodicPenaltyRule{Cost: cost, Tags: tags}
+	}
+
+	rightSize, err := r.u32()
+	if err != nil {
+		return nil, err
+	}
+	leftSize, err := r.u32()
+	if err != nil {
+		return nil, err
+	}
+	matrix, err := r.i16s()
+	if err != nil {
+		return nil, err
+	}
+	if uint64(rightSize)*uint64(leftSize) != uint64(len(matrix)) {
+		return nil, errors.New("kodic: matrix length mismatch")
+	}
+
+	unkCat, err := r.u16s()
+	if err != nil {
+		return nil, err
+	}
+	unkLex, err := r.lexicon()
+	if err != nil {
+		return nil, err
+	}
+	if len(unkCat) != len(unkLex.LeftID) {
+		return nil, errors.New("kodic: unknown category length mismatch")
+	}
+
+	trieLabels, err := r.u32s()
+	if err != nil {
+		return nil, err
+	}
+	trieChildren, err := r.u32s()
+	if err != nil {
+		return nil, err
+	}
+	trieEntries, err := r.u32s()
+	if err != nil {
+		return nil, err
+	}
+	if len(trieLabels) == 0 || len(trieChildren) != len(trieLabels)+1 || len(trieEntries) != len(trieLabels)+1 {
+		return nil, errors.New("kodic: invalid trie layout")
+	}
+
+	wordLex, err := r.lexicon()
+	if err != nil {
+		return nil, err
+	}
+
+	endTag, err := r.bytes(4)
+	if err != nil || !bytes.Equal(endTag, kodicEnd[:]) {
+		return nil, errors.New("kodic: missing END trailer")
+	}
+	if r.pos != len(r.data) {
+		return nil, errors.New("kodic: trailing bytes after END")
+	}
+
+	dict := &KodicDictionary{
+		Label:         label,
+		Categories:    cats,
+		Ranges:        ranges,
+		Penalties:     penalties,
+		RightSize:     rightSize,
+		LeftSize:      leftSize,
+		Matrix:        matrix,
+		UnknownCat:    unkCat,
+		Unknown:       unkLex,
+		TrieLabels:    trieLabels,
+		TrieChildren:  trieChildren,
+		TrieEntries:   trieEntries,
+		Words:         wordLex,
+		unknownByCat:  make(map[uint16][]int),
+		spaceCatIndex: -1,
+	}
+	dict.initDerived()
+	return dict, nil
+}
+
+func (d *KodicDictionary) initDerived() {
+	d.unknownByCat = make(map[uint16][]int)
+	for i, cat := range d.UnknownCat {
+		d.unknownByCat[cat] = append(d.unknownByCat[cat], i)
+	}
+	d.spaceCatIndex = -1
+	for i, c := range d.Categories {
+		if c.Name == "SPACE" {
+			d.spaceCatIndex = i
+			break
+		}
+	}
+}
+
+func (d *KodicDictionary) connectionCost(rightID, leftID uint16) int32 {
+	if uint32(rightID) >= d.RightSize || uint32(leftID) >= d.LeftSize {
+		return 0
+	}
+	idx := uint64(leftID)*uint64(d.RightSize) + uint64(rightID)
+	if idx >= uint64(len(d.Matrix)) {
+		return 0
+	}
+	return int32(d.Matrix[idx])
+}
+
+func (d *KodicDictionary) charCategories(r rune) []uint16 {
+	cp := uint32(r)
+	for _, rg := range d.Ranges {
+		if cp >= rg.Lo && cp <= rg.Hi {
+			return rg.Categories
+		}
+	}
+	if len(d.Categories) > 0 {
+		return []uint16{0}
+	}
+	return nil
+}
+
+func (d *KodicDictionary) lookupPrefix(runes []rune, start int) []kodicMatch {
+	var out []kodicMatch
+	if len(d.TrieLabels) == 0 {
+		return out
+	}
+	node := uint32(0)
+	for i := start; i < len(runes); i++ {
+		ch := uint32(runes[i])
+		cStart := d.TrieChildren[node]
+		cEnd := d.TrieChildren[node+1]
+		if cStart > cEnd || int(cEnd) > len(d.TrieLabels) {
+			break
+		}
+		// Binary search child labels in [cStart, cEnd).
+		lo, hi := cStart, cEnd
+		found := false
+		for lo < hi {
+			mid := lo + (hi-lo)/2
+			lbl := d.TrieLabels[mid]
+			if lbl == ch {
+				node = mid
+				found = true
+				break
+			}
+			if lbl < ch {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		if !found {
+			break
+		}
+		eStart := d.TrieEntries[node]
+		eEnd := d.TrieEntries[node+1]
+		if eStart < eEnd && int(eEnd) <= len(d.Words.LeftID) {
+			for ei := eStart; ei < eEnd; ei++ {
+				out = append(out, kodicMatch{
+					endPos:  i + 1,
+					wordIdx: int(ei),
+				})
+			}
+		}
+	}
+	return out
+}
+
+type kodicMatch struct {
+	endPos  int
+	wordIdx int
+}
+
+type kodicEdge struct {
+	pathCost int32
+	prevEnd  int
+	prevIdx  int
+	start    int
+	end      int
+	rightID  uint16
+	unknown  bool
+	wordIdx  int
+}
+
+// Segment runs Viterbi decoding over text and returns morphemes (whitespace dropped).
+func (d *KodicDictionary) Segment(text string) []KodicMorpheme {
+	if d == nil || text == "" {
+		return nil
+	}
+	var all []KodicMorpheme
+	offset := 0
+	for offset < len(text) {
+		end := nextSentenceBreak(text, offset)
+		chunk := text[offset:end]
+		all = append(all, d.segmentSentence(chunk, offset)...)
+		offset = end
+	}
+	return all
+}
+
+func nextSentenceBreak(text string, start int) int {
+	limit := start + kodicMaxSentence
+	if limit > len(text) {
+		limit = len(text)
+	}
+	for i := start; i < limit; {
+		r, sz := decodeRuneAt(text, i)
+		i += sz
+		if r == '\n' || r == '\t' || r == '。' || r == '、' {
+			return i
+		}
+	}
+	return limit
+}
+
+func decodeRuneAt(s string, i int) (rune, int) {
+	b := s[i]
+	if b < 0x80 {
+		return rune(b), 1
+	}
+	for _, r := range s[i:] {
+		return r, len(string(r))
+	}
+	return rune(b), 1
+}
+
+func (d *KodicDictionary) segmentSentence(sentence string, baseOffset int) []KodicMorpheme {
+	runes := []rune(sentence)
+	n := len(runes)
+	if n == 0 {
+		return nil
+	}
+	byteOffsets := make([]int, n+1)
+	pos := 0
+	for i, r := range runes {
+		byteOffsets[i] = pos
+		pos += len(string(r))
+	}
+	byteOffsets[n] = pos
+
+	endsAt := make([][]kodicEdge, n+1)
+	endsAt[0] = []kodicEdge{{pathCost: 0, prevEnd: -1, prevIdx: -1, rightID: 0}}
+
+	addEdge := func(start, end int, leftID, rightID uint16, wordCost int16, unknown bool, wordIdx int) {
+		bestCost := kodicPathClamp
+		bestPrev := -1
+		for pi, prev := range endsAt[start] {
+			c := int64(prev.pathCost) + int64(d.connectionCost(prev.rightID, leftID)) + int64(wordCost)
+			if c > int64(kodicPathClamp) {
+				c = int64(kodicPathClamp)
+			}
+			if int32(c) < bestCost || bestPrev == -1 {
+				bestCost = int32(c)
+				bestPrev = pi
+			}
+		}
+		if bestPrev >= 0 {
+			endsAt[end] = append(endsAt[end], kodicEdge{
+				pathCost: bestCost,
+				prevEnd:  start,
+				prevIdx:  bestPrev,
+				start:    start,
+				end:      end,
+				rightID:  rightID,
+				unknown:  unknown,
+				wordIdx:  wordIdx,
+			})
+		}
+	}
+
+	for i := range n {
+		if len(endsAt[i]) == 0 {
+			continue
+		}
+		matches := d.lookupPrefix(runes, i)
+		for _, m := range matches {
+			addEdge(i, m.endPos, d.Words.LeftID[m.wordIdx], d.Words.RightID[m.wordIdx], d.Words.Cost[m.wordIdx], false, m.wordIdx)
+		}
+
+		cats := d.charCategories(runes[i])
+		if len(cats) == 0 {
+			continue
+		}
+		catID := cats[0]
+		invoke := len(matches) == 0
+		var group bool
+		var maxLen uint32
+		if int(catID) < len(d.Categories) {
+			c := d.Categories[catID]
+			if c.Invoke {
+				invoke = true
+			}
+			group = c.Group
+			maxLen = c.Length
+		}
+		if !invoke {
+			continue
+		}
+		unkIndices := d.unknownByCat[catID]
+		if len(unkIndices) == 0 {
+			// Fallback single char unknown edge so Viterbi never stalls.
+			addEdge(i, i+1, 0, 0, 5000, true, -1)
+			continue
+		}
+		emitUnknown := func(end int) {
+			for _, ui := range unkIndices {
+				addEdge(i, end, d.Unknown.LeftID[ui], d.Unknown.RightID[ui], d.Unknown.Cost[ui], true, ui)
+			}
+		}
+		if group {
+			end := i + 1
+			for end < n {
+				nc := d.charCategories(runes[end])
+				if len(nc) == 0 || nc[0] != catID {
+					break
+				}
+				end++
+			}
+			emitUnknown(end)
+		}
+		if maxLen > 0 {
+			limit := i + int(maxLen)
+			if limit > n {
+				limit = n
+			}
+			for end := i + 1; end <= limit; end++ {
+				if end > i+1 {
+					nc := d.charCategories(runes[end-1])
+					if len(nc) == 0 || nc[0] != catID {
+						break
+					}
+				}
+				emitUnknown(end)
+			}
+		}
+		if !group && maxLen == 0 {
+			emitUnknown(i + 1)
+		}
+	}
+
+	if len(endsAt[n]) == 0 {
+		return nil
+	}
+	bestFinal := 0
+	bestCost := kodicPathClamp
+	for idx, e := range endsAt[n] {
+		c := int64(e.pathCost) + int64(d.connectionCost(e.rightID, 0))
+		if int32(c) < bestCost || idx == 0 {
+			bestCost = int32(c)
+			bestFinal = idx
+		}
+	}
+
+	var reversed []kodicEdge
+	curEnd, curIdx := n, bestFinal
+	for curEnd > 0 {
+		e := endsAt[curEnd][curIdx]
+		reversed = append(reversed, e)
+		curEnd, curIdx = e.prevEnd, e.prevIdx
+	}
+
+	out := make([]KodicMorpheme, 0, len(reversed))
+	for i := len(reversed) - 1; i >= 0; i-- {
+		e := reversed[i]
+		bStart := byteOffsets[e.start]
+		bEnd := byteOffsets[e.end]
+		surface := sentence[bStart:bEnd]
+		if strings.TrimSpace(surface) == "" {
+			continue
+		}
+		var feat string
+		if e.unknown {
+			if e.wordIdx >= 0 && e.wordIdx < len(d.Unknown.Features) {
+				feat = d.Unknown.Features[e.wordIdx]
+			}
+		} else if e.wordIdx >= 0 && e.wordIdx < len(d.Words.Features) {
+			feat = d.Words.Features[e.wordIdx]
+		}
+		posTag, kind, expr := parseKodicFeature(feat)
+		out = append(out, KodicMorpheme{
+			Surface:  surface,
+			Start:    baseOffset + bStart,
+			End:      baseOffset + bEnd,
+			POS:      posTag,
+			Kind:     kind,
+			Expr:     expr,
+			Features: feat,
+		})
+	}
+	return out
+}
+
+func parseKodicFeature(feat string) (pos, kind, expr string) {
+	if feat == "" {
+		return "*", "*", "*"
+	}
+	parts := strings.Split(feat, ",")
+	pos = parts[0]
+	kind = "*"
+	expr = "*"
+	if len(parts) > 4 && parts[4] != "" {
+		kind = parts[4]
+	}
+	if len(parts) > 7 && parts[7] != "" {
+		expr = parts[7]
+	}
+	return pos, kind, expr
+}
+
+// BuildKodicTrie constructs the sorted flat trie arrays from surface->entry mappings.
+type KodicBuildEntry struct {
+	Surface  string
+	LeftID   uint16
+	RightID  uint16
+	Cost     int16
+	Features string
+}
+
+type trieBuildNode struct {
+	label    uint32
+	children map[uint32]*trieBuildNode
+	entries  []KodicBuildEntry
+}
+
+// BuildSimpleKodicDictionary builds a KodicDictionary from categories, ranges, matrix, unknowns, and word entries.
+func BuildSimpleKodicDictionary(
+	label string,
+	cats []KodicCategory,
+	ranges []KodicCharRange,
+	rightSize, leftSize uint32,
+	matrix []int16,
+	unknownCat []uint16,
+	unknown KodicLexicon,
+	entries []KodicBuildEntry,
+) *KodicDictionary {
+	root := &trieBuildNode{children: make(map[uint32]*trieBuildNode)}
+	for _, e := range entries {
+		cur := root
+		for _, r := range e.Surface {
+			ch := uint32(r)
+			next := cur.children[ch]
+			if next == nil {
+				next = &trieBuildNode{label: ch, children: make(map[uint32]*trieBuildNode)}
+				cur.children[ch] = next
+			}
+			cur = next
+		}
+		cur.entries = append(cur.entries, e)
+	}
+
+	// BFS flatten so each node's children occupy a contiguous sorted range.
+	queue := []*trieBuildNode{root}
+	labels := make([]uint32, 0, 1024)
+	childStarts := make([]uint32, 0, 1025)
+	entryStarts := make([]uint32, 0, 1025)
+	var words KodicLexicon
+
+	childCursor := uint32(1)
+	for len(queue) > 0 {
+		node := queue[0]
+		queue = queue[1:]
+		labels = append(labels, node.label)
+		childStarts = append(childStarts, childCursor)
+		entryStarts = append(entryStarts, uint32(len(words.LeftID)))
+
+		for _, e := range node.entries {
+			words.LeftID = append(words.LeftID, e.LeftID)
+			words.RightID = append(words.RightID, e.RightID)
+			words.Cost = append(words.Cost, e.Cost)
+			words.Features = append(words.Features, e.Features)
+		}
+
+		keys := make([]uint32, 0, len(node.children))
+		for k := range node.children {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+		for _, k := range keys {
+			queue = append(queue, node.children[k])
+		}
+		childCursor += uint32(len(keys))
+	}
+	childStarts = append(childStarts, childCursor)
+	entryStarts = append(entryStarts, uint32(len(words.LeftID)))
+
+	d := &KodicDictionary{
+		Label:        label,
+		Categories:   cats,
+		Ranges:       ranges,
+		RightSize:    rightSize,
+		LeftSize:     leftSize,
+		Matrix:       matrix,
+		UnknownCat:   unknownCat,
+		Unknown:      unknown,
+		TrieLabels:   labels,
+		TrieChildren: childStarts,
+		TrieEntries:  entryStarts,
+		Words:        words,
+	}
+	d.initDerived()
+	return d
+}
+
+// CompileKodicDir compiles a mecab-ko-dic source directory (char.def, unk.def, matrix.def, *.csv).
+func CompileKodicDir(srcDir string) (*KodicDictionary, error) {
+	cats, ranges, catMap, err := parseCharDef(filepath.Join(srcDir, "char.def"))
+	if err != nil {
+		return nil, err
+	}
+	rightSize, leftSize, matrix, err := parseMatrixDef(filepath.Join(srcDir, "matrix.def"))
+	if err != nil {
+		return nil, err
+	}
+	unkCat, unkLex, err := parseUnkDef(filepath.Join(srcDir, "unk.def"), catMap)
+	if err != nil {
+		return nil, err
+	}
+	dirEntries, err := os.ReadDir(srcDir)
+	if err != nil {
+		return nil, fmt.Errorf("read kodic dir %s: %w", srcDir, err)
+	}
+	var csvFiles []string
+	for _, de := range dirEntries {
+		if !de.IsDir() && strings.HasSuffix(strings.ToLower(de.Name()), ".csv") {
+			csvFiles = append(csvFiles, filepath.Join(srcDir, de.Name()))
+		}
+	}
+	sort.Strings(csvFiles)
+	var wordEntries []KodicBuildEntry
+	for _, cf := range csvFiles {
+		parsed, err := parseKodicCSV(cf)
+		if err != nil {
+			return nil, err
+		}
+		wordEntries = append(wordEntries, parsed...)
+	}
+	label := filepath.Base(srcDir)
+	return BuildSimpleKodicDictionary(label, cats, ranges, rightSize, leftSize, matrix, unkCat, unkLex, wordEntries), nil
+}
+
+func parseCharDef(path string) ([]KodicCategory, []KodicCharRange, map[string]uint16, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("read char.def: %w", err)
+	}
+	var cats []KodicCategory
+	var ranges []KodicCharRange
+	catMap := make(map[string]uint16)
+	for _, line := range strings.Split(string(raw), "\n") {
+		if idx := strings.IndexByte(line, '#'); idx >= 0 {
+			line = line[:idx]
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if strings.HasPrefix(fields[0], "0x") || strings.HasPrefix(fields[0], "0X") {
+			loStr, hiStr, hasRange := strings.Cut(fields[0], "..")
+			lo, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(loStr), "0x"), 16, 32)
+			if err != nil {
+				continue
+			}
+			hi := lo
+			if hasRange {
+				hi, err = strconv.ParseUint(strings.TrimPrefix(strings.ToLower(hiStr), "0x"), 16, 32)
+				if err != nil {
+					continue
+				}
+			}
+			var ids []uint16
+			for _, name := range fields[1:] {
+				if id, ok := catMap[name]; ok {
+					ids = append(ids, id)
+				}
+			}
+			if len(ids) > 0 {
+				ranges = append(ranges, KodicCharRange{Lo: uint32(lo), Hi: uint32(hi), Categories: ids})
+			}
+		} else if len(fields) >= 4 {
+			inv, _ := strconv.Atoi(fields[1])
+			grp, _ := strconv.Atoi(fields[2])
+			length, _ := strconv.Atoi(fields[3])
+			catMap[fields[0]] = uint16(len(cats))
+			cats = append(cats, KodicCategory{
+				Name:   fields[0],
+				Invoke: inv != 0,
+				Group:  grp != 0,
+				Length: uint32(max(length, 0)),
+			})
+		}
+	}
+	return cats, ranges, catMap, nil
+}
+
+func parseMatrixDef(path string) (uint32, uint32, []int16, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("read matrix.def: %w", err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	header := strings.Fields(lines[0])
+	if len(header) < 2 {
+		return 0, 0, nil, errors.New("matrix.def: invalid header")
+	}
+	rSize, err := strconv.ParseUint(header[0], 10, 32)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("matrix.def right size: %w", err)
+	}
+	lSize, err := strconv.ParseUint(header[1], 10, 32)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("matrix.def left size: %w", err)
+	}
+	matrix := make([]int16, rSize*lSize)
+	for _, line := range lines[1:] {
+		f := strings.Fields(line)
+		if len(f) < 3 {
+			continue
+		}
+		rid, err1 := strconv.ParseUint(f[0], 10, 32)
+		lid, err2 := strconv.ParseUint(f[1], 10, 32)
+		cost, err3 := strconv.ParseInt(f[2], 10, 16)
+		if err1 == nil && err2 == nil && err3 == nil && rid < rSize && lid < lSize {
+			matrix[lid*rSize+rid] = int16(cost)
+		}
+	}
+	return uint32(rSize), uint32(lSize), matrix, nil
+}
+
+func parseUnkDef(path string, catMap map[string]uint16) ([]uint16, KodicLexicon, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, KodicLexicon{}, fmt.Errorf("open unk.def: %w", err)
+	}
+	defer f.Close()
+	r := csv.NewReader(f)
+	r.FieldsPerRecord = -1
+	var cats []uint16
+	var lex KodicLexicon
+	for {
+		rec, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil || len(rec) < 4 {
+			continue
+		}
+		cid, ok := catMap[rec[0]]
+		if !ok {
+			continue
+		}
+		lid, _ := strconv.ParseUint(rec[1], 10, 16)
+		rid, _ := strconv.ParseUint(rec[2], 10, 16)
+		cost, _ := strconv.ParseInt(rec[3], 10, 16)
+		cats = append(cats, cid)
+		lex.LeftID = append(lex.LeftID, uint16(lid))
+		lex.RightID = append(lex.RightID, uint16(rid))
+		lex.Cost = append(lex.Cost, int16(cost))
+		lex.Features = append(lex.Features, strings.Join(rec[4:], ","))
+	}
+	return cats, lex, nil
+}
+
+func parseKodicCSV(path string) ([]KodicBuildEntry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer f.Close()
+	r := csv.NewReader(f)
+	r.FieldsPerRecord = -1
+	var out []KodicBuildEntry
+	for {
+		rec, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil || len(rec) < 4 || rec[0] == "" {
+			continue
+		}
+		lid, _ := strconv.ParseUint(rec[1], 10, 16)
+		rid, _ := strconv.ParseUint(rec[2], 10, 16)
+		cost, _ := strconv.ParseInt(rec[3], 10, 16)
+		out = append(out, KodicBuildEntry{
+			Surface:  rec[0],
+			LeftID:   uint16(lid),
+			RightID:  uint16(rid),
+			Cost:     int16(cost),
+			Features: strings.Join(rec[4:], ","),
+		})
+	}
+	return out, nil
+}
+
+type kodicWriter struct {
+	buf *bytes.Buffer
+}
+
+func (w *kodicWriter) bytes(b []byte) { _, _ = w.buf.Write(b) }
+func (w *kodicWriter) u8(v uint8)     { _ = w.buf.WriteByte(v) }
+func (w *kodicWriter) u16(v uint16) {
+	var b [2]byte
+	binary.LittleEndian.PutUint16(b[:], v)
+	_, _ = w.buf.Write(b[:])
+}
+func (w *kodicWriter) i16(v int16) { w.u16(uint16(v)) }
+func (w *kodicWriter) u32(v uint32) {
+	var b [4]byte
+	binary.LittleEndian.PutUint32(b[:], v)
+	_, _ = w.buf.Write(b[:])
+}
+func (w *kodicWriter) i32(v int32) { w.u32(uint32(v)) }
+func (w *kodicWriter) str(s string) {
+	w.u32(uint32(len(s)))
+	_, _ = w.buf.WriteString(s)
+}
+func (w *kodicWriter) u16s(vals []uint16) {
+	w.u32(uint32(len(vals)))
+	for _, v := range vals {
+		w.u16(v)
+	}
+}
+func (w *kodicWriter) i16s(vals []int16) {
+	w.u32(uint32(len(vals)))
+	for _, v := range vals {
+		w.i16(v)
+	}
+}
+func (w *kodicWriter) u32s(vals []uint32) {
+	w.u32(uint32(len(vals)))
+	for _, v := range vals {
+		w.u32(v)
+	}
+}
+func (w *kodicWriter) lexicon(lex *KodicLexicon) {
+	w.u16s(lex.LeftID)
+	w.u16s(lex.RightID)
+	w.i16s(lex.Cost)
+	offsets := make([]uint32, len(lex.Features)+1)
+	var blob strings.Builder
+	for i, f := range lex.Features {
+		offsets[i] = uint32(blob.Len())
+		blob.WriteString(f)
+	}
+	offsets[len(lex.Features)] = uint32(blob.Len())
+	w.u32s(offsets)
+	w.str(blob.String())
+}
+
+type kodicReader struct {
+	data []byte
+	pos  int
+}
+
+func (r *kodicReader) rem() int { return len(r.data) - r.pos }
+
+func (r *kodicReader) bytes(n int) ([]byte, error) {
+	if n < 0 || n > r.rem() {
+		return nil, errors.New("kodic: unexpected EOF")
+	}
+	out := r.data[r.pos : r.pos+n]
+	r.pos += n
+	return out, nil
+}
+
+func (r *kodicReader) u8() (uint8, error) {
+	b, err := r.bytes(1)
+	if err != nil {
+		return 0, err
+	}
+	return b[0], nil
+}
+
+func (r *kodicReader) u16() (uint16, error) {
+	b, err := r.bytes(2)
+	if err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint16(b), nil
+}
+
+func (r *kodicReader) u32() (uint32, error) {
+	b, err := r.bytes(4)
+	if err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint32(b), nil
+}
+
+func (r *kodicReader) i32() (int32, error) {
+	v, err := r.u32()
+	return int32(v), err
+}
+
+func (r *kodicReader) count(minBytesPerItem int) (int, error) {
+	n, err := r.u32()
+	if err != nil {
+		return 0, err
+	}
+	if int(n) > kodicMaxCount || (minBytesPerItem > 0 && int64(n)*int64(minBytesPerItem) > int64(r.rem())) {
+		return 0, errors.New("kodic: count exceeds remaining bytes")
+	}
+	return int(n), nil
+}
+
+func (r *kodicReader) str() (string, error) {
+	n, err := r.count(1)
+	if err != nil {
+		return "", err
+	}
+	b, err := r.bytes(n)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func (r *kodicReader) u16s() ([]uint16, error) {
+	n, err := r.count(2)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]uint16, n)
+	for i := range n {
+		v, err := r.u16()
+		if err != nil {
+			return nil, err
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
+func (r *kodicReader) i16s() ([]int16, error) {
+	n, err := r.count(2)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]int16, n)
+	for i := range n {
+		v, err := r.u16()
+		if err != nil {
+			return nil, err
+		}
+		out[i] = int16(v)
+	}
+	return out, nil
+}
+
+func (r *kodicReader) u32s() ([]uint32, error) {
+	n, err := r.count(4)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]uint32, n)
+	for i := range n {
+		v, err := r.u32()
+		if err != nil {
+			return nil, err
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
+func (r *kodicReader) lexicon() (KodicLexicon, error) {
+	lids, err := r.u16s()
+	if err != nil {
+		return KodicLexicon{}, err
+	}
+	rids, err := r.u16s()
+	if err != nil {
+		return KodicLexicon{}, err
+	}
+	costs, err := r.i16s()
+	if err != nil {
+		return KodicLexicon{}, err
+	}
+	if len(lids) != len(rids) || len(lids) != len(costs) {
+		return KodicLexicon{}, errors.New("kodic: lexicon column mismatch")
+	}
+	offsets, err := r.u32s()
+	if err != nil {
+		return KodicLexicon{}, err
+	}
+	if len(offsets) != len(lids)+1 {
+		return KodicLexicon{}, errors.New("kodic: feature offset length mismatch")
+	}
+	blob, err := r.str()
+	if err != nil {
+		return KodicLexicon{}, err
+	}
+	feats := make([]string, len(lids))
+	for i := range len(lids) {
+		s, e := int(offsets[i]), int(offsets[i+1])
+		if s > e || e > len(blob) {
+			return KodicLexicon{}, errors.New("kodic: feature offset out of bounds")
+		}
+		feats[i] = blob[s:e]
+	}
+	return KodicLexicon{LeftID: lids, RightID: rids, Cost: costs, Features: feats}, nil
+}
+
+// isKodicStopPOS checks Korean particles/endings dropped in nori-discard/nori-mixed modes.
+func isKodicStopPOS(pos string) bool {
+	if pos == "" {
+		return false
+	}
+	if strings.HasPrefix(pos, "J") || strings.HasPrefix(pos, "E") || strings.HasPrefix(pos, "S") {
+		return true
+	}
+	return false
+}
+
+// kodicTerms extracts searchable tokens from morphemes according to profile.
+func kodicTerms(morphemes []KodicMorpheme, profile Profile) []string {
+	var out []string
+	for _, m := range morphemes {
+		if profile == ProfileNoriDiscard && isKodicStopPOS(m.POS) {
+			continue
+		}
+		surf := strings.ToLower(strings.TrimSpace(m.Surface))
+		if surf != "" && hasAlphaNumRune(surf) {
+			out = append(out, surf)
+		}
+		if (profile == ProfileNoriMixed || profile == ProfileNoriDiscard) &&
+			(m.Kind == "Compound" || m.Kind == "Inflect" || m.Kind == "Preanalysis") &&
+			m.Expr != "" && m.Expr != "*" {
+			for _, part := range strings.Split(m.Expr, "+") {
+				tok, pos, _ := strings.Cut(part, "/")
+				pos, _, _ = strings.Cut(pos, "/")
+				if profile == ProfileNoriDiscard && isKodicStopPOS(pos) {
+					continue
+				}
+				low := strings.ToLower(strings.TrimSpace(tok))
+				if low != "" && low != surf && hasAlphaNumRune(low) {
+					out = append(out, low)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func hasAlphaNumRune(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,354 @@
+package analyzer
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Profile selects the active Korean morphological analyzer profile.
+type Profile string
+
+const (
+	ProfileBuiltin     Profile = "builtin"
+	ProfileLindera     Profile = "lindera"
+	ProfileNoriMixed   Profile = "nori-mixed"
+	ProfileNoriDiscard Profile = "nori-discard"
+)
+
+// BuiltinAnalyzerVersion is bumped when default tokenization rules change incompatibly.
+const BuiltinAnalyzerVersion uint64 = 2
+
+// ParseProfile validates and normalizes an analyzer profile name.
+func ParseProfile(raw string) (Profile, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "builtin":
+		return ProfileBuiltin, nil
+	case "lindera":
+		return ProfileLindera, nil
+	case "nori-mixed":
+		return ProfileNoriMixed, nil
+	case "nori-discard":
+		return ProfileNoriDiscard, nil
+	default:
+		return "", fmt.Errorf("unsupported analyzer profile %q", raw)
+	}
+}
+
+// AnalyzeOptions controls which additional tokens text analysis emits.
+type AnalyzeOptions struct {
+	SplitIdentifiers bool
+	CharNgrams       bool
+}
+
+// DefaultAnalyzeOptions returns the standard indexing/search options.
+func DefaultAnalyzeOptions() AnalyzeOptions {
+	return AnalyzeOptions{
+		SplitIdentifiers: true,
+		CharNgrams:       true,
+	}
+}
+
+// AnalyzedTokens holds tokens in input order (duplicates retained).
+type AnalyzedTokens struct {
+	Terms      []string
+	CharNgrams []string
+}
+
+// Engine executes text analysis with optional kodic dictionary and synonyms.
+type Engine struct {
+	profile  Profile
+	version  uint64
+	kodic    *KodicDictionary
+	synonyms *SynonymTable
+}
+
+// NewBuiltinEngine creates the default built-in analyzer engine.
+func NewBuiltinEngine() *Engine {
+	return &Engine{
+		profile:  ProfileBuiltin,
+		version:  BuiltinAnalyzerVersion,
+		synonyms: NewBuiltinSynonymTable(),
+	}
+}
+
+// NewEngine creates an Engine configured with profile, optional kodic dictionary, and synonyms.
+func NewEngine(profile Profile, kodic *KodicDictionary, synonyms *SynonymTable) (*Engine, error) {
+	if profile != ProfileBuiltin && kodic == nil {
+		return nil, fmt.Errorf("analyzer profile %q requires a compiled ko-dic.bin dictionary", profile)
+	}
+	if synonyms == nil {
+		synonyms = NewBuiltinSynonymTable()
+	}
+	ver := BuiltinAnalyzerVersion
+	if profile != ProfileBuiltin {
+		ver = 100
+		switch profile {
+		case ProfileLindera:
+			ver += 1
+		case ProfileNoriMixed:
+			ver += 2
+		case ProfileNoriDiscard:
+			ver += 3
+		}
+	}
+	return &Engine{
+		profile:  profile,
+		version:  ver,
+		kodic:    kodic,
+		synonyms: synonyms,
+	}, nil
+}
+
+// Profile returns the active analyzer profile.
+func (e *Engine) Profile() Profile {
+	if e == nil {
+		return ProfileBuiltin
+	}
+	return e.profile
+}
+
+// Version returns the active analyzer version.
+func (e *Engine) Version() uint64 {
+	if e == nil {
+		return BuiltinAnalyzerVersion
+	}
+	return e.version
+}
+
+// Synonyms returns the active synonym table.
+func (e *Engine) Synonyms() *SynonymTable {
+	if e == nil || e.synonyms == nil {
+		return NewBuiltinSynonymTable()
+	}
+	return e.synonyms
+}
+
+// AnalyzeText analyzes Unicode text with identifier splitting, Korean expansion, and optional n-grams.
+func (e *Engine) AnalyzeText(text string, opts AnalyzeOptions) AnalyzedTokens {
+	var terms []string
+	for _, word := range Words(text) {
+		lower := strings.ToLower(word)
+		terms = append(terms, lower)
+		if opts.SplitIdentifiers {
+			for _, comp := range IdentifierComponents(word) {
+				cl := strings.ToLower(comp)
+				if cl != "" && cl != lower {
+					terms = append(terms, cl)
+				}
+			}
+			for _, exp := range KoreanExpansions(lower) {
+				if exp != "" && exp != lower {
+					terms = append(terms, exp)
+				}
+			}
+		}
+	}
+	if e != nil && e.kodic != nil && e.profile != ProfileBuiltin {
+		morphemes := e.kodic.Segment(text)
+		terms = append(terms, kodicTerms(morphemes, e.profile)...)
+	}
+	var grams []string
+	if opts.CharNgrams {
+		grams = GenerateCharNgrams(text)
+	}
+	if terms == nil {
+		terms = []string{}
+	}
+	if grams == nil {
+		grams = []string{}
+	}
+	return AnalyzedTokens{
+		Terms:      terms,
+		CharNgrams: grams,
+	}
+}
+
+// NormalizeQueryTerms returns unique lowercase query terms in first-occurrence order.
+func (e *Engine) NormalizeQueryTerms(query string) []string {
+	analyzed := e.AnalyzeText(query, AnalyzeOptions{SplitIdentifiers: true, CharNgrams: false})
+	seen := make(map[string]bool, len(analyzed.Terms))
+	out := make([]string, 0, len(analyzed.Terms))
+	for _, t := range analyzed.Terms {
+		if !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// SectionCandidate is a lightweight section view for SelectMatchedSectionID.
+type SectionCandidate struct {
+	SectionID string
+	Heading   string
+	Body      string
+}
+
+// SelectMatchedSectionID picks the best-matching non-empty section for query,
+// skipping empty-body preambles whenever at least one non-empty section exists.
+func SelectMatchedSectionID(eng *Engine, query string, sections []SectionCandidate) (string, bool) {
+	if len(sections) == 0 {
+		return "", false
+	}
+	if eng == nil {
+		eng = NewBuiltinEngine()
+	}
+	nonEmpty := make([]SectionCandidate, 0, len(sections))
+	for _, s := range sections {
+		if strings.TrimSpace(s.Body) != "" {
+			nonEmpty = append(nonEmpty, s)
+		}
+	}
+	if len(nonEmpty) == 0 {
+		return sections[0].SectionID, true
+	}
+
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return nonEmpty[0].SectionID, true
+	}
+
+	qLower := strings.ToLower(trimmed)
+	qRunes := utf8.RuneCountInString(qLower)
+	analyzed := eng.AnalyzeText(trimmed, DefaultAnalyzeOptions())
+	queryTerms := uniqueStrings(analyzed.Terms)
+
+	scores := make([]float32, len(nonEmpty))
+	for idx, cand := range nonEmpty {
+		hLower := strings.ToLower(cand.Heading)
+		bLower := strings.ToLower(cand.Body)
+		var hSet map[string]bool
+		var bSet map[string]bool
+
+		var score float32
+		if hLower == qLower || strings.EqualFold(cand.SectionID, qLower) {
+			score += 20.0
+		}
+		if qRunes >= 2 && strings.Contains(hLower, qLower) {
+			score += 10.0
+		}
+		if qRunes >= 2 && strings.Contains(bLower, qLower) {
+			score += 5.0
+		}
+
+		for _, term := range queryTerms {
+			isCode := strings.Contains(term, "::") ||
+				strings.Contains(term, "_") ||
+				strings.Contains(term, "-") ||
+				containsASCIIDigit(term)
+
+			hMatch := strings.Contains(hLower, term)
+			if !hMatch && !isAllASCII(term) {
+				if hSet == nil {
+					hSet = toSet(eng.AnalyzeText(cand.Heading, AnalyzeOptions{SplitIdentifiers: true}).Terms)
+				}
+				hMatch = hSet[term]
+			}
+			if hMatch {
+				if isCode {
+					score += 6.0
+				} else {
+					score += 4.0
+				}
+			}
+
+			bMatch := strings.Contains(bLower, term)
+			if !bMatch && !isAllASCII(term) {
+				if bSet == nil {
+					bSet = toSet(eng.AnalyzeText(cand.Body, AnalyzeOptions{SplitIdentifiers: true}).Terms)
+				}
+				bMatch = bSet[term]
+			}
+			if bMatch {
+				if isCode {
+					score += 3.0
+				} else {
+					score += 2.0
+				}
+				extra := strings.Count(bLower, term) - 1
+				if extra > 4 {
+					extra = 4
+				}
+				if extra > 0 {
+					score += 0.25 * float32(extra)
+				}
+			}
+		}
+		scores[idx] = score
+	}
+
+	allZero := true
+	for _, s := range scores {
+		if s != 0 {
+			allZero = false
+			break
+		}
+	}
+	if allZero && len(analyzed.CharNgrams) > 0 {
+		grams := uniqueStrings(analyzed.CharNgrams)
+		for idx, cand := range nonEmpty {
+			hLower := strings.ToLower(cand.Heading)
+			bLower := strings.ToLower(cand.Body)
+			var gs float32
+			for _, g := range grams {
+				if strings.Contains(hLower, g) {
+					gs += 1.0
+				}
+				if strings.Contains(bLower, g) {
+					gs += 0.5
+				}
+			}
+			scores[idx] = gs
+		}
+	}
+
+	bestIdx := 0
+	var bestScore float32
+	for idx, s := range scores {
+		if s > bestScore {
+			bestScore = s
+			bestIdx = idx
+		}
+	}
+	return nonEmpty[bestIdx].SectionID, true
+}
+
+func uniqueStrings(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func toSet(in []string) map[string]bool {
+	m := make(map[string]bool, len(in))
+	for _, s := range in {
+		m[s] = true
+	}
+	return m
+}
+
+func containsASCIIDigit(s string) bool {
+	for i := range len(s) {
+		if s[i] >= '0' && s[i] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+func isAllASCII(s string) bool {
+	for _, r := range s {
+		if r > unicode.MaxASCII {
+			return false
+		}
+	}
+	return true
+}
