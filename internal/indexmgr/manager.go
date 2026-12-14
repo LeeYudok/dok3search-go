@@ -1,0 +1,254 @@
+package indexmgr
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/LeeYudok/dok3search-go/internal/analyzer"
+	"github.com/LeeYudok/dok3search-go/internal/domain"
+	"github.com/LeeYudok/dok3search-go/internal/index"
+	"github.com/LeeYudok/dok3search-go/internal/storage"
+)
+
+// GenerationRecord tracks one Blue-Green generation on disk.
+type GenerationRecord struct {
+	GenerationID    string `json:"generation_id"`
+	Epoch           uint64 `json:"epoch"`
+	Sequence        uint64 `json:"sequence"`
+	SchemaVersion   uint32 `json:"schema_version"`
+	AnalyzerVersion uint64 `json:"analyzer_version"`
+	CreatedAtUnix   int64  `json:"created_at_unix"`
+	RetiredAtUnix   *int64 `json:"retired_at_unix,omitempty"`
+}
+
+// State is the durable Blue-Green generation state persisted in generation_state.json.
+type State struct {
+	ActiveGeneration string                      `json:"active_generation"`
+	ActiveEpoch      uint64                      `json:"active_epoch"`
+	Generations      map[string]GenerationRecord `json:"generations"`
+}
+
+type stateEnvelope struct {
+	Checksum string `json:"state_checksum"`
+	State    State  `json:"state"`
+}
+
+// Manager coordinates Blue-Green generation build, activation, rollback, and crash recovery.
+type Manager struct {
+	root   string
+	engine *analyzer.Engine
+	store  *storage.Store
+	idx    *index.Index
+	mu     sync.Mutex
+	state  State
+}
+
+// OpenManager opens or initializes a Blue-Green generation manager under root/generations.
+func OpenManager(root string, eng *analyzer.Engine, store *storage.Store) (*Manager, bool, error) {
+	if eng == nil {
+		eng = analyzer.NewBuiltinEngine()
+	}
+	genRoot := filepath.Join(root, "generations")
+	if err := os.MkdirAll(genRoot, 0o755); err != nil {
+		return nil, false, domain.WrapError(domain.ErrKindIndex, "create generations dir", err)
+	}
+	storage.CleanupStaleTemps(genRoot)
+
+	idx := index.NewInMemory("gen-bootstrap", eng)
+	m := &Manager{
+		root:   genRoot,
+		engine: eng,
+		store:  store,
+		idx:    idx,
+		state: State{
+			Generations: make(map[string]GenerationRecord),
+		},
+	}
+
+	recovered := false
+	if st, err := m.loadState(); err == nil {
+		m.state = st
+		if st.ActiveGeneration != "" {
+			rec, ok := st.Generations[st.ActiveGeneration]
+			if ok && rec.SchemaVersion == index.SchemaVersion && rec.AnalyzerVersion == eng.Version() {
+				genDir := filepath.Join(genRoot, st.ActiveGeneration)
+				if snap, err := index.LoadFromDir(genDir, eng); err == nil {
+					idx.SwapSnapshot(snap)
+					recovered = true
+				}
+			}
+		}
+	}
+
+	return m, recovered, nil
+}
+
+// Index returns the live lock-free search Index managed by this Manager.
+func (m *Manager) Index() *index.Index {
+	return m.idx
+}
+
+// ActiveGeneration returns the currently active generation ID and epoch.
+func (m *Manager) ActiveGeneration() (string, uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state.ActiveGeneration, m.state.ActiveEpoch
+}
+
+// RebuildAndActivate builds a new Blue-Green generation from store, persists it, and activates it atomically.
+func (m *Manager) RebuildAndActivate() (GenerationRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	nextEpoch := m.state.ActiveEpoch + 1
+	genID := fmt.Sprintf("gen-%06d-%d", nextEpoch, time.Now().UnixMilli())
+	seq := m.store.CurrentSequence()
+	docs := m.store.ListDocuments()
+
+	snap := index.BuildSnapshot(genID, nextEpoch, seq, m.engine, docs)
+	genDir := filepath.Join(m.root, genID)
+	if err := snap.SaveToDir(genDir); err != nil {
+		_ = os.RemoveAll(genDir)
+		return GenerationRecord{}, err
+	}
+
+	now := time.Now().Unix()
+	if prev := m.state.ActiveGeneration; prev != "" {
+		if rec, ok := m.state.Generations[prev]; ok {
+			t := now
+			rec.RetiredAtUnix = &t
+			m.state.Generations[prev] = rec
+		}
+	}
+	rec := GenerationRecord{
+		GenerationID:    genID,
+		Epoch:           nextEpoch,
+		Sequence:        seq,
+		SchemaVersion:   index.SchemaVersion,
+		AnalyzerVersion: m.engine.Version(),
+		CreatedAtUnix:   now,
+	}
+	m.state.ActiveGeneration = genID
+	m.state.ActiveEpoch = nextEpoch
+	m.state.Generations[genID] = rec
+
+	if err := m.saveStateLocked(); err != nil {
+		return GenerationRecord{}, err
+	}
+	m.idx.SwapSnapshot(snap)
+	m.gcRetiredLocked(2)
+	return rec, nil
+}
+
+// Rollback activates a previously prepared generation still present on disk.
+func (m *Manager) Rollback(targetGenID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	rec, ok := m.state.Generations[targetGenID]
+	if !ok {
+		return domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("generation %q not found", targetGenID))
+	}
+	snap, err := index.LoadFromDir(filepath.Join(m.root, targetGenID), m.engine)
+	if err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	if prev := m.state.ActiveGeneration; prev != "" && prev != targetGenID {
+		if prevRec, exists := m.state.Generations[prev]; exists {
+			t := now
+			prevRec.RetiredAtUnix = &t
+			m.state.Generations[prev] = prevRec
+		}
+	}
+	rec.RetiredAtUnix = nil
+	m.state.ActiveGeneration = targetGenID
+	m.state.ActiveEpoch++
+	m.state.Generations[targetGenID] = rec
+	if err := m.saveStateLocked(); err != nil {
+		return err
+	}
+	m.idx.SwapSnapshot(snap)
+	return nil
+}
+
+func (m *Manager) gcRetiredLocked(keep int) {
+	type retiredItem struct {
+		id string
+		ts int64
+	}
+	var retired []retiredItem
+	for id, rec := range m.state.Generations {
+		if id == m.state.ActiveGeneration || rec.RetiredAtUnix == nil {
+			continue
+		}
+		retired = append(retired, retiredItem{id: id, ts: *rec.RetiredAtUnix})
+	}
+	if len(retired) <= keep {
+		return
+	}
+	// Remove oldest retired generations beyond keep count.
+	for i := 0; i < len(retired)-keep; i++ {
+		oldestIdx := i
+		for j := i + 1; j < len(retired); j++ {
+			if retired[j].ts < retired[oldestIdx].ts {
+				oldestIdx = j
+			}
+		}
+		retired[i], retired[oldestIdx] = retired[oldestIdx], retired[i]
+		id := retired[i].id
+		_ = os.RemoveAll(filepath.Join(m.root, id))
+		delete(m.state.Generations, id)
+	}
+	_ = m.saveStateLocked()
+}
+
+func (m *Manager) statePath() string {
+	return filepath.Join(m.root, "generation_state.json")
+}
+
+func (m *Manager) saveStateLocked() error {
+	stateBytes, err := json.Marshal(m.state)
+	if err != nil {
+		return domain.WrapError(domain.ErrKindIndex, "marshal generation state", err)
+	}
+	env := stateEnvelope{
+		Checksum: storage.SHA256Hex(stateBytes),
+		State:    m.state,
+	}
+	raw, err := json.MarshalIndent(env, "", "  ")
+	if err != nil {
+		return domain.WrapError(domain.ErrKindIndex, "marshal generation envelope", err)
+	}
+	return storage.AtomicWrite(m.statePath(), raw)
+}
+
+func (m *Manager) loadState() (State, error) {
+	raw, err := os.ReadFile(m.statePath())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return State{Generations: make(map[string]GenerationRecord)}, err
+		}
+		return State{}, domain.WrapError(domain.ErrKindIndex, "read generation_state.json", err)
+	}
+	var env stateEnvelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return State{}, domain.WrapError(domain.ErrKindIndex, "decode generation_state.json", err)
+	}
+	stateBytes, err := json.Marshal(env.State)
+	if err != nil {
+		return State{}, err
+	}
+	if storage.SHA256Hex(stateBytes) != env.Checksum {
+		return State{}, domain.NewError(domain.ErrKindIndex, "generation_state.json checksum mismatch")
+	}
+	if env.State.Generations == nil {
+		env.State.Generations = make(map[string]GenerationRecord)
+	}
+	return env.State, nil
+}
