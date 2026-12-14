@@ -28,27 +28,17 @@ if not "%NSSM_PATH%"=="" if exist "%NSSM_PATH%" (
     "%NSSM_PATH%" set "%DOK3_SERVICE_NAME%" AppStdout "%DOK3_DATA_DIR%\logs\dok3search-stdout.log"
     "%NSSM_PATH%" set "%DOK3_SERVICE_NAME%" AppStderr "%DOK3_DATA_DIR%\logs\dok3search-stderr.log"
     "%NSSM_PATH%" set "%DOK3_SERVICE_NAME%" Start SERVICE_AUTO_START
-    reg add "HKLM\SYSTEM\CurrentControlSet\Services\%DOK3_SERVICE_NAME%" /v Environment /t REG_MULTI_SZ /d "DOK3_BIND=%DOK3_BIND%\0DOK3_PORT=%DOK3_PORT%\0DOK3_SOURCE_DIR=%DOK3_SOURCE_DIR%\0DOK3_DATA_DIR=%DOK3_DATA_DIR%\0DOK3_STATIC_DIR=%DOK3_STATIC_DIR%\0DOK3_ANALYZER_PROFILE=%DOK3_ANALYZER_PROFILE%\0DOK3_DICT_PATH=%DOK3_DICT_PATH%" /f
-    sc failure "%DOK3_SERVICE_NAME%" reset= 86400 actions= restart/5000/restart/15000/restart/30000
-    net start "%DOK3_SERVICE_NAME%"
-    exit /b %errorlevel%
+) else (
+    echo Installing native Windows SCM Service "%DOK3_SERVICE_NAME%" (--windows-service)...
+    sc query "%DOK3_SERVICE_NAME%" >nul 2>&1
+    if errorlevel 1 (
+        sc create "%DOK3_SERVICE_NAME%" binPath= "\"%DOK3_BIN%\" --windows-service" start= auto DisplayName= "dok3search Knowledge Server"
+        if errorlevel 1 exit /b 1
+    )
+    sc description "%DOK3_SERVICE_NAME%" "Air-gapped pure-Go document and code search platform (dok3search-go)"
 )
 
-echo NSSM_PATH not set. Registering built-in Windows ONSTART scheduled task "%DOK3_SERVICE_NAME%"...
-set LAUNCHER=%DOK3_DATA_DIR%\launch-dok3search.cmd
-(
-    echo @echo off
-    echo set DOK3_BIND=%DOK3_BIND%
-    echo set DOK3_PORT=%DOK3_PORT%
-    echo set DOK3_SOURCE_DIR=%DOK3_SOURCE_DIR%
-    echo set DOK3_DATA_DIR=%DOK3_DATA_DIR%
-    echo set DOK3_STATIC_DIR=%DOK3_STATIC_DIR%
-    echo set DOK3_ANALYZER_PROFILE=%DOK3_ANALYZER_PROFILE%
-    echo set DOK3_DICT_PATH=%DOK3_DICT_PATH%
-    echo "%DOK3_BIN%" ^>^> "%DOK3_DATA_DIR%\logs\dok3search.log" 2^>^&1
-) > "%LAUNCHER%"
-
-schtasks /Create /TN "%DOK3_SERVICE_NAME%" /TR "\"%LAUNCHER%\"" /SC ONSTART /RU SYSTEM /RL HIGHEST /F
-if errorlevel 1 exit /b 1
-schtasks /Run /TN "%DOK3_SERVICE_NAME%"
+reg add "HKLM\SYSTEM\CurrentControlSet\Services\%DOK3_SERVICE_NAME%" /v Environment /t REG_MULTI_SZ /d "DOK3_BIND=%DOK3_BIND%\0DOK3_PORT=%DOK3_PORT%\0DOK3_SOURCE_DIR=%DOK3_SOURCE_DIR%\0DOK3_DATA_DIR=%DOK3_DATA_DIR%\0DOK3_STATIC_DIR=%DOK3_STATIC_DIR%\0DOK3_ANALYZER_PROFILE=%DOK3_ANALYZER_PROFILE%\0DOK3_DICT_PATH=%DOK3_DICT_PATH%" /f
+sc failure "%DOK3_SERVICE_NAME%" reset= 86400 actions= restart/5000/restart/15000/restart/30000
+net start "%DOK3_SERVICE_NAME%"
 endlocal

@@ -49,6 +49,12 @@ func main() {
 				os.Exit(2)
 			}
 			cliMode = "acp-stdio"
+		case "--windows-service":
+			if len(os.Args) != 2 {
+				fmt.Fprintln(os.Stderr, "--windows-service cannot be combined with other arguments")
+				os.Exit(2)
+			}
+			cliMode = "windows-service"
 		default:
 			fmt.Fprintf(os.Stderr, "unknown argument: %s\n", os.Args[1])
 			os.Exit(2)
@@ -66,6 +72,13 @@ func main() {
 	if cliMode == "mcp-stdio" || cliMode == "acp-stdio" {
 		if err := runStdioAgent(cliMode, cfg); err != nil {
 			fmt.Fprintf(os.Stderr, "dok3search %s error: %v\n", cliMode, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if cliMode == "windows-service" {
+		if err := runWindowsService(cfg); err != nil {
+			fmt.Fprintf(os.Stderr, "dok3search windows-service error: %v\n", err)
 			os.Exit(1)
 		}
 		return
