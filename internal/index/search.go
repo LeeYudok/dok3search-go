@@ -82,6 +82,10 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 		}
 	} else if norm.SearchMode == domain.ModeIdent {
 		candidates = s.scoreIdentMode(freeQuery, allowed)
+	} else if norm.SearchMode == domain.ModeSemantic {
+		candidates = s.scoreSemanticMode(eng, freeQuery, allowed)
+	} else if norm.SearchMode == domain.ModeHybrid {
+		candidates = s.scoreHybridMode(eng, freeQuery, norm.WantsFuzzy(), allowed)
 	} else {
 		scores := s.scoreBM25(eng, freeQuery, norm.WantsFuzzy(), allowed)
 		if freeQuery == "" {
@@ -283,6 +287,64 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 		Hits:                hits,
 		Snapshot:            s.Meta,
 	}
+}
+
+func (s *Snapshot) scoreSemanticMode(eng *analyzer.Engine, query string, allowed []bool) []scoredDoc {
+	qVec := eng.EmbedText(query)
+	var out []scoredDoc
+	for i := range s.Docs {
+		if !allowed[i] || i >= len(s.Embeddings) {
+			continue
+		}
+		sim := analyzer.CosineSimilarity(qVec, s.Embeddings[i])
+		if sim > 0.08 {
+			out = append(out, scoredDoc{docID: uint32(i), score: float64(sim)})
+		}
+	}
+	return out
+}
+
+func (s *Snapshot) scoreHybridMode(eng *analyzer.Engine, query string, fuzzy bool, allowed []bool) []scoredDoc {
+	bm25 := s.scoreBM25(eng, query, fuzzy, allowed)
+	maxBM25 := 0.0
+	for _, sc := range bm25 {
+		if sc > maxBM25 {
+			maxBM25 = sc
+		}
+	}
+	qVec := eng.EmbedText(query)
+	combined := make(map[uint32]float64, len(bm25)+16)
+	for docID, sc := range bm25 {
+		normScore := sc
+		if maxBM25 > 0 {
+			normScore = sc / maxBM25
+		}
+		var sim float64
+		if int(docID) < len(s.Embeddings) {
+			sim = float64(analyzer.CosineSimilarity(qVec, s.Embeddings[docID]))
+		}
+		combined[docID] = 0.7*normScore + 0.3*max(sim, 0)
+	}
+	for i := range s.Docs {
+		if !allowed[i] || i >= len(s.Embeddings) {
+			continue
+		}
+		docID := uint32(i)
+		if _, exists := combined[docID]; exists {
+			continue
+		}
+		sim := float64(analyzer.CosineSimilarity(qVec, s.Embeddings[i]))
+		if sim > 0.18 {
+			combined[docID] = 0.3 * sim
+		}
+	}
+	out := make([]scoredDoc, 0, len(combined))
+	for docID, sc := range combined {
+		if sc > 0 {
+			out = append(out, scoredDoc{docID: docID, score: sc})
+		}
+	}
+	return out
 }
 
 func (s *Snapshot) scoreIdentMode(query string, allowed []bool) []scoredDoc {

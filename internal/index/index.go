@@ -91,6 +91,7 @@ type Snapshot struct {
 	Postings        [fieldCount]map[string]PostingList
 	FieldLens       [fieldCount][]uint32
 	AvgFieldLen     [fieldCount]float64
+	Embeddings      [][analyzer.EmbeddingDim]float32
 }
 
 // Index provides lock-free concurrent search over atomic Snapshots and serialized commits.
@@ -209,6 +210,7 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 		DocByID:         make(map[string]uint32, n),
 		DocsByScope:     make(map[string][]uint32),
 		DocsByPathExact: make(map[string][]uint32),
+		Embeddings:      make([][analyzer.EmbeddingDim]float32, n),
 	}
 	for f := range fieldCount {
 		snap.Postings[f] = make(map[string]PostingList)
@@ -289,6 +291,7 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 			sd.HasSamplePath = true
 		}
 		snap.Docs[i] = sd
+		snap.Embeddings[i] = eng.EmbedText(doc.Title + " " + doc.Summary + " " + sd.SnippetSource)
 
 		// Index fields.
 		indexTerms(snap, fieldTitle, docID, eng.AnalyzeText(doc.Title, optsNoGram).Terms, &totalLen[fieldTitle])

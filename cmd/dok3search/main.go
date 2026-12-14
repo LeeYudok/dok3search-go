@@ -155,6 +155,13 @@ func buildAnalyzerEngine(cfg ServerConfig) (*analyzer.Engine, error) {
 		if err != nil {
 			return nil, err
 		}
+		if cfg.UserDictPath != "" {
+			userEntries, err := analyzer.LoadUserDictCSV(cfg.UserDictPath)
+			if err != nil {
+				return nil, err
+			}
+			d = analyzer.MergeUserEntries(d, userEntries)
+		}
 		kodic = d
 	}
 	return analyzer.NewEngine(cfg.AnalyzerProfile, kodic, syn)

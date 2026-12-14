@@ -775,6 +775,61 @@ func BuildSimpleKodicDictionary(
 	return d
 }
 
+// LoadUserDictCSV parses a mecab-ko-dic user dictionary CSV (surface,left_id,right_id,cost,features...).
+func LoadUserDictCSV(path string) ([]KodicBuildEntry, error) {
+	return parseKodicCSV(path)
+}
+
+// MergeUserEntries returns a new KodicDictionary containing d's entries plus user entries.
+func MergeUserEntries(d *KodicDictionary, user []KodicBuildEntry) *KodicDictionary {
+	if d == nil || len(user) == 0 {
+		return d
+	}
+	existing := extractTrieEntries(d)
+	combined := make([]KodicBuildEntry, 0, len(existing)+len(user))
+	combined = append(combined, existing...)
+	combined = append(combined, user...)
+	return BuildSimpleKodicDictionary(
+		d.Label+"+user",
+		d.Categories,
+		d.Ranges,
+		d.RightSize,
+		d.LeftSize,
+		d.Matrix,
+		d.UnknownCat,
+		d.Unknown,
+		combined,
+	)
+}
+
+func extractTrieEntries(d *KodicDictionary) []KodicBuildEntry {
+	var out []KodicBuildEntry
+	var dfs func(node uint32, prefix []rune)
+	dfs = func(node uint32, prefix []rune) {
+		eStart, eEnd := d.TrieEntries[node], d.TrieEntries[node+1]
+		if eStart < eEnd {
+			surface := string(prefix)
+			for ei := eStart; ei < eEnd && int(ei) < len(d.Words.LeftID); ei++ {
+				out = append(out, KodicBuildEntry{
+					Surface:  surface,
+					LeftID:   d.Words.LeftID[ei],
+					RightID:  d.Words.RightID[ei],
+					Cost:     d.Words.Cost[ei],
+					Features: d.Words.Features[ei],
+				})
+			}
+		}
+		cStart, cEnd := d.TrieChildren[node], d.TrieChildren[node+1]
+		for ci := cStart; ci < cEnd && int(ci) < len(d.TrieLabels); ci++ {
+			dfs(ci, append(prefix, rune(d.TrieLabels[ci])))
+		}
+	}
+	if len(d.TrieLabels) > 0 {
+		dfs(0, nil)
+	}
+	return out
+}
+
 // CompileKodicDir compiles a mecab-ko-dic source directory (char.def, unk.def, matrix.def, *.csv).
 func CompileKodicDir(srcDir string) (*KodicDictionary, error) {
 	cats, ranges, catMap, err := parseCharDef(filepath.Join(srcDir, "char.def"))

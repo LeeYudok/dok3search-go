@@ -63,6 +63,11 @@ func LoadFromDir(dir string, eng *analyzer.Engine) (*Snapshot, error) {
 	if snap.AnalyzerVersion != eng.Version() {
 		return nil, domain.NewError(domain.ErrKindIndex, fmt.Sprintf("incompatible analyzer version %d (expected %d)", snap.AnalyzerVersion, eng.Version()))
 	}
+	snap.Embeddings = make([][analyzer.EmbeddingDim]float32, len(snap.Docs))
+	for i := range snap.Docs {
+		d := &snap.Docs[i]
+		snap.Embeddings[i] = eng.EmbedText(d.Title + " " + d.Summary + " " + d.SnippetSource)
+	}
 	return snap, nil
 }
 

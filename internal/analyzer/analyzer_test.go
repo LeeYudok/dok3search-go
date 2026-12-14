@@ -145,4 +145,32 @@ func TestKodicBinaryRoundTripAndViterbi(t *testing.T) {
 	if !slices.Contains(terms, "폐쇄망") || !slices.Contains(terms, "배포") {
 		t.Errorf("nori-discard terms missing expected stems: %v", terms)
 	}
+
+	// Merge user dictionary entry and confirm Viterbi recognizes it.
+	merged := MergeUserEntries(loaded, []KodicBuildEntry{
+		{Surface: "독삼엔진", LeftID: 1, RightID: 1, Cost: 100, Features: "NNP,*,*,*,*,*,*,*"},
+	})
+	m2 := merged.Segment("독삼엔진")
+	if len(m2) != 1 || m2[0].Surface != "독삼엔진" {
+		t.Fatalf("user dict segment got %+v, want single 독삼엔진", m2)
+	}
+}
+
+func TestHashEmbeddingSimilarity(t *testing.T) {
+	eng := NewBuiltinEngine()
+	vAirgap := eng.EmbedText("에어갭 환경 검색 구축")
+	vClosed := eng.EmbedText("폐쇄망 검색 가이드")
+	vUnrelated := eng.EmbedText("금융 계좌 이체 한도")
+
+	simRelated := CosineSimilarity(vAirgap, vClosed)
+	simUnrelated := CosineSimilarity(vAirgap, vUnrelated)
+	if simRelated <= simUnrelated || simRelated <= 0.2 {
+		t.Fatalf("expected related (%f) > unrelated (%f) and > 0.2", simRelated, simUnrelated)
+	}
+	zero := eng.EmbedText("   ")
+	for _, x := range zero {
+		if x != 0 {
+			t.Fatal("empty text must yield zero vector")
+		}
+	}
 }

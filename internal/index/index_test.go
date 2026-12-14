@@ -108,6 +108,21 @@ func TestSearchParityAndACLIsolation(t *testing.T) {
 	if len(files.Files) != 1 || files.Files[0].DocumentID != "ident-exact" || len(files.Unmatched) != 1 {
 		t.Fatalf("LookupFiles got %+v", files)
 	}
+
+	// Semantic & hybrid search modes find synonym-related Korean doc.
+	semReq := domain.DefaultSearchRequest()
+	semReq.Query = "에어갭"
+	semReq.SearchMode = domain.ModeSemantic
+	semResp := idx.Search(domain.AnonymousPublic(), semReq)
+	if semResp.TotalHits == 0 || semResp.Hits[0].DocumentID != "korean" {
+		t.Fatalf("semantic search got %+v, want korean", semResp.Hits)
+	}
+	hybReq := semReq
+	hybReq.SearchMode = domain.ModeHybrid
+	hybResp := idx.Search(domain.AnonymousPublic(), hybReq)
+	if hybResp.TotalHits == 0 || hybResp.Hits[0].DocumentID != "korean" {
+		t.Fatalf("hybrid search got %+v, want korean", hybResp.Hits)
+	}
 }
 
 func TestPersistRoundTripAndCorruption(t *testing.T) {
