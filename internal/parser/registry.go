@@ -11,8 +11,8 @@ import (
 var DefaultDocumentExtensions = map[string]bool{
 	"md": true, "markdown": true, "mdown": true, "mkd": true,
 	"html": true, "htm": true,
-	"docx": true,
-	"rs":   true, "java": true, "go": true, "sql": true, "jsp": true,
+	"pdf": true, "docx": true, "hwpx": true,
+	"rs": true, "java": true, "go": true, "sql": true, "jsp": true,
 	"ts": true, "tsx": true, "mts": true, "cts": true,
 	"js": true, "jsx": true, "mjs": true, "cjs": true,
 	"py": true, "txt": true, "log": true,
@@ -40,8 +40,12 @@ func (r *Registry) Parse(filename string, raw []byte) (domain.ParsedDocument, er
 		return ParseMarkdown(filename, raw)
 	case "html", "htm":
 		return ParseHTML(filename, raw)
+	case "pdf":
+		return ParsePDF(filename, raw)
 	case "docx":
 		return ParseDOCX(filename, raw)
+	case "hwpx":
+		return ParseHWPX(filename, raw)
 	case "rs", "java", "go", "sql", "jsp", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "py":
 		return ParseCode(filename, raw)
 	case "txt", "log":
@@ -58,8 +62,12 @@ func LanguageForExtension(ext string) string {
 		return "markdown"
 	case "html", "htm":
 		return "html"
+	case "pdf":
+		return "pdf"
 	case "docx":
 		return "docx"
+	case "hwpx":
+		return "hwpx"
 	case "rs":
 		return "rust"
 	case "go":

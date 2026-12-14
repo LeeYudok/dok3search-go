@@ -19,3 +19,21 @@ func FuzzParseHTML(f *testing.F) {
 		_, _ = ParseHTML("fuzz.html", data)
 	})
 }
+
+func FuzzParsePDF(f *testing.F) {
+	f.Add(buildSyntheticPDF(false))
+	f.Add(buildSyntheticPDF(true))
+	f.Add([]byte("%PDF-1.4\n1 0 obj\n<<>>\nstream\nBT (x) Tj ET\nendstream\nendobj\n"))
+	f.Add([]byte("not a pdf"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		_, _ = ParsePDF("fuzz.pdf", data)
+	})
+}
+
+func FuzzParseHWPX(f *testing.F) {
+	f.Add([]byte("PK\x03\x04corrupt"))
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		_, _ = ParseHWPX("fuzz.hwpx", data)
+	})
+}
