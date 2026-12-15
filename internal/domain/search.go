@@ -274,17 +274,39 @@ type ParsedQueryOperators struct {
 	PathTerms   []string
 	ExtTerms    []string
 	SymbolTerms []string
+	Phrases     []string
 }
 
-// ParseQueryOperators extracts path:, ext:, and sym:/symbol: operators.
+// ParseQueryOperators extracts path:, ext:, sym:/symbol: operators and quoted phrases ("...").
 func ParseQueryOperators(raw string) ParsedQueryOperators {
 	out := ParsedQueryOperators{
 		PathTerms:   []string{},
 		ExtTerms:    []string{},
 		SymbolTerms: []string{},
+		Phrases:     []string{},
 	}
 	var free []string
-	for _, token := range strings.Fields(raw) {
+	// Extract balanced "..." phrases first while keeping remaining text for operator parsing.
+	var unquoted strings.Builder
+	i := 0
+	for i < len(raw) {
+		if raw[i] == '"' {
+			end := strings.IndexByte(raw[i+1:], '"')
+			if end >= 0 {
+				phrase := strings.TrimSpace(raw[i+1 : i+1+end])
+				if phrase != "" {
+					out.Phrases = append(out.Phrases, phrase)
+					free = append(free, phrase)
+				}
+				i = i + 1 + end + 1
+				unquoted.WriteByte(' ')
+				continue
+			}
+		}
+		unquoted.WriteByte(raw[i])
+		i++
+	}
+	for _, token := range strings.Fields(unquoted.String()) {
 		lower := strings.ToLower(token)
 		if val, ok := strings.CutPrefix(lower, "path:"); ok {
 			clean := strings.Trim(val, "/\\")

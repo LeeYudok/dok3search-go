@@ -157,11 +157,14 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 		candidates = s.scoreBM25Candidates(eng, freeQuery, norm.WantsFuzzy(), allowed)
 	}
 
-	// Apply inline operators + non-category filters (language, source_id, tags, date).
+	// Apply inline operators + quoted phrases + non-category filters (language, source_id, tags, date).
 	unfiltered := make([]scoredDoc, 0, len(candidates))
 	for _, c := range candidates {
 		doc := &s.Docs[c.docID]
 		if !s.matchesOperators(c.docID, doc, ops) {
+			continue
+		}
+		if !s.matchesPhrases(c.docID, doc, ops.Phrases) {
 			continue
 		}
 		if !matchesBaseFilters(doc, norm.Filters) {
@@ -272,7 +275,7 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 		var matchedSecHeading *string
 		var matchedLineStart *int
 		if doc.HasSections {
-			_, secs := s.loadDocContent(c.docID)
+			secs := s.loadDocSections(c.docID)
 			if len(secs) > 0 {
 				cands := make([]analyzer.SectionCandidate, len(secs))
 				for i, sec := range secs {
@@ -424,7 +427,8 @@ func (s *Snapshot) scoreIdentMode(query string, allowed []bool) []scoredDoc {
 			if (allowed != nil && !allowed[docID]) || seen[docID] {
 				return
 			}
-			body, secs := s.loadDocContent(docID)
+			body := s.loadDocBody(docID)
+			secs := s.loadDocSections(docID)
 			if containsExactWord(body, secs, target) {
 				seen[docID] = true
 				out = append(out, scoredDoc{docID: docID, score: fieldWeights[f]})
@@ -604,7 +608,33 @@ func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, f
 		}
 	}
 
-	// Character n-gram fallback when primary terms yield no hits and fuzzy is enabled.
+	// Levenshtein fuzzy fallback over sorted term dictionaries before char n-gram fallback.
+	if len(sc.dirty) == 0 && fuzzy && len(words) > 0 {
+		fuzzyFields := []int{fieldTitle, fieldSymbols, fieldBody}
+		for _, w := range words {
+			whole := strings.ToLower(w)
+			rLen := utf8.RuneCountInString(whole)
+			if rLen < 4 {
+				continue
+			}
+			maxDist := 1
+			if rLen >= 7 {
+				maxDist = 2
+			}
+			seenTerm := make(map[string]bool)
+			for _, f := range fuzzyFields {
+				for _, ft := range s.fuzzyLookupTerms(f, whole, maxDist, 12) {
+					if seenTerm[ft] {
+						continue
+					}
+					seenTerm[ft] = true
+					scoreTermIntoScratch(ft, 0.45)
+				}
+			}
+		}
+	}
+
+	// Character n-gram fallback when primary terms and Levenshtein fuzzy yield no hits.
 	if len(sc.dirty) == 0 && fuzzy {
 		grams := analyzer.GenerateCharNgrams(freeQuery)
 		seenGram := make(map[string]bool, len(grams))
@@ -729,7 +759,7 @@ func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchR
 				AclScope:   doc.AclScope,
 			}
 			if includeBody {
-				body, _ := s.loadDocContent(docID)
+				body := s.loadDocBody(docID)
 				item.Body = &body
 			}
 			res.Files = append(res.Files, item)
@@ -763,7 +793,8 @@ func (s *Snapshot) matchesOperators(docID uint32, doc *StoredDoc, ops domain.Par
 		}
 	}
 	if len(ops.SymbolTerms) > 0 {
-		body, secs := s.loadDocContent(docID)
+		body := s.loadDocBody(docID)
+		secs := s.loadDocSections(docID)
 		for _, st := range ops.SymbolTerms {
 			if !containsExactWord(body, secs, st) {
 				found := false

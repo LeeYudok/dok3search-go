@@ -108,6 +108,8 @@ type Snapshot struct {
 	bodyDataOff     uint32
 	embedOff        uint32
 	fieldLensOff    uint32
+	secTblOff       uint32
+	secDataOff      uint32
 	fields          [fieldCount]fieldSegMeta
 	scratchPool     chan *scoreScratch
 }
@@ -227,7 +229,8 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 
 	n := len(sorted)
 	storedDocs := make([]StoredDoc, n)
-	bodyContents := make([]docBodyContent, n)
+	bodyTexts := make([]string, n)
+	secEncoded := make([][]byte, n)
 	embedBytes := make([]byte, n*analyzer.EmbeddingDim)
 	fieldLensBytes := make([]byte, fieldCount*n*4)
 
@@ -315,7 +318,8 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 				sd.HasSamplePath = true
 			}
 			storedDocs[i] = sd
-			bodyContents[i] = docBodyContent{Body: bodyText, Sections: storedSections}
+			bodyTexts[i] = bodyText
+			secEncoded[i] = encodeDocSectionsRaw(storedSections)
 
 			// Quantize 128-dim unit embedding to int8 (128 bytes/doc).
 			vec := eng.EmbedText(doc.Title + " " + doc.Summary + " " + snippetSrc)
@@ -460,7 +464,7 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 					if hi > n {
 						hi = n
 					}
-					cb, _ := encodeBodySegBlock(bodyContents[lo:hi])
+					cb, _ := encodeBodyOnlySegBlock(bodyTexts[lo:hi])
 					compBodyBlocks[b] = cb
 				}
 			}()
@@ -494,8 +498,24 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 	binary.LittleEndian.PutUint32(off4[:], curBodyOff)
 	_, _ = bodyTblBuf.Write(off4[:])
 
-	// Assemble contiguous DOK3IDX2 segment buffer.
-	totalSize := segHeaderSize + len(genID) + len(metaBytes) + bodyTblBuf.Len() + bodyDataBuf.Len() + len(embedBytes) + len(fieldLensBytes) + 4
+	// Assemble uncompressed per-doc section offset table + data (direct O(1) mmap reads, zero flate).
+	var secTblBuf bytes.Buffer
+	var secDataBuf bytes.Buffer
+	secTblBuf.Grow((n + 1) * 4)
+	var curSecOff uint32
+	for i := range n {
+		binary.LittleEndian.PutUint32(off4[:], curSecOff)
+		_, _ = secTblBuf.Write(off4[:])
+		if len(secEncoded[i]) > 0 {
+			_, _ = secDataBuf.Write(secEncoded[i])
+			curSecOff += uint32(len(secEncoded[i]))
+		}
+	}
+	binary.LittleEndian.PutUint32(off4[:], curSecOff)
+	_, _ = secTblBuf.Write(off4[:])
+
+	// Assemble contiguous DOK3IDX3 segment buffer.
+	totalSize := segHeaderSize + len(genID) + len(metaBytes) + bodyTblBuf.Len() + bodyDataBuf.Len() + len(embedBytes) + len(fieldLensBytes) + secTblBuf.Len() + secDataBuf.Len() + 4
 	for f := range fieldCount {
 		totalSize += len(builtFields[f].dictBytes) + len(builtFields[f].termBytes) + len(builtFields[f].postBytes)
 	}
@@ -513,6 +533,8 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 	bodyDataOff, bodyDataLen := appendSection(bodyDataBuf.Bytes())
 	embedOff, embedLen := appendSection(embedBytes)
 	fieldLensOff, fieldLensLen := appendSection(fieldLensBytes)
+	secTblOff, secTblLen := appendSection(secTblBuf.Bytes())
+	secDataOff, secDataLen := appendSection(secDataBuf.Bytes())
 
 	var fieldMetas [fieldCount]fieldSegMeta
 	for f := range fieldCount {
@@ -530,8 +552,8 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 		}
 	}
 
-	// Write fixed 352-byte header.
-	copy(seg[0:8], indexMagicV2[:])
+	// Write fixed 368-byte header.
+	copy(seg[0:8], indexMagicV3[:])
 	binary.LittleEndian.PutUint32(seg[8:12], SchemaVersion)
 	binary.LittleEndian.PutUint32(seg[12:16], 1)
 	binary.LittleEndian.PutUint32(seg[16:20], uint32(n))
@@ -551,11 +573,15 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 	binary.LittleEndian.PutUint32(seg[84:88], embedLen)
 	binary.LittleEndian.PutUint32(seg[88:92], fieldLensOff)
 	binary.LittleEndian.PutUint32(seg[92:96], fieldLensLen)
+	binary.LittleEndian.PutUint32(seg[96:100], secTblOff)
+	binary.LittleEndian.PutUint32(seg[100:104], secTblLen)
+	binary.LittleEndian.PutUint32(seg[104:108], secDataOff)
+	binary.LittleEndian.PutUint32(seg[108:112], secDataLen)
 	for f := range fieldCount {
-		binary.LittleEndian.PutUint64(seg[96+f*8:96+(f+1)*8], math.Float64bits(avgFieldLen[f]))
+		binary.LittleEndian.PutUint64(seg[112+f*8:112+(f+1)*8], math.Float64bits(avgFieldLen[f]))
 	}
 	for f := range fieldCount {
-		base := 160 + f*24
+		base := 176 + f*24
 		fm := fieldMetas[f]
 		binary.LittleEndian.PutUint32(seg[base:base+4], fm.dictOff)
 		binary.LittleEndian.PutUint32(seg[base+4:base+8], fm.dictCount)
@@ -621,6 +647,8 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 		bodyDataOff:     bodyDataOff,
 		embedOff:        embedOff,
 		fieldLensOff:    fieldLensOff,
+		secTblOff:       secTblOff,
+		secDataOff:      secDataOff,
 		fields:          fieldMetas,
 		scratchPool:     make(chan *scoreScratch, poolCap),
 	}

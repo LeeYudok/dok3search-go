@@ -10,7 +10,7 @@ Machine-readable metadata lives in `AGENTS.yaml`. Keep `AGENTS.md` and `AGENTS.y
 - Only Go standard library packages and `github.com/LeeYudok/dok3search-go/...` may be imported.
 - Architecture layers (enforced by `scripts/go/rulecheck`):
   - `internal/domain`: pure stdlib only (no `os`, no `net/http`, no other internal packages).
-  - `internal/analyzer`, `internal/index`, `internal/storage`, `internal/indexmgr`, `internal/search`: core engine (no `net/http`; `archive/zip` & `encoding/xml` confined to `internal/parser`).
+  - `internal/analyzer`, `internal/index`, `internal/storage`, `internal/indexmgr`, `internal/search`: core engine (no `net/http`; `archive/zip` & `encoding/xml` confined to `internal/parser`; `DOK3IDX3` mmap flat segment + `documents_bodies.pack` flate block store).
   - `internal/parser`: format parsers (`md`, `txt`, `html`, `docx`, `pdf`, `hwpx`, code symbols; `archive/zip`, `encoding/xml`, `compress/zlib` allowed here only; no `net/http`).
   - `internal/connectors`: read-only SQL guard, 5-dialect relational adapters (pure-Go PostgreSQL v3 & MySQL HandshakeV10 wire drivers, SQLite CLI), Git & SVN connectors.
   - `internal/classifier`: offline OpenAI-compatible LLM classifier with strict `http://` loopback/RFC1918 SSRF guard.

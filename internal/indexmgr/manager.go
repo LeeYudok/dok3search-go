@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -146,6 +147,7 @@ func (m *Manager) RebuildAndActivateDocs(docs []domain.Document) (GenerationReco
 	}
 	m.idx.SwapSnapshot(snap)
 	m.gcRetiredLocked(2)
+	debug.FreeOSMemory()
 	return rec, nil
 }
 

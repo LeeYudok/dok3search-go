@@ -62,6 +62,14 @@ func TestParseQueryOperators(t *testing.T) {
 	if len(got.SymbolTerms) != 2 || got.SymbolTerms[0] != "verifytoken" || got.SymbolTerms[1] != "login" {
 		t.Errorf("SymbolTerms = %v", got.SymbolTerms)
 	}
+
+	gotPhrase := ParseQueryOperators(`"세대 전환" path:docs/ manual`)
+	if len(gotPhrase.Phrases) != 1 || gotPhrase.Phrases[0] != "세대 전환" {
+		t.Errorf("Phrases = %v, want [세대 전환]", gotPhrase.Phrases)
+	}
+	if len(gotPhrase.PathTerms) != 1 || gotPhrase.PathTerms[0] != "docs" {
+		t.Errorf("PathTerms = %v", gotPhrase.PathTerms)
+	}
 }
 
 func TestSearchRequestNormalizationAndJSONArrays(t *testing.T) {

@@ -18,11 +18,11 @@ import (
 	"github.com/LeeYudok/dok3search-go/internal/domain"
 )
 
-var indexMagicV2 = [8]byte{'D', 'O', 'K', '3', 'I', 'D', 'X', 2}
+var indexMagicV3 = [8]byte{'D', 'O', 'K', '3', 'I', 'D', 'X', 3}
 
 const (
 	segmentFileName  = "index.dok3"
-	segHeaderSize    = 352
+	segHeaderSize    = 368
 	dictEntrySize    = 16
 	bodySegBlockSize = 16
 )
@@ -82,7 +82,7 @@ func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, veri
 	if len(raw) < segHeaderSize+4 {
 		return nil, domain.NewError(domain.ErrKindIndex, "index segment truncated")
 	}
-	if !bytes.Equal(raw[:8], indexMagicV2[:]) {
+	if !bytes.Equal(raw[:8], indexMagicV3[:]) {
 		return nil, domain.NewError(domain.ErrKindIndex, "invalid index segment magic")
 	}
 	if verifyCRC {
@@ -128,22 +128,27 @@ func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, veri
 	embedLen := binary.LittleEndian.Uint32(raw[84:88])
 	fieldLensOff := binary.LittleEndian.Uint32(raw[88:92])
 	fieldLensLen := binary.LittleEndian.Uint32(raw[92:96])
+	secTblOff := binary.LittleEndian.Uint32(raw[96:100])
+	secTblLen := binary.LittleEndian.Uint32(raw[100:104])
+	secDataOff := binary.LittleEndian.Uint32(raw[104:108])
+	secDataLen := binary.LittleEndian.Uint32(raw[108:112])
 
 	if !checkRange(genIDOff, genIDLen) || !checkRange(metaOff, metaLen) ||
 		!checkRange(bodyTblOff, bodyTblLen) || !checkRange(bodyDataOff, bodyDataLen) ||
-		!checkRange(embedOff, embedLen) || !checkRange(fieldLensOff, fieldLensLen) {
+		!checkRange(embedOff, embedLen) || !checkRange(fieldLensOff, fieldLensLen) ||
+		!checkRange(secTblOff, secTblLen) || !checkRange(secDataOff, secDataLen) {
 		return nil, domain.NewError(domain.ErrKindIndex, "index segment header section bounds invalid")
 	}
 
 	var avgFieldLen [fieldCount]float64
 	for f := range fieldCount {
-		bits := binary.LittleEndian.Uint64(raw[96+f*8 : 96+(f+1)*8])
+		bits := binary.LittleEndian.Uint64(raw[112+f*8 : 112+(f+1)*8])
 		avgFieldLen[f] = math.Float64frombits(bits)
 	}
 
 	var fields [fieldCount]fieldSegMeta
 	for f := range fieldCount {
-		base := 160 + f*24
+		base := 176 + f*24
 		fm := fieldSegMeta{
 			dictOff:   binary.LittleEndian.Uint32(raw[base : base+4]),
 			dictCount: binary.LittleEndian.Uint32(raw[base+4 : base+8]),
@@ -216,6 +221,8 @@ func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, veri
 		bodyDataOff:     bodyDataOff,
 		embedOff:        embedOff,
 		fieldLensOff:    fieldLensOff,
+		secTblOff:       secTblOff,
+		secDataOff:      secDataOff,
 		fields:          fields,
 		scratchPool:     make(chan *scoreScratch, poolCap),
 	}
@@ -321,24 +328,77 @@ func forEachPosting(postBytes []byte, fn func(docID, freq uint32)) {
 	}
 }
 
-func (s *Snapshot) loadDocContent(docID uint32) (string, []StoredSection) {
+func (s *Snapshot) loadDocBody(docID uint32) string {
 	if int(docID) >= len(s.Docs) || s.bodyBlockCount == 0 {
-		return "", nil
+		return ""
 	}
 	blockIdx := docID / bodySegBlockSize
 	entryIdx := int(docID % bodySegBlockSize)
 	if blockIdx >= s.bodyBlockCount {
-		return "", nil
+		return ""
 	}
 	tblPos := s.bodyTblOff + blockIdx*4
 	start := binary.LittleEndian.Uint32(s.segData[tblPos : tblPos+4])
 	end := binary.LittleEndian.Uint32(s.segData[tblPos+4 : tblPos+8])
 	comp := s.segData[s.bodyDataOff+start : s.bodyDataOff+end]
-	entries, err := decodeBodySegBlock(comp)
+	entries, err := decodeBodyOnlySegBlock(comp)
 	if err != nil || entryIdx >= len(entries) {
-		return "", nil
+		return ""
 	}
-	return entries[entryIdx].Body, entries[entryIdx].Sections
+	return entries[entryIdx]
+}
+
+func (s *Snapshot) loadDocSections(docID uint32) []StoredSection {
+	if int(docID) >= len(s.Docs) {
+		return nil
+	}
+	tblPos := s.secTblOff + docID*4
+	if int(tblPos)+8 > len(s.segData) {
+		return nil
+	}
+	start := binary.LittleEndian.Uint32(s.segData[tblPos : tblPos+4])
+	end := binary.LittleEndian.Uint32(s.segData[tblPos+4 : tblPos+8])
+	if end <= start {
+		return nil
+	}
+	r := &segReader{data: s.segData[s.secDataOff+start : s.secDataOff+end]}
+	secLen, err := r.uvarint()
+	if err != nil || secLen == 0 || secLen > 1024 {
+		return nil
+	}
+	secs := make([]StoredSection, secLen)
+	for si := range int(secLen) {
+		if secs[si].SectionID, err = r.str(); err != nil {
+			return nil
+		}
+		if secs[si].Heading, err = r.str(); err != nil {
+			return nil
+		}
+		ls, err := r.uvarint()
+		if err != nil {
+			return nil
+		}
+		secs[si].LineStart = int(ls)
+		if secs[si].Body, err = r.str(); err != nil {
+			return nil
+		}
+	}
+	return secs
+}
+
+func encodeDocSectionsRaw(secs []StoredSection) []byte {
+	if len(secs) == 0 {
+		return nil
+	}
+	var w segWriter
+	w.uvarint(uint64(len(secs)))
+	for _, sec := range secs {
+		w.str(sec.SectionID)
+		w.str(sec.Heading)
+		w.uvarint(uint64(sec.LineStart))
+		w.str(sec.Body)
+	}
+	return w.buf.Bytes()
 }
 
 func encodeMetaSection(docs []StoredDoc) ([]byte, error) {
@@ -492,24 +552,16 @@ func decodeMetaSection(comp []byte, expectedDocs int) ([]StoredDoc, error) {
 	return docs, nil
 }
 
-func encodeBodySegBlock(entries []docBodyContent) ([]byte, error) {
+func encodeBodyOnlySegBlock(bodies []string) ([]byte, error) {
 	var w segWriter
-	w.uvarint(uint64(len(entries)))
-	for i := range entries {
-		e := &entries[i]
-		w.str(e.Body)
-		w.uvarint(uint64(len(e.Sections)))
-		for _, sec := range e.Sections {
-			w.str(sec.SectionID)
-			w.str(sec.Heading)
-			w.uvarint(uint64(sec.LineStart))
-			w.str(sec.Body)
-		}
+	w.uvarint(uint64(len(bodies)))
+	for _, b := range bodies {
+		w.str(b)
 	}
 	return flateCompress(w.buf.Bytes())
 }
 
-func decodeBodySegBlock(comp []byte) ([]docBodyContent, error) {
+func decodeBodyOnlySegBlock(comp []byte) ([]string, error) {
 	raw, err := flateDecompress(comp)
 	if err != nil {
 		return nil, err
@@ -519,37 +571,13 @@ func decodeBodySegBlock(comp []byte) ([]docBodyContent, error) {
 	if err != nil || cnt > 1024 {
 		return nil, domain.NewError(domain.ErrKindIndex, "invalid body block entry count")
 	}
-	out := make([]docBodyContent, cnt)
+	out := make([]string, cnt)
 	for i := range int(cnt) {
-		body, err := r.str()
+		b, err := r.str()
 		if err != nil {
 			return nil, err
 		}
-		secLen, err := r.uvarint()
-		if err != nil || secLen > 1024 {
-			return nil, domain.NewError(domain.ErrKindIndex, "invalid section count in body block")
-		}
-		var secs []StoredSection
-		if secLen > 0 {
-			secs = make([]StoredSection, secLen)
-			for si := range int(secLen) {
-				if secs[si].SectionID, err = r.str(); err != nil {
-					return nil, err
-				}
-				if secs[si].Heading, err = r.str(); err != nil {
-					return nil, err
-				}
-				ls, err := r.uvarint()
-				if err != nil {
-					return nil, err
-				}
-				secs[si].LineStart = int(ls)
-				if secs[si].Body, err = r.str(); err != nil {
-					return nil, err
-				}
-			}
-		}
-		out[i] = docBodyContent{Body: body, Sections: secs}
+		out[i] = b
 	}
 	return out, nil
 }

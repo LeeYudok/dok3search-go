@@ -189,3 +189,30 @@ func TestConcurrentReadAndCommitRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestPhraseAndLevenshteinFuzzySearch(t *testing.T) {
+	eng := analyzer.NewBuiltinEngine()
+	idx := NewInMemory("gen-phrase-fuzzy", eng)
+	idx.UpsertDocument(makeTestDoc("exact-phrase", "운영 절차", "세대 전환 절차를 안내합니다.", "guide", domain.PublicScope(), "docs/phrase1.md"))
+	idx.UpsertDocument(makeTestDoc("split-words", "운영 절차", "세대 별도로 관리하며 나중에 전환 합니다.", "guide", domain.PublicScope(), "docs/phrase2.md"))
+	idx.UpsertDocument(makeTestDoc("rust-guide", "Rust Ownership", "Memory ownership and goroutine scheduling.", "guide", domain.PublicScope(), "docs/rust.md"))
+	idx.Commit(nil)
+
+	// Quoted phrase must match only contiguous "세대 전환".
+	pReq := domain.DefaultSearchRequest()
+	pReq.Query = `"세대 전환"`
+	pResp := idx.Search(domain.AnonymousPublic(), pReq)
+	if pResp.TotalHits != 1 || pResp.Hits[0].DocumentID != "exact-phrase" {
+		t.Fatalf("quoted phrase search got %+v, want only exact-phrase", pResp.Hits)
+	}
+
+	// Levenshtein fuzzy typo matching ("ownreship" -> "ownership", "gorutine" -> "goroutine").
+	for _, typo := range []string{"ownreship", "gorutine"} {
+		fReq := domain.DefaultSearchRequest()
+		fReq.Query = typo
+		fResp := idx.Search(domain.AnonymousPublic(), fReq)
+		if fResp.TotalHits == 0 || fResp.Hits[0].DocumentID != "rust-guide" {
+			t.Fatalf("fuzzy search %q got %+v, want rust-guide", typo, fResp.Hits)
+		}
+	}
+}
