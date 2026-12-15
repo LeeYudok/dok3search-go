@@ -129,6 +129,7 @@ func TestConcurrentSearchDuringMappedSwaps(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+	idx.Close() // unmap the last generation before t.TempDir cleanup (required on Windows)
 	if searches.Load() == 0 {
 		t.Fatalf("no searches ran")
 	}

@@ -110,6 +110,7 @@ func runStdioAgent(cliMode string, cfg ServerConfig) error {
 		if err != nil {
 			return err
 		}
+		defer mgr.Close()
 		idx = mgr.Index()
 		svc := search.NewService(idx, st)
 		if cfg.SourceDir != "" && !recovered {
@@ -211,6 +212,7 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 		if err != nil {
 			return err
 		}
+		defer mgr.Close()
 		idx = mgr.Index()
 	} else {
 		mode = "pure-go-memory"

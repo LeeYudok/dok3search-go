@@ -1,6 +1,8 @@
 package indexmgr
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
@@ -29,6 +31,7 @@ func TestBlueGreenRebuildRecoveryAndRollback(t *testing.T) {
 	if err != nil || recovered {
 		t.Fatalf("initial OpenManager: recovered=%v err=%v", recovered, err)
 	}
+	t.Cleanup(mgr.Close) // unmap before t.TempDir cleanup (required on Windows)
 	gen1, err := mgr.RebuildAndActivate()
 	if err != nil {
 		t.Fatalf("RebuildAndActivate gen1: %v", err)
@@ -60,6 +63,7 @@ func TestBlueGreenRebuildRecoveryAndRollback(t *testing.T) {
 	if err != nil || !recovered2 {
 		t.Fatalf("restart OpenManager: recovered=%v err=%v", recovered2, err)
 	}
+	t.Cleanup(mgr2.Close)
 	if mgr2.Index().DocCount() != 2 {
 		t.Fatalf("recovered doc count = %d, want 2", mgr2.Index().DocCount())
 	}
@@ -71,4 +75,81 @@ func TestBlueGreenRebuildRecoveryAndRollback(t *testing.T) {
 	if mgr2.Index().DocCount() != 1 {
 		t.Fatalf("after rollback doc count = %d, want 1", mgr2.Index().DocCount())
 	}
+}
+
+// TestOrphanGenerationDirsAreRemoved covers deletions that could not finish
+// earlier (a segment still mapped on Windows, or a crash mid-build): directories
+// the state no longer references are removed on the next rebuild and at startup.
+func TestOrphanGenerationDirsAreRemoved(t *testing.T) {
+	dir := t.TempDir()
+	eng := analyzer.NewBuiltinEngine()
+	st, err := storage.OpenFileStore(dir)
+	if err != nil {
+		t.Fatalf("OpenFileStore: %v", err)
+	}
+	if _, err := st.UpsertDocument(domain.Document{
+		ID: "d1", SourceID: "local", Source: "local", Title: "Doc",
+		Category: "guide", Tag: "g", Tags: []string{"g"},
+		Language: "markdown", Version: "v1", AclScope: domain.PublicScope(),
+		Body: "orphan cleanup content",
+	}, []byte("orphan cleanup content"), "d1.md"); err != nil {
+		t.Fatalf("UpsertDocument: %v", err)
+	}
+	mgr, _, err := OpenManager(dir, eng, st)
+	if err != nil {
+		t.Fatalf("OpenManager: %v", err)
+	}
+	t.Cleanup(mgr.Close)
+	if _, err := mgr.RebuildAndActivate(); err != nil {
+		t.Fatalf("RebuildAndActivate: %v", err)
+	}
+
+	genRoot := filepath.Join(dir, "generations")
+	orphan := filepath.Join(genRoot, "gen-999999-1")
+	if err := os.MkdirAll(orphan, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphan, "index.dok3"), []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	notGeneration := filepath.Join(genRoot, "keep-me")
+	if err := os.MkdirAll(notGeneration, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Startup with a trusted state removes it.
+	mgr2, recovered, err := OpenManager(dir, eng, st)
+	if err != nil || !recovered {
+		t.Fatalf("reopen: recovered=%v err=%v", recovered, err)
+	}
+	t.Cleanup(mgr2.Close)
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("orphan generation dir still present after startup: %v", err)
+	}
+	if _, err := os.Stat(notGeneration); err != nil {
+		t.Fatalf("non-generation dir must be left alone: %v", err)
+	}
+
+	// A rebuild removes one too.
+	if err := os.MkdirAll(orphan, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr2.RebuildAndActivate(); err != nil {
+		t.Fatalf("RebuildAndActivate: %v", err)
+	}
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("orphan generation dir still present after rebuild: %v", err)
+	}
+	if gen, _ := mgr2.ActiveGeneration(); gen == "" {
+		t.Fatal("active generation lost")
+	}
+	if _, err := os.Stat(filepath.Join(genRoot, mustActive(t, mgr2), "index.dok3")); err != nil {
+		t.Fatalf("active generation files removed: %v", err)
+	}
+}
+
+func mustActive(t *testing.T, m *Manager) string {
+	t.Helper()
+	gen, _ := m.ActiveGeneration()
+	return gen
 }

@@ -149,6 +149,10 @@ func TestPersistRoundTripAndCorruption(t *testing.T) {
 	if resp.TotalHits != 20 {
 		t.Fatalf("reloaded search hits = %d, want 20", resp.TotalHits)
 	}
+	// Unmap before rewriting the file: Windows refuses to truncate a mapped file.
+	if err := loaded.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
 
 	// Corrupt one byte and ensure CRC check fails.
 	segPath := filepath.Join(dir, segmentFileName)

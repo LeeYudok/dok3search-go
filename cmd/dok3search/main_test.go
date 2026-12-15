@@ -168,6 +168,7 @@ func TestIncrementalNoOpSkipsRebuildAndSeedMode(t *testing.T) {
 	eng, _ := buildAnalyzerEngine(cfg)
 	st, _ := storage.OpenFileStore(dataDir)
 	mgr, _, _ := indexmgr.OpenManager(dataDir, eng, st)
+	t.Cleanup(mgr.Close) // unmap before t.TempDir cleanup (required on Windows)
 	svc := search.NewService(mgr.Index(), st)
 	rt := newAdminRuntime(svc, mgr, parser.NewRegistry(), dataDir, srcDir, 0, nil)
 
