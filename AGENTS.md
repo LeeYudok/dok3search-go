@@ -30,3 +30,14 @@ go run ./scripts/go/buildcheck
 ```
 
 This runs `gofmt` check, `go.mod` zero-require check, `go vet ./...`, `CGO_ENABLED=0 go build ./...`, Windows `amd64` cross-compile, `go test -race ./...`, and `go run ./scripts/go/rulecheck` under `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off`.
+
+## Parity with `dok3search-rs`
+
+`dok3search-rs` (Rust) and this repository implement the same REST contract and must keep the same behaviour.
+
+- The single source of truth is the black-box suite in [`dok3search-design/conformance`](https://github.com/LeeYudok/dok3search-design/tree/main/conformance): a synthetic corpus, `cases.json`, and a Python-stdlib runner and comparer.
+- CI job `conformance` checks out the design commit pinned by `DOK3_CONFORMANCE_REF` in `.github/workflows/ci.yml` and runs the suite against `bin/dok3search`. `dok3search-rs` pins the same value.
+- To change behaviour: update the design suite first and merge it, then bump `DOK3_CONFORMANCE_REF` in both implementation PRs and make both pass.
+- Local run: `scripts/run-conformance.sh [../dok3search-design]`. Compare two reports with `python3 ../dok3search-design/conformance/compare.py <rust.json> <go.json>`.
+- `POST /api/v1/files` follows the shared contract in `conformance/README.md`: `paths` exact relative path, `svcids` via `domain.SvcIDOf`, `names` exact file name, `body` default `true` (alias `include_body`), files ordered by `(source_id, path)`.
+

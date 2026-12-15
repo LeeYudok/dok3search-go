@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # dok3search-design commit whose conformance/ suite this repository must pass.
+  # Bump it in the PR that changes behaviour covered by the suite (same pin in dok3search-rs).
+  DOK3_CONFORMANCE_REF: 2238f6c080feec0effd545323eb15889ff3518cd
+
 jobs:
   buildcheck:
     strategy:
@@ -24,3 +29,30 @@ jobs:
           cache: false
       - name: Run buildcheck
         run: go run ./scripts/go/buildcheck
+
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: LeeYudok/dok3search-design
+          ref: ${{ env.DOK3_CONFORMANCE_REF }}
+          path: .conformance/design
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - name: Build server
+        run: CGO_ENABLED=0 go build -o bin/dok3search ./cmd/dok3search
+      - name: Run shared conformance suite
+        run: >-
+          python3 .conformance/design/conformance/run.py --impl go
+          --impl-version "${GITHUB_SHA::7}"
+          --server bin/dok3search
+          --repeat 5 --report .conformance/reports/go.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conformance-go
+          path: .conformance/reports/

@@ -735,6 +735,11 @@ func (idx *Index) LookupFiles(principal domain.Principal, req domain.FileBatchRe
 }
 
 // LookupFiles performs exact path/svcid/name batch lookup on this Snapshot.
+//
+// paths match the exact relative path, svcids match domain.SvcIDOf(file name)
+// and names match the exact file name, all after ACL and source filtering.
+// Files come back ordered by (source_id, path); unmatched keys keep request
+// order (paths, then svcids, then names). Shared contract with dok3search-rs.
 func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchRequest) domain.FileBatchResult {
 	res := domain.FileBatchResult{
 		Files:     []domain.FileBatchItem{},
@@ -745,56 +750,116 @@ func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchR
 		sourceFilter = strings.TrimSpace(req.Source)
 	}
 	includeBody := req.IncludeBody()
+	limit := req.Cap()
 
-	keys := make([]string, 0, len(req.Paths)+len(req.SvcIDs)+len(req.Names))
-	keys = append(keys, req.Paths...)
-	keys = append(keys, req.SvcIDs...)
-	keys = append(keys, req.Names...)
-	if len(keys) > domain.MaxFileBatchPaths {
-		keys = keys[:domain.MaxFileBatchPaths]
+	trimAll := func(in []string) []string {
+		out := make([]string, 0, len(in))
+		for _, k := range in {
+			if k = strings.TrimSpace(k); k != "" {
+				out = append(out, k)
+			}
+		}
+		return out
+	}
+	paths, svcids, names := trimAll(req.Paths), trimAll(req.SvcIDs), trimAll(req.Names)
+
+	visible := func(doc *StoredDoc) bool {
+		if !principal.Allows(doc.AclScope) {
+			return false
+		}
+		return sourceFilter == "" || doc.SourceID == sourceFilter
 	}
 
-	seenDoc := make(map[uint32]bool)
-	for _, rawKey := range keys {
-		normKey := normalizePath(strings.TrimSpace(rawKey))
-		if normKey == "" {
-			continue
-		}
-		docIDs := s.DocsByPathExact[normKey]
-		if len(docIDs) == 0 {
-			base := filepath.Base(normKey)
-			docIDs = s.DocsByPathExact[base]
-		}
-		matched := false
-		for _, docID := range docIDs {
+	hits := make(map[uint32]bool)
+	matchedPath := make(map[string]bool)
+	matchedSvc := make(map[string]bool)
+	matchedName := make(map[string]bool)
+
+	for _, key := range paths {
+		norm := normalizePath(key)
+		for _, docID := range s.DocsByPathExact[norm] {
 			doc := &s.Docs[docID]
-			if !principal.Allows(doc.AclScope) {
-				continue
+			if doc.PathExact == norm && visible(doc) {
+				hits[docID] = true
+				matchedPath[key] = true
 			}
-			if sourceFilter != "" && doc.SourceID != sourceFilter && doc.Source != sourceFilter {
-				continue
-			}
-			matched = true
-			if seenDoc[docID] {
-				continue
-			}
-			seenDoc[docID] = true
-			item := domain.FileBatchItem{
-				DocumentID: doc.ID,
-				SourceID:   doc.SourceID,
-				Path:       doc.PathExact,
-				Title:      doc.Title,
-				Language:   doc.Language,
-				AclScope:   doc.AclScope,
-			}
-			if includeBody {
-				body := s.loadDocBody(docID)
-				item.Body = &body
-			}
-			res.Files = append(res.Files, item)
 		}
-		if !matched {
-			res.Unmatched = append(res.Unmatched, rawKey)
+	}
+	for _, key := range names {
+		for _, docID := range s.DocsByPathExact[key] {
+			doc := &s.Docs[docID]
+			if filepath.Base(doc.PathExact) == key && visible(doc) {
+				hits[docID] = true
+				matchedName[key] = true
+			}
+		}
+	}
+	if len(svcids) > 0 {
+		want := make(map[string]bool, len(svcids))
+		for _, k := range svcids {
+			want[k] = true
+		}
+		for i := range s.Docs {
+			doc := &s.Docs[i]
+			if doc.PathExact == "" {
+				continue
+			}
+			id := domain.SvcIDOf(filepath.Base(doc.PathExact))
+			if id != "" && want[id] && visible(doc) {
+				hits[uint32(i)] = true
+				matchedSvc[id] = true
+			}
+		}
+	}
+
+	docIDs := make([]uint32, 0, len(hits))
+	for docID := range hits {
+		docIDs = append(docIDs, docID)
+	}
+	sort.Slice(docIDs, func(i, j int) bool {
+		a, b := &s.Docs[docIDs[i]], &s.Docs[docIDs[j]]
+		if a.SourceID != b.SourceID {
+			return a.SourceID < b.SourceID
+		}
+		return a.PathExact < b.PathExact
+	})
+	if len(docIDs) > limit {
+		docIDs = docIDs[:limit]
+	}
+	for _, docID := range docIDs {
+		doc := &s.Docs[docID]
+		name := filepath.Base(doc.PathExact)
+		item := domain.FileBatchItem{
+			DocumentID: doc.ID,
+			Source:     doc.SourceID,
+			SourceID:   doc.SourceID,
+			Path:       doc.PathExact,
+			Name:       name,
+			SvcID:      domain.SvcIDOf(name),
+			Title:      doc.Title,
+			Language:   doc.Language,
+			AclScope:   doc.AclScope,
+		}
+		if includeBody {
+			body := s.loadDocBody(docID)
+			item.Body = &body
+		}
+		res.Files = append(res.Files, item)
+	}
+
+	for _, k := range paths {
+		if !matchedPath[k] {
+			res.Unmatched = append(res.Unmatched, k)
+		}
+	}
+	for _, k := range svcids {
+		if !matchedSvc[k] {
+			res.Unmatched = append(res.Unmatched, k)
+		}
+	}
+	for _, k := range names {
+		if !matchedName[k] {
+			res.Unmatched = append(res.Unmatched, k)
 		}
 	}
 	return res

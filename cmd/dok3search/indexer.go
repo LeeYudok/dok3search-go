@@ -507,10 +507,24 @@ func (a *adminRuntime) persistScanCacheLocked() {
 }
 
 func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain.IndexJobRecord, error) {
+	return a.syncSources(trigger, mode, "")
+}
+
+// syncSources rescans every registered source, or only onlySource when it is
+// set, and rebuilds the index when anything changed. Documents that this pass
+// did not re-read (unchanged sources on the fast no-op path, sources outside
+// onlySource, and documents written through PUT /api/v1/documents) are
+// carried over from the store, so a rebuild never drops them. Documents of
+// sources that are no longer registered are dropped.
+func (a *adminRuntime) syncSources(trigger string, mode domain.IndexJobMode, onlySource string) (domain.IndexJobRecord, error) {
 	a.mu.Lock()
 	sources := make([]domain.RegisteredSource, 0, len(a.sources))
+	registered := make(map[string]bool, len(a.sources))
 	for _, s := range a.sources {
-		sources = append(sources, s)
+		registered[s.SourceID] = true
+		if onlySource == "" || s.SourceID == onlySource {
+			sources = append(sources, s)
+		}
 	}
 	a.mu.Unlock()
 	sort.Slice(sources, func(i, j int) bool { return sources[i].SourceID < sources[j].SourceID })
@@ -524,7 +538,13 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 		StartedAtMs:  uint64(time.Now().UnixMilli()),
 		SkippedFiles: []string{},
 	}
+	if onlySource != "" {
+		src := onlySource
+		rec.SourceID = &src
+	}
 
+	// rescanned holds the sources whose documents this pass re-read in full.
+	rescanned := make(map[string]bool, len(sources))
 	var allDocs []domain.Document
 	allOriginals := make(map[string][]byte)
 	allFilenames := make(map[string]string)
@@ -543,6 +563,7 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 				return rec, dbErr
 			}
 			allDocs = append(allDocs, dbDocs...)
+			rescanned[src.SourceID] = true
 			if len(dbDocs) > 0 {
 				anyChanged = true
 			}
@@ -572,6 +593,7 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 		}
 		if sr.Changed {
 			anyChanged = true
+			rescanned[src.SourceID] = true
 		}
 		allDocs = append(allDocs, sr.Docs...)
 		for k, v := range sr.Originals {
@@ -606,6 +628,14 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 		rec.FinishedAtMs = &nowMs
 		a.appendJob(rec)
 		return rec, nil
+	}
+
+	// Documents of deleted sources are dropped; API-written ones are kept.
+	for _, d := range a.svc.Store().ListDocuments() {
+		keep := (registered[d.SourceID] && !rescanned[d.SourceID]) || strings.HasPrefix(d.SourceURI, "api://")
+		if keep {
+			allDocs = append(allDocs, d)
+		}
 	}
 
 	if _, err := a.svc.Store().ReplaceAllBatch(allDocs, allOriginals, allFilenames); err != nil {
@@ -779,7 +809,19 @@ func (a *adminRuntime) TriggerIndexJob(req domain.TriggerIndexJobRequest) (domai
 	if mode == "" {
 		mode = domain.IndexJobIncremental
 	}
-	return a.SyncAll("manual", mode)
+	only := ""
+	if req.SourceID != nil {
+		only = strings.TrimSpace(*req.SourceID)
+	}
+	if only != "" {
+		a.mu.Lock()
+		_, ok := a.sources[only]
+		a.mu.Unlock()
+		if !ok {
+			return domain.IndexJobRecord{}, domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("source %q not found", only))
+		}
+	}
+	return a.syncSources("manual", mode, only)
 }
 
 func (a *adminRuntime) ListSources() []domain.RegisteredSource {

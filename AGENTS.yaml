@@ -4,7 +4,7 @@ meta:
   name: dok3search-go
   description: 'Pure Go, zero-dependency air-gapped document and code search backend with full dok3search feature & benchmark parity'
   owner: LeeYudok
-  updated: '2026-12-14'
+  updated: '2026-12-15'
   repo_url: 'https://github.com/LeeYudok/dok3search-go'
   tracker: github
   issue_tracker_url: 'https://github.com/LeeYudok/dok3search-go/issues'
@@ -43,3 +43,9 @@ commands:
   build_windows: 'GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bin/dok3search.exe ./cmd/dok3search'
   bench_synthetic: 'go run ./cmd/dok3bench -mode synthetic'
   bench_compare: 'sh bench/compare.sh'
+  conformance: 'scripts/run-conformance.sh [../dok3search-design]'
+
+x-sibling_implementations:
+- name: dok3search-rs
+  repo_url: 'https://github.com/LeeYudok/dok3search-rs'
+  parity: 'Same REST contract; both must pass dok3search-design/conformance at the commit pinned by DOK3_CONFORMANCE_REF in .github/workflows/ci.yml'
