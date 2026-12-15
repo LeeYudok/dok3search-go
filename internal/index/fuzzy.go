@@ -145,7 +145,7 @@ func normalizePhraseText(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
 }
 
-func (s *Snapshot) matchesPhrases(docID uint32, doc *StoredDoc, phrases []string) bool {
+func (s *Snapshot) matchesPhrases(bc *bodyBlockCache, docID uint32, doc *StoredDoc, phrases []string) bool {
 	if len(phrases) == 0 {
 		return true
 	}
@@ -161,7 +161,7 @@ func (s *Snapshot) matchesPhrases(docID uint32, doc *StoredDoc, phrases []string
 			continue
 		}
 		if !loadedFull {
-			body := s.loadDocBody(docID)
+			body := s.loadDocBodyCached(bc, docID)
 			fullHaystack = normalizePhraseText(body)
 			loadedFull = true
 		}

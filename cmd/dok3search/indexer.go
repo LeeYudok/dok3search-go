@@ -38,7 +38,10 @@ type scanResult struct {
 	Changed   bool
 }
 
-func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag string, reg *parser.Registry, prevCache map[string]cachedFileEntry, full bool, llm *classifier.OfflineLLMClassifier, existingDoc func(docID string) (domain.Document, bool)) (scanResult, error) {
+// When putOriginal is non-nil, each file's original bytes are persisted as soon
+// as the file is parsed and are not kept in scanResult.Originals, so a scan holds
+// at most one file's raw bytes per worker instead of the whole corpus.
+func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag string, reg *parser.Registry, prevCache map[string]cachedFileEntry, full bool, llm *classifier.OfflineLLMClassifier, existingDoc func(docID string) (domain.Document, bool), putOriginal func(raw []byte) (string, error)) (scanResult, error) {
 	res := scanResult{
 		Originals: make(map[string][]byte),
 		Filenames: make(map[string]string),
@@ -140,6 +143,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 
 	type parseSlot struct {
 		ok       bool
+		failed   error
 		skipped  string
 		doc      domain.Document
 		raw      []byte
@@ -150,6 +154,11 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 
 	slots := make([]parseSlot, len(metas))
 	workers := runtime.NumCPU()
+	if putOriginal != nil {
+		// Workers also fsync each original blob; oversubscribe so parsing
+		// continues while some workers wait on the disk.
+		workers *= 2
+	}
 	if workers > len(metas) {
 		workers = len(metas)
 	}
@@ -210,7 +219,17 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 					tags = append(tags, *topic)
 				}
 
-				hash := storage.SHA256Hex(raw)
+				var hash string
+				if putOriginal != nil {
+					h, err := putOriginal(raw)
+					if err != nil {
+						slots[idx] = parseSlot{failed: fmt.Errorf("store original %s: %w", fm.relSlash, err)}
+						continue
+					}
+					hash = h
+				} else {
+					hash = storage.SHA256Hex(raw)
+				}
 				sp := fm.relSlash
 				var mdPtr *string
 				if ext == "md" || ext == "markdown" || ext == "mdown" || ext == "mkd" {
@@ -257,10 +276,14 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 				}
 
 				fname := filepath.Base(fm.relSlash)
+				keepRaw := raw
+				if putOriginal != nil {
+					keepRaw = nil // already persisted; let the bytes go now
+				}
 				slots[idx] = parseSlot{
 					ok:       true,
 					doc:      doc,
-					raw:      raw,
+					raw:      keepRaw,
 					filename: fname,
 					hasCache: fm.hasStat,
 					cache: cachedFileEntry{
@@ -278,6 +301,9 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 	res.Docs = make([]domain.Document, 0, len(metas))
 	for i := range slots {
 		sl := &slots[i]
+		if sl.failed != nil {
+			return res, sl.failed
+		}
 		if sl.skipped != "" {
 			res.Skipped = append(res.Skipped, sl.skipped)
 			continue
@@ -535,7 +561,7 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 		prevCache := a.scanCache[src.SourceID]
 		a.mu.Unlock()
 
-		sr, err := scanDirectory(src.SourceID, src.Label, src.Path, src.DefaultCategory, src.DefaultTag, a.reg, prevCache, mode == domain.IndexJobFull, a.llm, a.svc.Store().GetDocument)
+		sr, err := scanDirectory(src.SourceID, src.Label, src.Path, src.DefaultCategory, src.DefaultTag, a.reg, prevCache, mode == domain.IndexJobFull, a.llm, a.svc.Store().GetDocument, a.svc.Store().PutOriginal)
 		if err != nil {
 			msg := err.Error()
 			rec.State = domain.IndexJobFailed

@@ -127,34 +127,13 @@ func (e *Engine) Synonyms() *SynonymTable {
 
 // AnalyzeText analyzes Unicode text with identifier splitting, Korean expansion, and optional n-grams.
 func (e *Engine) AnalyzeText(text string, opts AnalyzeOptions) AnalyzedTokens {
-	var terms []string
-	for _, word := range Words(text) {
-		lower := strings.ToLower(word)
-		terms = append(terms, lower)
-		if opts.SplitIdentifiers {
-			for _, comp := range IdentifierComponents(word) {
-				cl := strings.ToLower(comp)
-				if cl != "" && cl != lower {
-					terms = append(terms, cl)
-				}
-			}
-			for _, exp := range KoreanExpansions(lower) {
-				if exp != "" && exp != lower {
-					terms = append(terms, exp)
-				}
-			}
-		}
-	}
-	if e != nil && e.kodic != nil && e.profile != ProfileBuiltin {
-		morphemes := e.kodic.Segment(text)
-		terms = append(terms, kodicTerms(morphemes, e.profile)...)
-	}
+	terms := []string{}
+	e.ForEachTerm(text, opts.SplitIdentifiers, func(term string) {
+		terms = append(terms, term)
+	})
 	var grams []string
 	if opts.CharNgrams {
 		grams = GenerateCharNgrams(text)
-	}
-	if terms == nil {
-		terms = []string{}
 	}
 	if grams == nil {
 		grams = []string{}
@@ -163,6 +142,48 @@ func (e *Engine) AnalyzeText(text string, opts AnalyzeOptions) AnalyzedTokens {
 		Terms:      terms,
 		CharNgrams: grams,
 	}
+}
+
+// ForEachTerm streams the terms AnalyzeText returns, in the same order, without
+// building a term slice. Terms may share memory with text.
+func (e *Engine) ForEachTerm(text string, splitIdentifiers bool, emit func(term string)) {
+	forEachWordSpan(text, func(start, end int) {
+		word := text[start:end]
+		lower := toLowerFast(word)
+		emit(lower)
+		if !splitIdentifiers {
+			return
+		}
+		forEachIdentifierComponent(word, func(comp string) {
+			cl := toLowerFast(comp)
+			if cl != "" && cl != lower {
+				emit(cl)
+			}
+		})
+		forEachKoreanExpansion(lower, func(exp string) {
+			if exp != "" && exp != lower {
+				emit(exp)
+			}
+		})
+	})
+	if e != nil && e.kodic != nil && e.profile != ProfileBuiltin {
+		morphemes := e.kodic.Segment(text)
+		for _, t := range kodicTerms(morphemes, e.profile) {
+			emit(t)
+		}
+	}
+}
+
+// toLowerFast returns strings.ToLower(s), skipping the call when s has no
+// uppercase ASCII and no multi-byte runes (the common case for code tokens).
+func toLowerFast(s string) string {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= utf8.RuneSelf || (c >= 'A' && c <= 'Z') {
+			return strings.ToLower(s)
+		}
+	}
+	return s
 }
 
 // NormalizeQueryTerms returns unique lowercase query terms in first-occurrence order.

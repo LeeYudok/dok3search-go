@@ -131,17 +131,19 @@ type dpCell struct {
 }
 
 func segmentHangulCompound(word string) []string {
-	runes := []rune(word)
-	n := len(runes)
-	if n < 4 || koreanAtomic[word] {
+	// Hangul syllables (U+AC00..U+D7A3) are always 3 bytes in UTF-8, so an
+	// all-Hangul word is sliced by byte offsets instead of a []rune copy.
+	if len(word) < 4*3 || len(word)%3 != 0 || !isAllHangul(word) || koreanAtomic[word] {
 		return nil
 	}
-	for _, r := range runes {
-		if !isHangul(r) {
-			return nil
-		}
+	n := len(word) / 3
+	var stack [24]dpCell
+	var best []dpCell
+	if n+1 <= len(stack) {
+		best = stack[:n+1]
+	} else {
+		best = make([]dpCell, n+1)
 	}
-	best := make([]dpCell, n+1)
 	best[0] = dpCell{valid: true}
 
 	for i := range n {
@@ -150,7 +152,7 @@ func segmentHangulCompound(word string) []string {
 		}
 		cur := best[i]
 		for length := 2; length <= 5 && i+length <= n; length++ {
-			piece := string(runes[i : i+length])
+			piece := word[i*3 : (i+length)*3]
 			if koreanLexicon[piece] {
 				cand := dpCell{
 					valid:   true,
@@ -166,7 +168,7 @@ func segmentHangulCompound(word string) []string {
 				}
 			}
 		}
-		if i > 0 && i+1 < n && cur.hasStem && koreanGlue[runes[i]] {
+		if i > 0 && i+1 < n && cur.hasStem && koreanGlue[hangulAt(word, i)] {
 			cand := dpCell{
 				valid:   true,
 				segs:    cur.segs + 1,
@@ -198,6 +200,30 @@ func segmentHangulCompound(word string) []string {
 		out[l], out[r] = out[r], out[l]
 	}
 	return out
+}
+
+func hangulAt(word string, i int) rune {
+	r, _ := utf8.DecodeRuneInString(word[i*3:])
+	return r
+}
+
+// forEachKoreanExpansion streams KoreanExpansions(word) without copying the
+// shared compound table entries.
+func forEachKoreanExpansion(word string, emit func(exp string)) {
+	if direct := koreanCompounds[word]; len(direct) > 0 {
+		for _, d := range direct {
+			emit(d)
+		}
+		return
+	}
+	if word == "" || word[len(word)-1] < utf8.RuneSelf {
+		// No compound entry and a non-Hangul tail: KoreanExpansions is nil
+		// unless the DP segmenter fires, which needs an all-Hangul word.
+		return
+	}
+	for _, exp := range KoreanExpansions(word) {
+		emit(exp)
+	}
 }
 
 // KoreanExpansions returns stemmed and compound-segmented tokens for a Korean word.

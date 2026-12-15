@@ -57,7 +57,8 @@ func (s *Snapshot) putScratch(sc *scoreScratch) {
 // Search executes an ACL-scoped search over the active immutable Snapshot (lock-free).
 func (idx *Index) Search(principal domain.Principal, req domain.SearchRequest) domain.SearchResponse {
 	norm := req.Normalized()
-	snap := idx.snap.Load()
+	snap := idx.acquire()
+	defer snap.release()
 	return snap.Search(idx.engine, principal, norm)
 }
 
@@ -159,12 +160,14 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 
 	// Apply inline operators + quoted phrases + non-category filters (language, source_id, tags, date).
 	unfiltered := make([]scoredDoc, 0, len(candidates))
-	for _, c := range candidates {
+	preMatched := s.operatorAndPhraseMatchesInDocOrder(candidates, ops)
+	for ci, c := range candidates {
 		doc := &s.Docs[c.docID]
-		if !s.matchesOperators(c.docID, doc, ops) {
-			continue
-		}
-		if !s.matchesPhrases(c.docID, doc, ops.Phrases) {
+		if preMatched != nil {
+			if !preMatched[ci] {
+				continue
+			}
+		} else if !s.matchesOperators(c.docID, doc, ops) {
 			continue
 		}
 		if !matchesBaseFilters(doc, norm.Filters) {
@@ -699,9 +702,35 @@ func intersectInto(dst map[uint32]float64, maps []map[uint32]float64) {
 	}
 }
 
+// operatorAndPhraseMatchesInDocOrder evaluates the inline operators and quoted
+// phrases for every candidate, visiting candidates in docID order so each
+// compressed 16-document body block is inflated at most once per query (BM25
+// candidates arrive in score order, which scattered block reads). The result is
+// indexed like candidates; nil means the query has no phrases and the caller
+// checks operators inline as before.
+func (s *Snapshot) operatorAndPhraseMatchesInDocOrder(candidates []scoredDoc, ops domain.ParsedQueryOperators) []bool {
+	if len(ops.Phrases) == 0 {
+		return nil
+	}
+	order := make([]int, len(candidates))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool { return candidates[order[a]].docID < candidates[order[b]].docID })
+	ok := make([]bool, len(candidates))
+	var cache bodyBlockCache
+	for _, ci := range order {
+		c := candidates[ci]
+		doc := &s.Docs[c.docID]
+		ok[ci] = s.matchesOperators(c.docID, doc, ops) && s.matchesPhrases(&cache, c.docID, doc, ops.Phrases)
+	}
+	return ok
+}
+
 // LookupFiles performs exact path/svcid/name batch lookup under ACL.
 func (idx *Index) LookupFiles(principal domain.Principal, req domain.FileBatchRequest) domain.FileBatchResult {
-	snap := idx.snap.Load()
+	snap := idx.acquire()
+	defer snap.release()
 	return snap.LookupFiles(principal, req)
 }
 

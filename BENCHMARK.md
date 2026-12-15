@@ -99,3 +99,48 @@ Mirrors `dok3search`'s `backend/rust/crates/dok3-benchmark/comparison/tantivy.rs
 | **Connectors** | Read-only SQL guard, 5-dialect relational adapters (pure-Go PostgreSQL v3 & MySQL HandshakeV10 wire drivers, SQLite CLI, MariaDB, Oracle, cursors & tombstones), Git & SVN connectors |
 | **Operations & Storage** | Block-compressed `documents_bodies.pack` + `documents_meta.json.gz`, slim `scan_state.json`, parallel multi-core directory scan & indexing, durable `sources.json`/`index_jobs.json`/`source_cursors.json`, offline LLM classifier (`DOK3_CLASSIFIER_ENDPOINT`, loopback/RFC1918 SSRF guard), default manual & `DOK3_DESIGN_DIR` seed mode, `public`/`trusted_header`/`bearer` auth, loopback admin guards |
 | **Air-Gap Windows** | Pure `cmd.exe` build/run/redeploy/smoke scripts (`deploy/windows/*.cmd`) and native Windows SCM service (`--windows-service` via `advapi32.dll`, no NSSM required) |
+
+---
+
+## 5. M12 Indexing Memory & GC Overhaul
+
+Cold full indexing (`SyncAll` full → `documents_bodies.pack` + `DOK3IDX3` generation) on a second, larger corpus, `main` (M11) vs. M12, alternating runs (3 each, median shown).
+
+- **Environment**: Linux `amd64`, 4 vCPU container, `go1.24.7`, `CGO_ENABLED=0`
+- **Corpus**: Go 1.24.7 standard library `src/` (first 6,000 `.go`/`.md`/`.html` files, `testdata/` excluded) + 1,500 generated Korean Markdown operations documents → **6,666 indexed documents, 122 MB**
+- **Reproduce**:
+  ```sh
+  DOK3_PROFILE_CORPUS=/path/to/corpus go test ./cmd/dok3search -run TestIndexProfileCorpus -v -count=1
+  # search: point DOK3_BENCH_INDEX_DIR at the generation dir (DOK3_PROFILE_DATA_DIR keeps it)
+  DOK3_BENCH_INDEX_DIR=/path/to/generations/gen-... go test ./internal/index -run '^$' -bench SearchCorpus
+  ```
+
+| Metric (cold full index, 6,666 docs) | M11 (`main`) | M12 | Change |
+| --- | ---: | ---: | ---: |
+| Wall time | 8.14 s (`819 docs/s`) | **4.38 s** (`1,524 docs/s`) | **1.86x faster** |
+| Total allocated during the build | 12,222 MB | **1,567 MB** | **7.8x less** |
+| Heap allocations (mallocs) | 80.4 M | **7.25 M** | **11x fewer** |
+| GC cycles | 45 | **17** | -62% |
+| Peak RSS | 1,147–1,174 MB | **799–872 MB** | -27% |
+| Live heap after indexing (server kept running) | 194.6 MB | **33–36 MB** | **5.5x smaller** |
+| Resident memory after indexing | 304 MB | **85–91 MB** | **3.4x smaller** |
+| Peak RSS with `GOMEMLIMIT=500MiB` | — | **558 MB** | opt-in |
+
+The generated `DOK3IDX3` segment, `documents_bodies.pack` and `documents_meta.json.gz` are byte-identical to M11 output (apart from the timestamped generation ID and its CRC), and search responses for 60 keyword/hybrid/semantic/ident queries are identical (apart from the order of hits with exactly equal scores, which already varied between two runs of M11).
+
+| `Snapshot.Search` on the same generation | M11 (`main`) | M12 |
+| --- | ---: | ---: |
+| Quoted phrase `"read deadline"` | 175 ms, 138 MB/op | **88 ms, 44 MB/op** |
+| Korean `세대 전환` | 8.1 ms, 3.19 MB/op, 18,280 allocs | **6.3 ms, 1.81 MB/op, 7,802 allocs** |
+| `goroutine`, `ServeHTTP`, `http request header`, hybrid `parse json` | 0.5–1.7 ms | unchanged (within ±20% run-to-run noise) |
+
+What changed:
+
+- **Analyzer streaming** (`ForEachTerm`, `ForEachCharNgram`): the indexer no longer builds a `[]string` per field, and body character n-grams stop at the 4,096 that are indexed instead of being generated for the whole body and truncated. Hangul compound segmentation slices 3-byte syllables instead of converting to `[]rune`. All public analyzer functions return byte-identical results (reference-checked against the previous implementation in `stream_equiv_test.go`).
+- **Indexer accumulators**: per-worker interned term IDs, a dense per-document frequency counter in place of a fresh map per document and field, and chunked flat `(term, doc, freq)` postings in place of two growing slices per term.
+- **Load-balanced analysis**: workers take 16-document chunks dynamically, and the per-field merge combines worker runs by docID. Equal fixed ranges had left cores idle behind a heavy range.
+- **Reused flate writers/readers** (a bounded free list, since `sync.Pool` needs `any`), and a body block is decoded to the one requested entry instead of all 16.
+- **Segment assembly** writes the encoded parts straight into the final buffer, and the active generation then serves from the `mmap` of its saved file instead of a heap copy. Retired generations are now unmapped once their last in-flight search finishes (reference-counted). Before, they were never unmapped.
+- **Detached short fields**: parsers sliced title, summary and symbols out of the full text, so the catalog kept every document's full text alive after the bodies were moved to disk.
+- **Originals streamed during the scan**: each file's bytes are written to the content-addressed store as soon as it is parsed, not held for the whole corpus.
+- **Phrase filtering in docID order**: each compressed body block is inflated at most once per query.

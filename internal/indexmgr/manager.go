@@ -121,6 +121,9 @@ func (m *Manager) RebuildAndActivateDocs(docs []domain.Document) (GenerationReco
 		_ = os.RemoveAll(genDir)
 		return GenerationRecord{}, err
 	}
+	// Serve from the saved file's mmap instead of the heap-built copy; on
+	// failure the heap copy simply stays in use.
+	_ = snap.UseSavedSegment(genDir)
 
 	now := time.Now().Unix()
 	if prev := m.state.ActiveGeneration; prev != "" {
