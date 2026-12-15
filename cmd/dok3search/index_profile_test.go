@@ -45,6 +45,7 @@ func TestIndexProfileCorpus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(mgr.Close) // unmap before t.TempDir cleanup (required on Windows)
 	svc := search.NewService(mgr.Index(), st)
 	rt := newAdminRuntime(svc, mgr, parser.NewRegistry(), dataDir, corpus, 0, nil)
 

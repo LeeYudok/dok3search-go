@@ -141,6 +141,7 @@ What changed:
 - **Load-balanced analysis**: workers take 16-document chunks dynamically, and the per-field merge combines worker runs by docID. Equal fixed ranges had left cores idle behind a heavy range.
 - **Reused flate writers/readers** (a bounded free list, since `sync.Pool` needs `any`), and a body block is decoded to the one requested entry instead of all 16.
 - **Segment assembly** writes the encoded parts straight into the final buffer, and the active generation then serves from the `mmap` of its saved file instead of a heap copy. Retired generations are now unmapped once their last in-flight search finishes (reference-counted). Before, they were never unmapped.
+- **Windows `mmap`** (`CreateFileMapping`/`MapViewOfFile` via `syscall`, still no cgo): Windows used to read every generation into the Go heap. Because Windows cannot delete a mapped file, generation directories the state no longer references are now removed on each rebuild and at startup, which also covers a deletion skipped while a search still held the old view.
 - **Detached short fields**: parsers sliced title, summary and symbols out of the full text, so the catalog kept every document's full text alive after the bodies were moved to disk.
 - **Originals streamed during the scan**: each file's bytes are written to the content-addressed store as soon as it is parsed, not held for the whole corpus.
 - **Phrase filtering in docID order**: each compressed body block is inflated at most once per query.

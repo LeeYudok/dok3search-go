@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -84,6 +85,9 @@ func OpenManager(root string, eng *analyzer.Engine, store *storage.Store) (*Mana
 				}
 			}
 		}
+		// Only with a trusted state: finish deletions an earlier run could not
+		// complete (a mapped segment on Windows, or a crash mid-build).
+		m.removeOrphanGenerationsLocked()
 	}
 
 	return m, recovered, nil
@@ -186,6 +190,13 @@ func (m *Manager) Rollback(targetGenID string) error {
 	return nil
 }
 
+// Close releases the active generation's mapping so its files can be removed.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.idx.Close()
+}
+
 func (m *Manager) gcRetiredLocked(keep int) {
 	type retiredItem struct {
 		id string
@@ -199,6 +210,7 @@ func (m *Manager) gcRetiredLocked(keep int) {
 		retired = append(retired, retiredItem{id: id, ts: *rec.RetiredAtUnix})
 	}
 	if len(retired) <= keep {
+		m.removeOrphanGenerationsLocked()
 		return
 	}
 	// Remove oldest retired generations beyond keep count.
@@ -215,6 +227,27 @@ func (m *Manager) gcRetiredLocked(keep int) {
 		delete(m.state.Generations, id)
 	}
 	_ = m.saveStateLocked()
+	m.removeOrphanGenerationsLocked()
+}
+
+// removeOrphanGenerationsLocked deletes generation directories that the state
+// no longer references. On Windows a directory whose segment is still mapped by
+// an in-flight search cannot be removed yet; it stays an orphan and is retried
+// here on the next rebuild and at startup, once its snapshot has been unmapped.
+func (m *Manager) removeOrphanGenerationsLocked() {
+	entries, err := os.ReadDir(m.root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "gen-") {
+			continue
+		}
+		if _, ok := m.state.Generations[e.Name()]; ok {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(m.root, e.Name()))
+	}
 }
 
 func (m *Manager) statePath() string {

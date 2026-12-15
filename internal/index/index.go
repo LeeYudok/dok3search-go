@@ -212,6 +212,15 @@ func (idx *Index) SwapSnapshot(s *Snapshot) {
 	}
 }
 
+// Close retires the active snapshot (unmapping it once in-flight searches
+// finish) and leaves an empty snapshot in place. Call it before removing the
+// index files: Windows cannot delete a file while a view of it is mapped.
+func (idx *Index) Close() {
+	idx.writeMu.Lock()
+	defer idx.writeMu.Unlock()
+	idx.swap(BuildSnapshot(idx.genID, idx.epoch, idx.seq, idx.engine, nil))
+}
+
 func (idx *Index) swap(s *Snapshot) {
 	if old := idx.snap.Swap(s); old != nil && old != s {
 		old.release()
