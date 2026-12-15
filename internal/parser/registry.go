@@ -19,16 +19,34 @@ var DefaultDocumentExtensions = map[string]bool{
 }
 
 // Registry dispatches file parsing based on normalized extension.
-type Registry struct{}
+type Registry struct {
+	ocr         OCREngine
+	ocrMaxPages int
+}
 
-// NewRegistry returns the default parser registry.
+// NewRegistry returns the default parser registry, without OCR.
 func NewRegistry() *Registry {
 	return &Registry{}
+}
+
+// NewRegistryWithOCR returns a registry that sends image-only PDF pages (at
+// most ocrMaxPages per document; 0 means DefaultOCRMaxPages) and standalone
+// PNG/JPEG files to engine for text recognition.
+func NewRegistryWithOCR(engine OCREngine, ocrMaxPages int) *Registry {
+	return &Registry{ocr: engine, ocrMaxPages: ocrMaxPages}
+}
+
+// OCREnabled reports whether the registry recognizes text in images.
+func (r *Registry) OCREnabled() bool {
+	return r.ocr != nil
 }
 
 // SupportsExtension reports whether ext (with or without leading dot) is supported.
 func (r *Registry) SupportsExtension(ext string) bool {
 	clean := strings.ToLower(strings.TrimPrefix(ext, "."))
+	if r.ocr != nil && ocrImageExtensions[clean] {
+		return true
+	}
 	return DefaultDocumentExtensions[clean]
 }
 
@@ -63,7 +81,9 @@ func (r *Registry) parseByExtension(filename string, raw []byte) (domain.ParsedD
 	case "html", "htm":
 		return ParseHTML(filename, raw)
 	case "pdf":
-		return ParsePDF(filename, raw)
+		return parsePDF(filename, raw, r.ocr, r.ocrMaxPages)
+	case "png", "jpg", "jpeg":
+		return ParseImage(filename, raw, r.ocr)
 	case "docx":
 		return ParseDOCX(filename, raw)
 	case "hwpx":
@@ -90,6 +110,8 @@ func LanguageForExtension(ext string) string {
 		return "docx"
 	case "hwpx":
 		return "hwpx"
+	case "png", "jpg", "jpeg":
+		return "image"
 	case "rs":
 		return "rust"
 	case "go":

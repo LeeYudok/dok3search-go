@@ -19,7 +19,7 @@ environments:
 nodes:
 - {id: domain, type: go-package, label: 'Core domain DTOs, ACL default-deny, errors, query operators', path: internal/domain}
 - {id: analyzer, type: go-package, label: 'Identifier, Korean lexicon/compound, kodic DKKODIC v1 + user dict, chosung, n-gram, synonyms, 128-dim embeddings', path: internal/analyzer}
-- {id: parser, type: go-package, label: 'Zero-dep Markdown, PlainText, HTML, PDF (FlateDecode+ToUnicode), DOCX, HWPX, Code symbol parsers', path: internal/parser}
+- {id: parser, type: go-package, label: 'Zero-dep Markdown, PlainText, HTML, PDF (FlateDecode+ToUnicode, page-image extraction for OCR), DOCX, HWPX, Code symbol parsers', path: internal/parser}
 - {id: index, type: go-package, label: 'Pure-Go BM25 + hybrid/semantic inverted index with delta-varint disk segments & atomic snapshots', path: internal/index}
 - {id: storage, type: go-package, label: 'Content-addressed originals, JSONL journal, Windows-safe atomic writes', path: internal/storage}
 - {id: indexmgr, type: go-package, label: 'Blue-Green generation build, activation, rollback, recovery', path: internal/indexmgr}
@@ -29,13 +29,14 @@ nodes:
 - {id: api, type: go-package, label: 'net/http ServeMux REST API, security headers, gzip, /metrics, SPA fallback', path: internal/api}
 - {id: agent, type: go-package, label: 'MCP (stdio+HTTP), ACP (stdio+HTTP), A2A (/.well-known/agent.json, /a2a), /llms.txt', path: internal/agent}
 - {id: classifier, type: go-package, label: 'Air-gapped OpenAI-compatible local/LAN LLM auto-classifier with SSRF guard', path: internal/classifier}
+- {id: ocr, type: go-package, label: 'On-prem OpenAI-compatible vision model OCR for scanned PDF pages and images, SSRF guard, disk cache', path: internal/ocr}
 - {id: server_cli, type: go-binary, label: 'Single server binary (DOK3_* env, --mcp-stdio, --acp-stdio, --windows-service, --compile-kodic)', path: cmd/dok3search}
 - {id: bench_cli, type: go-binary, label: 'Synthetic parity and real-corpus Rust vs Go benchmark runner', path: cmd/dok3bench}
 - {id: rulecheck, type: go-tool, label: 'AST zero-dependency and layer rule checker with baseline and mutation tests', path: scripts/go/rulecheck}
 - {id: buildcheck, type: go-tool, label: 'Single verification entrypoint for local and CI', path: scripts/go/buildcheck}
 
 env_keys:
-  dok3search: [DOK3_BIND, DOK3_PORT, DOK3_DATA_DIR, DOK3_STATIC_DIR, DOK3_DESIGN_DIR, DOK3_SOURCE_DIR, DOK3_REFRESH_INTERVAL_SECS, DOK3_ENABLE_ADMIN, DOK3_ALLOW_NON_LOOPBACK_BIND, DOK3_ANALYZER_PROFILE, DOK3_DICT_PATH, DOK3_USER_DICT_PATH, DOK3_CLASSIFIER_ENDPOINT, DOK3_CLASSIFIER_MODEL, DOK3_SYNONYMS_PATH, DOK3_FAST_STARTUP, DOK3_AUTH_MODE, DOK3_AUTH_USER_HEADER, DOK3_AUTH_GROUPS_HEADER, DOK3_AUTH_TOKENS, DOK3_MCP_AUTH_TOKENS]
+  dok3search: [DOK3_BIND, DOK3_PORT, DOK3_DATA_DIR, DOK3_STATIC_DIR, DOK3_DESIGN_DIR, DOK3_SOURCE_DIR, DOK3_REFRESH_INTERVAL_SECS, DOK3_ENABLE_ADMIN, DOK3_ALLOW_NON_LOOPBACK_BIND, DOK3_ANALYZER_PROFILE, DOK3_DICT_PATH, DOK3_USER_DICT_PATH, DOK3_CLASSIFIER_ENDPOINT, DOK3_CLASSIFIER_MODEL, DOK3_OCR_ENDPOINT, DOK3_OCR_MODEL, DOK3_OCR_API_KEY, DOK3_OCR_PROMPT, DOK3_OCR_CONCURRENCY, DOK3_OCR_TIMEOUT_SECS, DOK3_OCR_MAX_PAGES, DOK3_SYNONYMS_PATH, DOK3_FAST_STARTUP, DOK3_AUTH_MODE, DOK3_AUTH_USER_HEADER, DOK3_AUTH_GROUPS_HEADER, DOK3_AUTH_TOKENS, DOK3_MCP_AUTH_TOKENS]
 
 commands:
   verify: 'go run ./scripts/go/buildcheck'

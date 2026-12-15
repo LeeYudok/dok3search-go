@@ -14,6 +14,7 @@ Machine-readable metadata lives in `AGENTS.yaml`. Keep `AGENTS.md` and `AGENTS.y
   - `internal/parser`: format parsers (`md`, `txt`, `html`, `docx`, `pdf`, `hwpx`, code symbols; `archive/zip`, `encoding/xml`, `compress/zlib` allowed here only; no `net/http`).
   - `internal/connectors`: read-only SQL guard, 5-dialect relational adapters (pure-Go PostgreSQL v3 & MySQL HandshakeV10 wire drivers, SQLite CLI), Git & SVN connectors.
   - `internal/classifier`: offline OpenAI-compatible LLM classifier with strict `http://` loopback/RFC1918 SSRF guard.
+  - `internal/ocr`: on-prem OpenAI-compatible vision model OCR client (same SSRF guard) implementing `parser.OCREngine`, with a content-addressed disk cache; the parser only extracts page images and never touches the network.
   - `internal/agent`: MCP (`--mcp-stdio`, `POST/GET /mcp`), ACP (`--acp-stdio`, `POST /acp`), A2A (`/.well-known/agent.json`, `POST /a2a`), and `/llms.txt`.
   - `internal/auth`, `internal/api`: HTTP adapter layer (`net/http`, `compress/gzip` allowed; routes through `internal/search`).
   - `cmd/`, `scripts/`: CLI (`--windows-service`, `--mcp-stdio`, `--acp-stdio`, `--compile-kodic`) and verification tools.
