@@ -43,6 +43,12 @@ type pdfObject struct {
 // Supports uncompressed and FlateDecode streams, BT/ET text operators (Tj, TJ, ', ", Td, TD, Tm, T*),
 // literal strings with escapes/octal, UTF-16BE hex strings, and embedded ToUnicode CMaps.
 func ParsePDF(filename string, raw []byte) (domain.ParsedDocument, error) {
+	return parsePDF(filename, raw, nil, 0)
+}
+
+// parsePDF is ParsePDF with optional OCR: when engine is set, pages without
+// extractable text have their page image recognized, up to ocrMaxPages.
+func parsePDF(filename string, raw []byte, engine OCREngine, ocrMaxPages int) (domain.ParsedDocument, error) {
 	if !bytes.Contains(raw[:min(len(raw), 1024)], []byte("%PDF-")) {
 		return domain.ParsedDocument{}, domain.NewError(domain.ErrKindParse, filename+": invalid pdf header")
 	}
@@ -96,6 +102,8 @@ func ParsePDF(filename string, raw []byte) (domain.ParsedDocument, error) {
 			pageTexts = append(pageTexts, strings.TrimSpace(pageBuf.String()))
 		}
 	} else {
+		// Without a page tree there is no page image to recognize.
+		engine = nil
 		// Fallback: scan all decoded streams containing BT/ET text blocks in object ID order.
 		var streamIDs []int
 		for id := range decodedStreams {
@@ -113,6 +121,9 @@ func ParsePDF(filename string, raw []byte) (domain.ParsedDocument, error) {
 	}
 
 	warnings := []string{"PDF layout, tables, and embedded images are flattened to plain text"}
+	if engine != nil {
+		warnings = append(warnings, ocrPDFPages(objs, pageObjIDs, pageTexts, engine, ocrMaxPages)...)
+	}
 	var sections []domain.DocumentSection
 	var allLines []string
 	emptyPages := 0

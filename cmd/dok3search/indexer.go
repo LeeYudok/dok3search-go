@@ -27,6 +27,9 @@ type cachedFileEntry struct {
 	Size        int64  `json:"size"`
 	DocID       string `json:"doc_id"`
 	Filename    string `json:"filename"`
+	// OCR records that the file was parsed with OCR on, so turning OCR on
+	// re-parses PDFs indexed without it.
+	OCR bool `json:"ocr,omitempty"`
 }
 
 type scanResult struct {
@@ -107,7 +110,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 			fm.modTimeNano = info.ModTime().UnixNano()
 			fm.size = info.Size()
 			if !full && prevCache != nil {
-				if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == fm.modTimeNano && cached.Size == fm.size {
+				if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == fm.modTimeNano && cached.Size == fm.size && (cached.OCR == reg.OCREnabled() || !strings.EqualFold(filepath.Ext(relSlash), ".pdf")) {
 					fm.cacheHit = true
 					fm.cachedName = cached.Filename
 				} else {
@@ -133,6 +136,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 				Size:        fm.size,
 				DocID:       fm.docID,
 				Filename:    fm.cachedName,
+				OCR:         reg.OCREnabled(),
 			}
 		}
 		res.Changed = false
@@ -191,6 +195,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 								Size:        fm.size,
 								DocID:       fm.docID,
 								Filename:    fm.cachedName,
+								OCR:         reg.OCREnabled(),
 							},
 						}
 						continue
@@ -291,6 +296,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 						Size:        fm.size,
 						DocID:       fm.docID,
 						Filename:    fname,
+						OCR:         reg.OCREnabled(),
 					},
 				}
 			}

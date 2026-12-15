@@ -32,20 +32,27 @@ type Result struct {
 // ValidateEndpoint enforces the air-gap SSRF guard: http:// ONLY, no userinfo,
 // host must be localhost, ::1, 127.0.0.0/8, or RFC1918 private IPv4 (10/8, 172.16/12, 192.168/16).
 func ValidateEndpoint(raw string) (string, error) {
+	return ValidateAirgapEndpoint(raw, "DOK3_CLASSIFIER_ENDPOINT")
+}
+
+// ValidateAirgapEndpoint applies the ValidateEndpoint air-gap guard to the
+// OpenAI-compatible endpoint configured by setting (named in errors), and
+// defaults an empty path to /v1/chat/completions.
+func ValidateAirgapEndpoint(raw, setting string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if !strings.HasPrefix(trimmed, "http://") {
-		return "", domain.NewError(domain.ErrKindInvalidInput, "DOK3_CLASSIFIER_ENDPOINT must use http:// (air-gap guard)")
+		return "", domain.NewError(domain.ErrKindInvalidInput, setting+" must use http:// (air-gap guard)")
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil || u.Host == "" {
-		return "", domain.NewError(domain.ErrKindInvalidInput, "invalid DOK3_CLASSIFIER_ENDPOINT URL")
+		return "", domain.NewError(domain.ErrKindInvalidInput, "invalid "+setting+" URL")
 	}
 	if u.User != nil {
-		return "", domain.NewError(domain.ErrKindInvalidInput, "DOK3_CLASSIFIER_ENDPOINT must not include credentials")
+		return "", domain.NewError(domain.ErrKindInvalidInput, setting+" must not include credentials")
 	}
 	host := u.Hostname()
 	if !isAllowedAirgapHost(host) {
-		return "", domain.NewError(domain.ErrKindInvalidInput, fmt.Sprintf("DOK3_CLASSIFIER_ENDPOINT host %q rejected by air-gap guard (use localhost, ::1, 127.x, or RFC1918 IP)", host))
+		return "", domain.NewError(domain.ErrKindInvalidInput, fmt.Sprintf("%s host %q rejected by air-gap guard (use localhost, ::1, 127.x, or RFC1918 IP)", setting, host))
 	}
 	if u.Path == "" || u.Path == "/" {
 		u.Path = "/v1/chat/completions"

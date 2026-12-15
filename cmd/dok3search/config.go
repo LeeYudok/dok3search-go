@@ -28,9 +28,53 @@ type ServerConfig struct {
 	SynonymsPath         string
 	ClassifierEndpoint   string
 	ClassifierModel      string
+	OCR                  OCRConfig
 	FastStartup          bool
 	Auth                 auth.Config
 	MCPAuth              auth.Config
+}
+
+// OCRConfig configures the on-prem vision model used to recognize text in
+// image-only PDF pages and PNG/JPEG files. OCR is off when Endpoint is empty.
+type OCRConfig struct {
+	Endpoint    string
+	Model       string
+	APIKey      string
+	Prompt      string
+	TimeoutSecs int
+	Concurrency int
+	MaxPages    int
+}
+
+func loadOCRConfig(getenv func(string) string) (OCRConfig, error) {
+	c := OCRConfig{
+		Endpoint: strings.TrimSpace(getenv("DOK3_OCR_ENDPOINT")),
+		Model:    strings.TrimSpace(getenv("DOK3_OCR_MODEL")),
+		APIKey:   strings.TrimSpace(getenv("DOK3_OCR_API_KEY")),
+		Prompt:   strings.TrimSpace(getenv("DOK3_OCR_PROMPT")),
+	}
+	for _, f := range []struct {
+		name string
+		dst  *int
+	}{
+		{"DOK3_OCR_TIMEOUT_SECS", &c.TimeoutSecs},
+		{"DOK3_OCR_CONCURRENCY", &c.Concurrency},
+		{"DOK3_OCR_MAX_PAGES", &c.MaxPages},
+	} {
+		raw := strings.TrimSpace(getenv(f.name))
+		if raw == "" {
+			continue
+		}
+		v, err := strconv.Atoi(raw)
+		if err != nil || v <= 0 {
+			return OCRConfig{}, fmt.Errorf("invalid %s %q (want a positive integer)", f.name, raw)
+		}
+		*f.dst = v
+	}
+	if c.Endpoint == "" && (c.Model != "" || c.APIKey != "" || c.Prompt != "") {
+		return OCRConfig{}, fmt.Errorf("DOK3_OCR_MODEL, DOK3_OCR_API_KEY and DOK3_OCR_PROMPT require DOK3_OCR_ENDPOINT")
+	}
+	return c, nil
 }
 
 // LoadConfigFromEnv loads and validates ServerConfig from environment variables.
@@ -69,6 +113,9 @@ func LoadConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
 	}
 
 	var err error
+	if cfg.OCR, err = loadOCRConfig(getenv); err != nil {
+		return ServerConfig{}, err
+	}
 	if cfg.EnableAdmin, err = parseStrictBool(getenv("DOK3_ENABLE_ADMIN"), false); err != nil {
 		return ServerConfig{}, fmt.Errorf("DOK3_ENABLE_ADMIN: %w", err)
 	}
