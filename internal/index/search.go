@@ -21,6 +21,39 @@ type scoredDoc struct {
 	score float64
 }
 
+func (s *Snapshot) getScratch() *scoreScratch {
+	n := len(s.Docs)
+	select {
+	case sc := <-s.scratchPool:
+		if len(sc.scores) == n {
+			sc.gen++
+			if sc.gen == 0 {
+				clear(sc.seen)
+				sc.gen = 1
+			}
+			sc.dirty = sc.dirty[:0]
+			return sc
+		}
+	default:
+	}
+	return &scoreScratch{
+		scores: make([]float64, n),
+		seen:   make([]uint32, n),
+		dirty:  make([]uint32, 0, 64),
+		gen:    1,
+	}
+}
+
+func (s *Snapshot) putScratch(sc *scoreScratch) {
+	if sc == nil || len(sc.scores) != len(s.Docs) {
+		return
+	}
+	select {
+	case s.scratchPool <- sc:
+	default:
+	}
+}
+
 // Search executes an ACL-scoped search over the active immutable Snapshot (lock-free).
 func (idx *Index) Search(principal domain.Principal, req domain.SearchRequest) domain.SearchResponse {
 	norm := req.Normalized()
@@ -53,19 +86,34 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 		return emptyResp
 	}
 
-	// Build O(1) ACL allowance mask over docIDs.
-	allowed := make([]bool, len(s.Docs))
+	// Fast ACL path: when every doc is public and caller has public scope, skip allocating allowed mask.
+	var allowed []bool
 	allowedCount := 0
-	for _, scope := range effectiveScopes {
-		for _, docID := range s.DocsByScope[scope.String()] {
-			if !allowed[docID] {
-				allowed[docID] = true
-				allowedCount++
+	allAllowed := false
+	if s.allPublic {
+		for _, sc := range effectiveScopes {
+			if sc.String() == "public" {
+				allAllowed = true
+				allowedCount = len(s.Docs)
+				break
 			}
 		}
-	}
-	if allowedCount == 0 {
-		return emptyResp
+		if !allAllowed {
+			return emptyResp
+		}
+	} else {
+		allowed = make([]bool, len(s.Docs))
+		for _, scope := range effectiveScopes {
+			for _, docID := range s.DocsByScope[scope.String()] {
+				if !allowed[docID] {
+					allowed[docID] = true
+					allowedCount++
+				}
+			}
+		}
+		if allowedCount == 0 {
+			return emptyResp
+		}
 	}
 
 	ops := domain.ParseQueryOperators(norm.Query)
@@ -75,9 +123,15 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 
 	if freeQuery == "" && len(ops.PathTerms) == 0 && len(ops.ExtTerms) == 0 && len(ops.SymbolTerms) == 0 {
 		candidates = make([]scoredDoc, 0, allowedCount)
-		for i, ok := range allowed {
-			if ok {
+		if allAllowed {
+			for i := range len(s.Docs) {
 				candidates = append(candidates, scoredDoc{docID: uint32(i), score: 1.0})
+			}
+		} else {
+			for i, ok := range allowed {
+				if ok {
+					candidates = append(candidates, scoredDoc{docID: uint32(i), score: 1.0})
+				}
 			}
 		}
 	} else if norm.SearchMode == domain.ModeIdent {
@@ -86,28 +140,28 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 		candidates = s.scoreSemanticMode(eng, freeQuery, allowed)
 	} else if norm.SearchMode == domain.ModeHybrid {
 		candidates = s.scoreHybridMode(eng, freeQuery, norm.WantsFuzzy(), allowed)
-	} else {
-		scores := s.scoreBM25(eng, freeQuery, norm.WantsFuzzy(), allowed)
-		if freeQuery == "" {
+	} else if freeQuery == "" {
+		candidates = make([]scoredDoc, 0, allowedCount)
+		if allAllowed {
+			for i := range len(s.Docs) {
+				candidates = append(candidates, scoredDoc{docID: uint32(i), score: 1.0})
+			}
+		} else {
 			for i, ok := range allowed {
 				if ok {
-					scores[uint32(i)] = 1.0
+					candidates = append(candidates, scoredDoc{docID: uint32(i), score: 1.0})
 				}
 			}
 		}
-		candidates = make([]scoredDoc, 0, len(scores))
-		for docID, sc := range scores {
-			if sc > 0 {
-				candidates = append(candidates, scoredDoc{docID: docID, score: sc})
-			}
-		}
+	} else {
+		candidates = s.scoreBM25Candidates(eng, freeQuery, norm.WantsFuzzy(), allowed)
 	}
 
 	// Apply inline operators + non-category filters (language, source_id, tags, date).
 	unfiltered := make([]scoredDoc, 0, len(candidates))
 	for _, c := range candidates {
 		doc := &s.Docs[c.docID]
-		if !matchesOperators(doc, ops) {
+		if !s.matchesOperators(c.docID, doc, ops) {
 			continue
 		}
 		if !matchesBaseFilters(doc, norm.Filters) {
@@ -117,10 +171,10 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 	}
 
 	// Compute ACL-safe facets over unfiltered (before category/topic filter).
-	catMap := make(map[string]int)
-	topicMap := make(map[string]int)
-	tagMap := make(map[string]int)
-	sourceMap := make(map[string]int)
+	catMap := make(map[string]int, 8)
+	topicMap := make(map[string]int, 8)
+	tagMap := make(map[string]int, 16)
+	sourceMap := make(map[string]int, 4)
 	for _, c := range unfiltered {
 		doc := &s.Docs[c.docID]
 		catMap[doc.Category]++
@@ -136,16 +190,23 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 	}
 
 	// Apply category & topic filters.
-	filtered := make([]scoredDoc, 0, len(unfiltered))
-	for _, c := range unfiltered {
-		doc := &s.Docs[c.docID]
-		if norm.Filters.Category != nil && *norm.Filters.Category != "" && !strings.EqualFold(doc.Category, *norm.Filters.Category) {
-			continue
+	var filtered []scoredDoc
+	hasCatFilter := norm.Filters.Category != nil && *norm.Filters.Category != ""
+	hasTopicFilter := norm.Filters.Topic != nil && *norm.Filters.Topic != ""
+	if !hasCatFilter && !hasTopicFilter {
+		filtered = unfiltered
+	} else {
+		filtered = make([]scoredDoc, 0, len(unfiltered))
+		for _, c := range unfiltered {
+			doc := &s.Docs[c.docID]
+			if hasCatFilter && !strings.EqualFold(doc.Category, *norm.Filters.Category) {
+				continue
+			}
+			if hasTopicFilter && (!doc.HasTopic || !strings.EqualFold(doc.Topic, *norm.Filters.Topic)) {
+				continue
+			}
+			filtered = append(filtered, c)
 		}
-		if norm.Filters.Topic != nil && *norm.Filters.Topic != "" && (!doc.HasTopic || !strings.EqualFold(doc.Topic, *norm.Filters.Topic)) {
-			continue
-		}
-		filtered = append(filtered, c)
 	}
 
 	// Sort filtered hits deterministically.
@@ -210,27 +271,30 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 		var matchedSecID *string
 		var matchedSecHeading *string
 		var matchedLineStart *int
-		if len(doc.Sections) > 0 {
-			cands := make([]analyzer.SectionCandidate, len(doc.Sections))
-			for i, sec := range doc.Sections {
-				cands[i] = analyzer.SectionCandidate{
-					SectionID: sec.SectionID,
-					Heading:   sec.Heading,
-					Body:      sec.Body,
+		if doc.HasSections {
+			_, secs := s.loadDocContent(c.docID)
+			if len(secs) > 0 {
+				cands := make([]analyzer.SectionCandidate, len(secs))
+				for i, sec := range secs {
+					cands[i] = analyzer.SectionCandidate{
+						SectionID: sec.SectionID,
+						Heading:   sec.Heading,
+						Body:      sec.Body,
+					}
 				}
-			}
-			if secID, ok := analyzer.SelectMatchedSectionID(eng, freeQuery, cands); ok {
-				v := secID
-				matchedSecID = &v
-				for _, sec := range doc.Sections {
-					if sec.SectionID == secID {
-						h := sec.Heading
-						matchedSecHeading = &h
-						if sec.LineStart > 0 {
-							ls := sec.LineStart
-							matchedLineStart = &ls
+				if secID, ok := analyzer.SelectMatchedSectionID(eng, freeQuery, cands); ok {
+					v := secID
+					matchedSecID = &v
+					for _, sec := range secs {
+						if sec.SectionID == secID {
+							h := sec.Heading
+							matchedSecHeading = &h
+							if sec.LineStart > 0 {
+								ls := sec.LineStart
+								matchedLineStart = &ls
+							}
+							break
 						}
-						break
 					}
 				}
 			}
@@ -292,11 +356,11 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 func (s *Snapshot) scoreSemanticMode(eng *analyzer.Engine, query string, allowed []bool) []scoredDoc {
 	qVec := eng.EmbedText(query)
 	var out []scoredDoc
-	for i := range s.Docs {
-		if !allowed[i] || i >= len(s.Embeddings) {
+	for i := range len(s.Docs) {
+		if allowed != nil && !allowed[i] {
 			continue
 		}
-		sim := analyzer.CosineSimilarity(qVec, s.Embeddings[i])
+		sim := s.cosineEmbed(uint32(i), qVec)
 		if sim > 0.08 {
 			out = append(out, scoredDoc{docID: uint32(i), score: float64(sim)})
 		}
@@ -305,35 +369,32 @@ func (s *Snapshot) scoreSemanticMode(eng *analyzer.Engine, query string, allowed
 }
 
 func (s *Snapshot) scoreHybridMode(eng *analyzer.Engine, query string, fuzzy bool, allowed []bool) []scoredDoc {
-	bm25 := s.scoreBM25(eng, query, fuzzy, allowed)
+	bm25List := s.scoreBM25Candidates(eng, query, fuzzy, allowed)
 	maxBM25 := 0.0
-	for _, sc := range bm25 {
-		if sc > maxBM25 {
-			maxBM25 = sc
+	for _, c := range bm25List {
+		if c.score > maxBM25 {
+			maxBM25 = c.score
 		}
 	}
 	qVec := eng.EmbedText(query)
-	combined := make(map[uint32]float64, len(bm25)+16)
-	for docID, sc := range bm25 {
-		normScore := sc
+	combined := make(map[uint32]float64, len(bm25List)+16)
+	for _, c := range bm25List {
+		normScore := c.score
 		if maxBM25 > 0 {
-			normScore = sc / maxBM25
+			normScore = c.score / maxBM25
 		}
-		var sim float64
-		if int(docID) < len(s.Embeddings) {
-			sim = float64(analyzer.CosineSimilarity(qVec, s.Embeddings[docID]))
-		}
-		combined[docID] = 0.7*normScore + 0.3*max(sim, 0)
+		sim := float64(s.cosineEmbed(c.docID, qVec))
+		combined[c.docID] = 0.7*normScore + 0.3*max(sim, 0)
 	}
-	for i := range s.Docs {
-		if !allowed[i] || i >= len(s.Embeddings) {
+	for i := range len(s.Docs) {
+		if allowed != nil && !allowed[i] {
 			continue
 		}
 		docID := uint32(i)
 		if _, exists := combined[docID]; exists {
 			continue
 		}
-		sim := float64(analyzer.CosineSimilarity(qVec, s.Embeddings[i]))
+		sim := float64(s.cosineEmbed(docID, qVec))
 		if sim > 0.18 {
 			combined[docID] = 0.3 * sim
 		}
@@ -353,101 +414,125 @@ func (s *Snapshot) scoreIdentMode(query string, allowed []bool) []scoredDoc {
 		return nil
 	}
 	var out []scoredDoc
-	// Check exact postings on body & symbols first, then confirm whole-token presence.
 	seen := make(map[uint32]bool)
 	for _, f := range []int{fieldSymbols, fieldBody, fieldTitle} {
-		pl := s.Postings[f][target]
-		for _, docID := range pl.DocIDs {
-			if !allowed[docID] || seen[docID] {
-				continue
+		_, postSlice, ok := s.lookupTerm(f, target)
+		if !ok {
+			continue
+		}
+		forEachPosting(postSlice, func(docID, _ uint32) {
+			if (allowed != nil && !allowed[docID]) || seen[docID] {
+				return
 			}
-			if s.Docs[docID].ExactSymbols[target] {
+			body, secs := s.loadDocContent(docID)
+			if containsExactWord(body, secs, target) {
 				seen[docID] = true
 				out = append(out, scoredDoc{docID: docID, score: fieldWeights[f]})
 			}
-		}
+		})
 	}
 	return out
 }
 
-func (s *Snapshot) scoreBM25(eng *analyzer.Engine, freeQuery string, fuzzy bool, allowed []bool) map[uint32]float64 {
-	scores := make(map[uint32]float64)
+func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, fuzzy bool, allowed []bool) []scoredDoc {
 	if freeQuery == "" {
-		return scores
+		return nil
 	}
 	numDocs := float64(len(s.Docs))
+	sc := s.getScratch()
+	defer s.putScratch(sc)
 
-	addPostingBM25 := func(field int, term string, boost float64) {
-		pl, ok := s.Postings[field][term]
-		if !ok || len(pl.DocIDs) == 0 {
+	addScratch := func(docID uint32, delta float64) {
+		if sc.seen[docID] != sc.gen {
+			sc.seen[docID] = sc.gen
+			sc.scores[docID] = delta
+			sc.dirty = append(sc.dirty, docID)
+		} else {
+			sc.scores[docID] += delta
+		}
+	}
+
+	addPostingToScratch := func(field int, term string, boost float64) {
+		dfU, postSlice, ok := s.lookupTerm(field, term)
+		if !ok || dfU == 0 {
 			return
 		}
-		df := float64(len(pl.DocIDs))
+		df := float64(dfU)
 		idf := math.Log(1.0 + (numDocs-df+0.5)/(df+0.5))
 		avgLen := s.AvgFieldLen[field]
 		weight := fieldWeights[field] * boost
-		fieldLens := s.FieldLens[field]
-		for i, docID := range pl.DocIDs {
-			if !allowed[docID] {
-				continue
+		forEachPosting(postSlice, func(docID, freq uint32) {
+			if allowed != nil && !allowed[docID] {
+				return
 			}
-			tf := float64(pl.Freqs[i])
-			dl := float64(fieldLens[docID])
+			tf := float64(freq)
+			dl := float64(s.fieldLen(field, docID))
 			denom := tf + bm25K1*(1.0-bm25B+bm25B*(dl/avgLen))
-			scores[docID] += weight * idf * ((tf * (bm25K1 + 1.0)) / denom)
+			addScratch(docID, weight*idf*((tf*(bm25K1+1.0))/denom))
+		})
+	}
+
+	extractScratch := func() []scoredDoc {
+		out := make([]scoredDoc, 0, len(sc.dirty))
+		for _, docID := range sc.dirty {
+			if sc.scores[docID] > 0 {
+				out = append(out, scoredDoc{docID: docID, score: sc.scores[docID]})
+			}
 		}
+		return out
 	}
 
 	if analyzer.IsChosungQuery(freeQuery) {
 		for _, tok := range strings.Fields(freeQuery) {
-			addPostingBM25(fieldTitleChosung, tok, 1.0)
+			addPostingToScratch(fieldTitleChosung, tok, 1.0)
 		}
-		if len(scores) > 0 {
-			return scores
+		if len(sc.dirty) > 0 {
+			return extractScratch()
 		}
 	}
 
-	// Build per-word clauses:
-	// - AND across distinct query words.
-	// - Within one word: whole word OR (AND of its compound/identifier components) OR (synonyms of the whole word only).
 	words := analyzer.Words(freeQuery)
 	primaryFields := []int{fieldTitle, fieldSymbols, fieldTagsText, fieldPathText, fieldSummary, fieldBody}
 
-	scoreTermInto := func(dst map[uint32]float64, term string, boost float64) {
+	scoreTermIntoMap := func(dst map[uint32]float64, term string, boost float64) {
 		for _, field := range primaryFields {
-			pl, ok := s.Postings[field][term]
-			if !ok || len(pl.DocIDs) == 0 {
+			dfU, postSlice, ok := s.lookupTerm(field, term)
+			if !ok || dfU == 0 {
 				continue
 			}
-			df := float64(len(pl.DocIDs))
+			df := float64(dfU)
 			idf := math.Log(1.0 + (numDocs-df+0.5)/(df+0.5))
 			avgLen := s.AvgFieldLen[field]
 			weight := fieldWeights[field] * boost
-			fieldLens := s.FieldLens[field]
-			for i, docID := range pl.DocIDs {
-				if !allowed[docID] {
-					continue
+			forEachPosting(postSlice, func(docID, freq uint32) {
+				if allowed != nil && !allowed[docID] {
+					return
 				}
-				tf := float64(pl.Freqs[i])
-				dl := float64(fieldLens[docID])
+				tf := float64(freq)
+				dl := float64(s.fieldLen(field, docID))
 				denom := tf + bm25K1*(1.0-bm25B+bm25B*(dl/avgLen))
 				dst[docID] += weight * idf * ((tf * (bm25K1 + 1.0)) / denom)
-			}
+			})
 		}
 	}
 
-	evalWordClause := func(w string) map[uint32]float64 {
+	scoreTermIntoScratch := func(term string, boost float64) {
+		for _, field := range primaryFields {
+			addPostingToScratch(field, term, boost)
+		}
+	}
+
+	evalWordClauseMap := func(w string) map[uint32]float64 {
 		cs := make(map[uint32]float64)
 		whole := strings.ToLower(w)
-		scoreTermInto(cs, whole, 1.0)
+		scoreTermIntoMap(cs, whole, 1.0)
 
-		// Identifier or Korean expansions.
 		comps := analyzer.IdentifierComponents(w)
 		if len(comps) > 1 {
 			partMaps := make([]map[uint32]float64, len(comps))
 			for i, comp := range comps {
 				pm := make(map[uint32]float64)
-				scoreTermInto(pm, strings.ToLower(comp), 0.9)
+				scoreTermIntoMap(pm, strings.ToLower(comp), 0.9)
 				partMaps[i] = pm
 			}
 			intersectInto(cs, partMaps)
@@ -455,17 +540,15 @@ func (s *Snapshot) scoreBM25(eng *analyzer.Engine, freeQuery string, fuzzy bool,
 
 		koExps := analyzer.KoreanExpansions(whole)
 		if len(koExps) == 1 {
-			scoreTermInto(cs, koExps[0], 0.95)
+			scoreTermIntoMap(cs, koExps[0], 0.95)
 		} else if len(koExps) > 1 {
-			// KoreanExpansions returns either [p1, p2, ...] for a compound
-			// or [stem, p1, p2, ...] when a particle was stripped from a compound.
 			if len(koExps) >= 3 && strings.HasPrefix(whole, koExps[0]) {
-				scoreTermInto(cs, koExps[0], 0.95)
+				scoreTermIntoMap(cs, koExps[0], 0.95)
 				parts := koExps[1:]
 				partMaps := make([]map[uint32]float64, len(parts))
 				for i, p := range parts {
 					pm := make(map[uint32]float64)
-					scoreTermInto(pm, p, 0.9)
+					scoreTermIntoMap(pm, p, 0.9)
 					partMaps[i] = pm
 				}
 				intersectInto(cs, partMaps)
@@ -473,37 +556,56 @@ func (s *Snapshot) scoreBM25(eng *analyzer.Engine, freeQuery string, fuzzy bool,
 				partMaps := make([]map[uint32]float64, len(koExps))
 				for i, p := range koExps {
 					pm := make(map[uint32]float64)
-					scoreTermInto(pm, p, 0.9)
+					scoreTermIntoMap(pm, p, 0.9)
 					partMaps[i] = pm
 				}
 				intersectInto(cs, partMaps)
 			}
 		}
 
-		// Synonyms of the whole word (not compound sub-parts) when whole word didn't already hit,
-		// or as gentle expansion for single-word queries.
 		if len(cs) == 0 {
 			for _, syn := range eng.Synonyms().Expand(whole) {
-				scoreTermInto(cs, syn, 0.55)
+				scoreTermIntoMap(cs, syn, 0.55)
 			}
 		}
 		return cs
 	}
 
 	if len(words) == 1 {
-		for docID, sc := range evalWordClause(words[0]) {
-			scores[docID] = sc
+		w := words[0]
+		whole := strings.ToLower(w)
+		comps := analyzer.IdentifierComponents(w)
+		koExps := analyzer.KoreanExpansions(whole)
+		if len(comps) <= 1 && len(koExps) <= 1 {
+			// Fast zero-map single-word path using generation-stamped scratch array.
+			scoreTermIntoScratch(whole, 1.0)
+			if len(koExps) == 1 {
+				scoreTermIntoScratch(koExps[0], 0.95)
+			}
+			if len(sc.dirty) == 0 {
+				for _, syn := range eng.Synonyms().Expand(whole) {
+					scoreTermIntoScratch(syn, 0.55)
+				}
+			}
+		} else {
+			for docID, val := range evalWordClauseMap(w) {
+				addScratch(docID, val)
+			}
 		}
 	} else if len(words) > 1 {
 		clauseScores := make([]map[uint32]float64, len(words))
 		for wi, w := range words {
-			clauseScores[wi] = evalWordClause(w)
+			clauseScores[wi] = evalWordClauseMap(w)
 		}
-		intersectInto(scores, clauseScores)
+		merged := make(map[uint32]float64)
+		intersectInto(merged, clauseScores)
+		for docID, val := range merged {
+			addScratch(docID, val)
+		}
 	}
 
 	// Character n-gram fallback when primary terms yield no hits and fuzzy is enabled.
-	if len(scores) == 0 && fuzzy {
+	if len(sc.dirty) == 0 && fuzzy {
 		grams := analyzer.GenerateCharNgrams(freeQuery)
 		seenGram := make(map[string]bool, len(grams))
 		uniqueGrams := make([]string, 0, len(grams))
@@ -515,15 +617,15 @@ func (s *Snapshot) scoreBM25(eng *analyzer.Engine, freeQuery string, fuzzy bool,
 		}
 		gramHits := make(map[uint32]int)
 		for _, g := range uniqueGrams {
-			pl, ok := s.Postings[fieldBodyNgram][g]
+			_, postSlice, ok := s.lookupTerm(fieldBodyNgram, g)
 			if !ok {
 				continue
 			}
-			for _, docID := range pl.DocIDs {
-				if allowed[docID] {
+			forEachPosting(postSlice, func(docID, _ uint32) {
+				if allowed == nil || allowed[docID] {
 					gramHits[docID]++
 				}
-			}
+			})
 		}
 		minRequired := len(uniqueGrams)
 		if minRequired > 2 {
@@ -531,13 +633,13 @@ func (s *Snapshot) scoreBM25(eng *analyzer.Engine, freeQuery string, fuzzy bool,
 		}
 		for docID, cnt := range gramHits {
 			if cnt >= minRequired {
-				addPostingBM25(fieldBodyNgram, uniqueGrams[0], 1.0)
-				scores[docID] += float64(cnt) * fieldWeights[fieldBodyNgram]
+				addPostingToScratch(fieldBodyNgram, uniqueGrams[0], 1.0)
+				addScratch(docID, float64(cnt)*fieldWeights[fieldBodyNgram])
 			}
 		}
 	}
 
-	return scores
+	return extractScratch()
 }
 
 func intersectInto(dst map[uint32]float64, maps []map[uint32]float64) {
@@ -627,8 +729,8 @@ func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchR
 				AclScope:   doc.AclScope,
 			}
 			if includeBody {
-				b := doc.Body
-				item.Body = &b
+				body, _ := s.loadDocContent(docID)
+				item.Body = &body
 			}
 			res.Files = append(res.Files, item)
 		}
@@ -639,7 +741,7 @@ func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchR
 	return res
 }
 
-func matchesOperators(doc *StoredDoc, ops domain.ParsedQueryOperators) bool {
+func (s *Snapshot) matchesOperators(docID uint32, doc *StoredDoc, ops domain.ParsedQueryOperators) bool {
 	if len(ops.PathTerms) > 0 {
 		pl := strings.ToLower(doc.PathExact)
 		for _, pt := range ops.PathTerms {
@@ -661,10 +763,11 @@ func matchesOperators(doc *StoredDoc, ops domain.ParsedQueryOperators) bool {
 		}
 	}
 	if len(ops.SymbolTerms) > 0 {
+		body, secs := s.loadDocContent(docID)
 		for _, st := range ops.SymbolTerms {
-			if !doc.ExactSymbols[st] {
+			if !containsExactWord(body, secs, st) {
 				found := false
-				for _, sec := range doc.Sections {
+				for _, sec := range secs {
 					if strings.Contains(strings.ToLower(sec.Heading), st) {
 						found = true
 						break
@@ -677,6 +780,22 @@ func matchesOperators(doc *StoredDoc, ops domain.ParsedQueryOperators) bool {
 		}
 	}
 	return true
+}
+
+func containsExactWord(body string, secs []StoredSection, targetLower string) bool {
+	for _, w := range analyzer.Words(body) {
+		if len(w) == len(targetLower) && strings.EqualFold(w, targetLower) {
+			return true
+		}
+	}
+	for _, sec := range secs {
+		for _, w := range analyzer.Words(sec.Heading) {
+			if len(w) == len(targetLower) && strings.EqualFold(w, targetLower) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func matchesBaseFilters(doc *StoredDoc, f domain.SearchFilters) bool {
