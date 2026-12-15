@@ -17,10 +17,25 @@ type WordSpan struct {
 // inside forms such as ORA-00904, HTTP/2 and v1.2 are retained in whole terms.
 func WordSpans(text string) []WordSpan {
 	var out []WordSpan
+	forEachWordSpan(text, func(start, end int) {
+		out = append(out, WordSpan{Start: start, End: end, Word: text[start:end]})
+	})
+	return out
+}
+
+// forEachWordSpan calls fn with the UTF-8 byte range of every analyzer word
+// without materializing a span slice.
+func forEachWordSpan(text string, fn func(start, end int)) {
 	n := len(text)
 	i := 0
 	for i < n {
-		r, size := utf8.DecodeRuneInString(text[i:])
+		var r rune
+		var size int
+		if c := text[i]; c < utf8.RuneSelf {
+			r, size = rune(c), 1
+		} else {
+			r, size = utf8.DecodeRuneInString(text[i:])
+		}
 		if !isAlphaNum(r) {
 			i += size
 			continue
@@ -31,7 +46,13 @@ func WordSpans(text string) []WordSpan {
 		i += size
 
 		for i < n {
-			ch, csize := utf8.DecodeRuneInString(text[i:])
+			var ch rune
+			var csize int
+			if c := text[i]; c < utf8.RuneSelf {
+				ch, csize = rune(c), 1
+			} else {
+				ch, csize = utf8.DecodeRuneInString(text[i:])
+			}
 			if ch == '_' {
 				prev = ch
 				i += csize
@@ -51,22 +72,26 @@ func WordSpans(text string) []WordSpan {
 			prev = ch
 			i += csize
 		}
-		out = append(out, WordSpan{Start: start, End: end, Word: text[start:end]})
+		fn(start, end)
 	}
-	return out
 }
 
 // Words returns the word strings extracted by WordSpans.
 func Words(text string) []string {
-	spans := WordSpans(text)
-	out := make([]string, len(spans))
-	for i, s := range spans {
-		out[i] = s.Word
+	var out []string
+	forEachWordSpan(text, func(start, end int) {
+		out = append(out, text[start:end])
+	})
+	if out == nil {
+		out = []string{}
 	}
 	return out
 }
 
 func isAlphaNum(r rune) bool {
+	if r < utf8.RuneSelf {
+		return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+	}
 	return unicode.IsLetter(r) || unicode.IsNumber(r)
 }
 
@@ -92,19 +117,27 @@ func joinsWord(sep, prev, next rune) bool {
 // IdentifierComponents splits a compound word on non-alphanumerics and camelCase/PascalCase boundaries.
 func IdentifierComponents(word string) []string {
 	var out []string
+	forEachIdentifierComponent(word, func(part string) {
+		out = append(out, part)
+	})
+	return out
+}
+
+// forEachIdentifierComponent calls fn for every component IdentifierComponents returns, in order.
+func forEachIdentifierComponent(word string, fn func(part string)) {
 	n := len(word)
 	segStart := -1
 	for i := 0; i <= n; {
 		if i == n {
 			if segStart >= 0 {
-				appendCaseSegments(&out, word, word[segStart:i])
+				appendCaseSegments(fn, word, word[segStart:i])
 			}
 			break
 		}
 		r, size := utf8.DecodeRuneInString(word[i:])
 		if !isAlphaNum(r) {
 			if segStart >= 0 {
-				appendCaseSegments(&out, word, word[segStart:i])
+				appendCaseSegments(fn, word, word[segStart:i])
 				segStart = -1
 			}
 		} else if segStart < 0 {
@@ -112,10 +145,9 @@ func IdentifierComponents(word string) []string {
 		}
 		i += size
 	}
-	return out
 }
 
-func appendCaseSegments(out *[]string, whole, segment string) {
+func appendCaseSegments(fn func(part string), whole, segment string) {
 	if segment == "" {
 		return
 	}
@@ -137,7 +169,7 @@ func appendCaseSegments(out *[]string, whole, segment string) {
 		if split {
 			part := segment[start:i]
 			if part != "" && part != whole {
-				*out = append(*out, part)
+				fn(part)
 			}
 			start = i
 		}
@@ -147,7 +179,7 @@ func appendCaseSegments(out *[]string, whole, segment string) {
 	if start < len(segment) {
 		tail := segment[start:]
 		if tail != "" && tail != whole {
-			*out = append(*out, tail)
+			fn(tail)
 		}
 	}
 }

@@ -34,6 +34,28 @@ func (r *Registry) SupportsExtension(ext string) bool {
 
 // Parse parses raw bytes according to filename's extension.
 func (r *Registry) Parse(filename string, raw []byte) (domain.ParsedDocument, error) {
+	doc, err := r.parseByExtension(filename, raw)
+	if err != nil {
+		return doc, err
+	}
+	detachLightFields(&doc)
+	return doc, nil
+}
+
+// detachLightFields copies the short fields that outlive indexing (title,
+// summary, symbols) out of the parsed text. Parsers slice them from the full
+// normalized text, and a retained substring would keep that whole text alive
+// in the document catalog and index metadata long after the body is spilled
+// to disk.
+func detachLightFields(doc *domain.ParsedDocument) {
+	doc.Title = strings.Clone(doc.Title)
+	doc.Summary = strings.Clone(doc.Summary)
+	for i, s := range doc.Symbols {
+		doc.Symbols[i] = strings.Clone(s)
+	}
+}
+
+func (r *Registry) parseByExtension(filename string, raw []byte) (domain.ParsedDocument, error) {
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 	switch ext {
 	case "md", "markdown", "mdown", "mkd":

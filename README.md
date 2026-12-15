@@ -31,6 +31,17 @@ go run ./scripts/go/buildcheck
 CGO_ENABLED=0 go build -o bin/dok3search ./cmd/dok3search
 ```
 
+## Memory Tuning
+
+The server uses the Go runtime defaults (`GOGC=100`), which favor indexing speed. A full re-index briefly holds the whole document corpus in memory, so peak RSS during a rebuild is about twice its live data. On memory-constrained hosts, set the standard Go runtime limit instead of changing code:
+
+```bat
+:: Windows cmd.exe: keep the heap near 500 MiB while indexing (GC works harder only near the limit)
+set GOMEMLIMIT=500MiB
+```
+
+`GOMEMLIMIT` is a soft limit: it never fails allocations, it only makes the garbage collector run more often as the heap approaches it. On the reference corpus in [BENCHMARK.md](BENCHMARK.md#5-m12-indexing-memory--gc-overhaul), `GOMEMLIMIT=500MiB` cut the cold-index peak RSS from 870 MB to 560 MB for a 5–20% longer build. `GOGC=25` gives a similar result by making every collection more aggressive.
+
 ## Documentation
 
 - [BENCHMARK.md](BENCHMARK.md) — Measured Rust (Tantivy) vs. Pure-Go comparison (synthetic quality/ACL/load + real corpus)

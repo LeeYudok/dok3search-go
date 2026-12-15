@@ -2,7 +2,6 @@ package storage
 
 import (
 	"bytes"
-	"compress/flate"
 	"encoding/binary"
 	"io"
 	"os"
@@ -29,7 +28,10 @@ type storedBodyEntry struct {
 }
 
 func encodeBodyBlock(entries []storedBodyEntry) ([]byte, error) {
-	var raw bytes.Buffer
+	c := getFlateCodec()
+	defer putFlateCodec(c)
+	raw := &c.scratch
+	raw.Reset()
 	var tmp [binary.MaxVarintLen64]byte
 	putUV := func(v uint64) {
 		n := binary.PutUvarint(tmp[:], v)
@@ -63,25 +65,17 @@ func encodeBodyBlock(entries []storedBodyEntry) ([]byte, error) {
 		}
 	}
 
-	var comp bytes.Buffer
-	fw, err := flate.NewWriter(&comp, flate.BestSpeed)
+	comp, err := c.compress(raw.Bytes())
 	if err != nil {
-		return nil, domain.WrapError(domain.ErrKindStorage, "create flate writer", err)
-	}
-	if _, err := fw.Write(raw.Bytes()); err != nil {
-		_ = fw.Close()
 		return nil, domain.WrapError(domain.ErrKindStorage, "compress body block", err)
 	}
-	if err := fw.Close(); err != nil {
-		return nil, domain.WrapError(domain.ErrKindStorage, "close flate writer", err)
-	}
-	return comp.Bytes(), nil
+	return comp, nil
 }
 
 func decodeBodyBlock(compressed []byte) ([]storedBodyEntry, error) {
-	fr := flate.NewReader(bytes.NewReader(compressed))
-	raw, err := io.ReadAll(fr)
-	_ = fr.Close()
+	c := getFlateCodec()
+	defer putFlateCodec(c)
+	raw, err := c.inflate(compressed)
 	if err != nil {
 		return nil, domain.WrapError(domain.ErrKindStorage, "decompress body block", err)
 	}

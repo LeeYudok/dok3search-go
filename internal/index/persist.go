@@ -2,12 +2,10 @@ package index
 
 import (
 	"bytes"
-	"compress/flate"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/crc32"
-	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -48,6 +46,30 @@ func (s *Snapshot) SaveToDir(dir string) error {
 	}
 	dst := filepath.Join(dir, segmentFileName)
 	return atomicWriteIndexFile(dst, s.segData)
+}
+
+// UseSavedSegment switches a snapshot that has not been published yet from its
+// heap-built segment to a read-only mapping of the copy SaveToDir wrote, so the
+// heap copy can be collected and the pages are backed by the OS page cache.
+// Platforms without mmap keep the existing heap segment.
+func (s *Snapshot) UseSavedSegment(dir string) error {
+	raw, unmap, err := mapFileReadOnly(filepath.Join(dir, segmentFileName))
+	if err != nil {
+		return err
+	}
+	if unmap == nil {
+		return nil
+	}
+	n := len(s.segData)
+	if len(raw) != n || n < segHeaderSize+4 ||
+		!bytes.Equal(raw[:segHeaderSize], s.segData[:segHeaderSize]) ||
+		!bytes.Equal(raw[n-4:], s.segData[n-4:]) {
+		_ = unmap()
+		return domain.NewError(domain.ErrKindIndex, "saved index segment does not match the built snapshot")
+	}
+	s.segData = raw
+	s.unmapFn = unmap
+	return nil
 }
 
 // Close releases any underlying OS mmap resources held by this Snapshot.
@@ -329,6 +351,19 @@ func forEachPosting(postBytes []byte, fn func(docID, freq uint32)) {
 }
 
 func (s *Snapshot) loadDocBody(docID uint32) string {
+	return s.loadDocBodyCached(nil, docID)
+}
+
+// bodyBlockCache remembers the most recently inflated body block during one
+// search. Scans that test many consecutive candidates (quoted phrases with no
+// free-text terms) otherwise inflate the same 16-document block once per doc.
+type bodyBlockCache struct {
+	block uint32
+	valid bool
+	raw   []byte
+}
+
+func (s *Snapshot) loadDocBodyCached(bc *bodyBlockCache, docID uint32) string {
 	if int(docID) >= len(s.Docs) || s.bodyBlockCount == 0 {
 		return ""
 	}
@@ -341,11 +376,31 @@ func (s *Snapshot) loadDocBody(docID uint32) string {
 	start := binary.LittleEndian.Uint32(s.segData[tblPos : tblPos+4])
 	end := binary.LittleEndian.Uint32(s.segData[tblPos+4 : tblPos+8])
 	comp := s.segData[s.bodyDataOff+start : s.bodyDataOff+end]
-	entries, err := decodeBodyOnlySegBlock(comp)
-	if err != nil || entryIdx >= len(entries) {
+	if bc == nil {
+		body, err := decodeBodyOnlySegEntry(comp, entryIdx)
+		if err != nil {
+			return ""
+		}
+		return body
+	}
+	if !bc.valid || bc.block != blockIdx {
+		c := getFlateCodec()
+		raw, err := c.inflate(comp)
+		if err != nil {
+			putFlateCodec(c)
+			bc.valid = false
+			return ""
+		}
+		bc.raw = append(bc.raw[:0], raw...)
+		putFlateCodec(c)
+		bc.block = blockIdx
+		bc.valid = true
+	}
+	body, err := bodyEntryFromRaw(bc.raw, entryIdx)
+	if err != nil {
 		return ""
 	}
-	return entries[entryIdx]
+	return body
 }
 
 func (s *Snapshot) loadDocSections(docID uint32) []StoredSection {
@@ -445,7 +500,9 @@ func encodeMetaSection(docs []StoredDoc) ([]byte, error) {
 }
 
 func decodeMetaSection(comp []byte, expectedDocs int) ([]StoredDoc, error) {
-	raw, err := flateDecompress(comp)
+	c := getFlateCodec()
+	defer putFlateCodec(c)
+	raw, err := c.inflate(comp)
 	if err != nil {
 		return nil, domain.WrapError(domain.ErrKindIndex, "decompress meta section", err)
 	}
@@ -553,16 +610,29 @@ func decodeMetaSection(comp []byte, expectedDocs int) ([]StoredDoc, error) {
 }
 
 func encodeBodyOnlySegBlock(bodies []string) ([]byte, error) {
-	var w segWriter
-	w.uvarint(uint64(len(bodies)))
+	c := getFlateCodec()
+	defer putFlateCodec(c)
+	c.scratch.Reset()
+	size := binary.MaxVarintLen64
 	for _, b := range bodies {
-		w.str(b)
+		size += binary.MaxVarintLen64 + len(b)
 	}
-	return flateCompress(w.buf.Bytes())
+	c.scratch.Grow(size)
+	var tmp [binary.MaxVarintLen64]byte
+	k := binary.PutUvarint(tmp[:], uint64(len(bodies)))
+	_, _ = c.scratch.Write(tmp[:k])
+	for _, b := range bodies {
+		k = binary.PutUvarint(tmp[:], uint64(len(b)))
+		_, _ = c.scratch.Write(tmp[:k])
+		_, _ = c.scratch.WriteString(b)
+	}
+	return c.compress(c.scratch.Bytes())
 }
 
 func decodeBodyOnlySegBlock(comp []byte) ([]string, error) {
-	raw, err := flateDecompress(comp)
+	c := getFlateCodec()
+	defer putFlateCodec(c)
+	raw, err := c.inflate(comp)
 	if err != nil {
 		return nil, err
 	}
@@ -582,27 +652,45 @@ func decodeBodyOnlySegBlock(comp []byte) ([]string, error) {
 	return out, nil
 }
 
-func flateCompress(raw []byte) ([]byte, error) {
-	var out bytes.Buffer
-	fw, err := flate.NewWriter(&out, flate.BestSpeed)
+// decodeBodyOnlySegEntry inflates a body block into pooled scratch memory and
+// copies out only the requested entry, instead of materializing all 16 bodies.
+func decodeBodyOnlySegEntry(comp []byte, entryIdx int) (string, error) {
+	c := getFlateCodec()
+	defer putFlateCodec(c)
+	raw, err := c.inflate(comp)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	if _, err := fw.Write(raw); err != nil {
-		_ = fw.Close()
-		return nil, err
-	}
-	if err := fw.Close(); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
+	return bodyEntryFromRaw(raw, entryIdx)
 }
 
-func flateDecompress(comp []byte) ([]byte, error) {
-	fr := flate.NewReader(bytes.NewReader(comp))
-	raw, err := io.ReadAll(fr)
-	_ = fr.Close()
-	return raw, err
+// bodyEntryFromRaw copies one entry out of an inflated body block.
+func bodyEntryFromRaw(raw []byte, entryIdx int) (string, error) {
+	r := &segReader{data: raw}
+	cnt, err := r.uvarint()
+	if err != nil || cnt > 1024 {
+		return "", domain.NewError(domain.ErrKindIndex, "invalid body block entry count")
+	}
+	if entryIdx < 0 || uint64(entryIdx) >= cnt {
+		return "", domain.NewError(domain.ErrKindIndex, "body block entry out of range")
+	}
+	for range entryIdx {
+		n, err := r.uvarint()
+		if err != nil {
+			return "", err
+		}
+		if n > uint64(len(r.data)-r.pos) {
+			return "", domain.NewError(domain.ErrKindIndex, "string exceeds index segment bounds")
+		}
+		r.pos += int(n)
+	}
+	return r.str()
+}
+
+func flateCompress(raw []byte) ([]byte, error) {
+	c := getFlateCodec()
+	defer putFlateCodec(c)
+	return c.compress(raw)
 }
 
 func atomicWriteIndexFile(dst string, data []byte) error {

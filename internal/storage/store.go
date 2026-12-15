@@ -324,22 +324,31 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 
 	for i := range sortedDocs {
 		doc := &sortedDocs[i]
-		raw := originals[doc.ID]
-		if raw == nil {
-			raw = []byte(doc.Body)
-		}
-		hash := SHA256Hex(raw)
-		doc.ContentHash = hash
-		if doc.RevisionID == "" {
-			doc.RevisionID = "sha256:" + hash
-		}
-		if s.root != "" {
-			if !seenHash[hash] {
-				seenHash[hash] = true
-				origTasks = append(origTasks, origTask{hash: hash, data: raw})
+		raw, hasRaw := originals[doc.ID]
+		if !hasRaw && doc.ContentHash != "" && s.hasOriginalLocked(doc.ContentHash) {
+			// The original was already stored (PutOriginal during a scan, or an
+			// unchanged document carried over by an incremental rescan): keep
+			// pointing at it instead of re-deriving an "original" from the body.
+			if doc.RevisionID == "" {
+				doc.RevisionID = "sha256:" + doc.ContentHash
 			}
 		} else {
-			s.originalsMem[hash] = append([]byte(nil), raw...)
+			if raw == nil {
+				raw = []byte(doc.Body)
+			}
+			hash := SHA256Hex(raw)
+			doc.ContentHash = hash
+			if doc.RevisionID == "" {
+				doc.RevisionID = "sha256:" + hash
+			}
+			if s.root != "" {
+				if !seenHash[hash] {
+					seenHash[hash] = true
+					origTasks = append(origTasks, origTask{hash: hash, data: raw})
+				}
+			} else {
+				s.originalsMem[hash] = append([]byte(nil), raw...)
+			}
 		}
 		// Preserve manual-locked classifications across re-scans.
 		if cls, ok := s.classifications[doc.ID]; ok && cls.ManualLocked {
@@ -364,7 +373,9 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 	}
 
 	if s.root != "" && len(origTasks) > 0 {
-		workers := runtime.NumCPU()
+		// Each blob is written, fsynced and renamed: the cost is I/O latency, not CPU,
+		// so overlap more writes than there are cores.
+		workers := max(runtime.NumCPU()*4, 16)
 		if workers > len(origTasks) {
 			workers = len(origTasks)
 		}
@@ -655,6 +666,37 @@ func (s *Store) persistAllLocked(fullDocs map[string]domain.Document) error {
 	s.bodyOffsets = offs
 	s.bodyStart = start
 	return s.saveMetaLocked()
+}
+
+// PutOriginal stores raw under its SHA-256 content address (a no-op when that
+// blob already exists) and returns the hash. Callers can persist originals as
+// they stream through a scan and drop the bytes, then hand ReplaceAllBatch
+// documents whose ContentHash names the stored blob and no originals entry.
+// It is safe for concurrent use.
+func (s *Store) PutOriginal(raw []byte) (string, error) {
+	hash := SHA256Hex(raw)
+	if s.root != "" {
+		if err := s.writeOriginalLocked(hash, raw); err != nil {
+			return "", err
+		}
+		return hash, nil
+	}
+	s.mu.Lock()
+	if _, ok := s.originalsMem[hash]; !ok {
+		s.originalsMem[hash] = append([]byte(nil), raw...)
+	}
+	s.mu.Unlock()
+	return hash, nil
+}
+
+// hasOriginalLocked reports whether the content-addressed blob exists.
+func (s *Store) hasOriginalLocked(hash string) bool {
+	if s.root == "" {
+		_, ok := s.originalsMem[hash]
+		return ok
+	}
+	_, err := os.Stat(originalBlobPath(s.root, hash))
+	return err == nil
 }
 
 func (s *Store) writeOriginalLocked(hash string, data []byte) error {

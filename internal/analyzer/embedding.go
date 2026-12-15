@@ -23,8 +23,32 @@ func fnv1a64(s string) uint64 {
 	return h
 }
 
+func fnv1a64Continue(h uint64, s string) uint64 {
+	for i := range len(s) {
+		h ^= uint64(s[i])
+		h *= fnvPrime
+	}
+	return h
+}
+
+func fnv1a64ContinueBytes(h uint64, b []byte) uint64 {
+	for _, c := range b {
+		h ^= uint64(c)
+		h *= fnvPrime
+	}
+	return h
+}
+
+var (
+	fnvSynPrefix  = fnv1a64("syn:")
+	fnvGramPrefix = fnv1a64("g:")
+)
+
 func addEmbeddingFeature(vec *[EmbeddingDim]float32, key string, weight float32) {
-	h := fnv1a64(key)
+	addEmbeddingHash(vec, fnv1a64(key), weight)
+}
+
+func addEmbeddingHash(vec *[EmbeddingDim]float32, h uint64, weight float32) {
 	idx := int(h % EmbeddingDim)
 	if (h>>63)&1 == 0 {
 		vec[idx] += weight
@@ -41,19 +65,18 @@ func (e *Engine) EmbedText(text string) [EmbeddingDim]float32 {
 	if trimmed == "" {
 		return vec
 	}
-	analyzed := e.AnalyzeText(trimmed, DefaultAnalyzeOptions())
 	syn := e.Synonyms()
-	for _, term := range analyzed.Terms {
+	e.ForEachTerm(trimmed, true, func(term string) {
 		addEmbeddingFeature(&vec, term, 1.0)
 		if canon, ok := syn.Canonical(term); ok {
-			addEmbeddingFeature(&vec, "syn:"+canon, 1.3)
+			addEmbeddingHash(&vec, fnv1a64Continue(fnvSynPrefix, canon), 1.3)
 		}
-	}
-	for _, gram := range analyzed.CharNgrams {
-		if utf8.RuneCountInString(gram) >= 3 {
-			addEmbeddingFeature(&vec, "g:"+gram, 0.35)
+	})
+	ForEachCharNgram(trimmed, 0, func(gram []byte) {
+		if utf8.RuneCount(gram) >= 3 {
+			addEmbeddingHash(&vec, fnv1a64ContinueBytes(fnvGramPrefix, gram), 0.35)
 		}
-	}
+	})
 	var sumSq float64
 	for _, v := range vec {
 		sumSq += float64(v) * float64(v)

@@ -1,7 +1,6 @@
 package index
 
 import (
-	"bytes"
 	"encoding/binary"
 	"hash/crc32"
 	"math"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
 	"github.com/LeeYudok/dok3search-go/internal/domain"
@@ -42,11 +42,11 @@ var fieldWeights = [fieldCount]float64{
 	fieldBodyNgram:    0.35,
 }
 
-// PostingList stores parallel sorted docIDs and term frequencies for one term in one field during build.
-type PostingList struct {
-	DocIDs []uint32
-	Freqs  []uint32
-}
+// analyzeChunkDocs is the unit of dynamic work distribution during analysis.
+const analyzeChunkDocs = 16
+
+// maxBodyNgrams caps indexed body character n-grams per document.
+const maxBodyNgrams = 4096
 
 // StoredSection stores bounded section metadata for fast hit section matching.
 type StoredSection struct {
@@ -112,6 +112,33 @@ type Snapshot struct {
 	secDataOff      uint32
 	fields          [fieldCount]fieldSegMeta
 	scratchPool     chan *scoreScratch
+
+	// refs = in-flight readers + (1 while the Index still owns it) - 1, so the
+	// zero value means "owned, no readers". It reaches -1 exactly once, when the
+	// owner has retired the snapshot and the last reader has left; only then is
+	// the mmap released. A retired snapshot refuses new readers.
+	refs atomic.Int64
+}
+
+// tryAcquire registers a reader unless the snapshot is already released.
+func (s *Snapshot) tryAcquire() bool {
+	for {
+		r := s.refs.Load()
+		if r < 0 {
+			return false
+		}
+		if s.refs.CompareAndSwap(r, r+1) {
+			return true
+		}
+	}
+}
+
+// release drops one reference (a reader's, or the owner's on retirement) and
+// unmaps the segment when none remain.
+func (s *Snapshot) release() {
+	if s.refs.Add(-1) == -1 {
+		_ = s.Close()
+	}
 }
 
 // Index provides lock-free concurrent search over atomic Snapshots and serialized commits.
@@ -150,8 +177,21 @@ func (idx *Index) Engine() *analyzer.Engine {
 }
 
 // Snapshot returns the current immutable search snapshot lock-free.
+// The caller holds no reference: a file-backed snapshot may be unmapped once
+// it is replaced, so use Search/LookupFiles for reads that can race a swap.
 func (idx *Index) Snapshot() *Snapshot {
 	return idx.snap.Load()
+}
+
+// acquire returns the active snapshot with a reader reference held; the caller
+// must release it.
+func (idx *Index) acquire() *Snapshot {
+	for {
+		s := idx.snap.Load()
+		if s.tryAcquire() {
+			return s
+		}
+	}
 }
 
 // SnapshotMeta returns the metadata of the currently active snapshot.
@@ -165,9 +205,16 @@ func (idx *Index) DocCount() int {
 }
 
 // SwapSnapshot atomically replaces the active search snapshot (used by Blue-Green indexmgr).
+// The replaced snapshot is retired and unmapped after its last in-flight reader finishes.
 func (idx *Index) SwapSnapshot(s *Snapshot) {
 	if s != nil {
-		idx.snap.Store(s)
+		idx.swap(s)
+	}
+}
+
+func (idx *Index) swap(s *Snapshot) {
+	if old := idx.snap.Swap(s); old != nil && old != s {
+		old.release()
 	}
 }
 
@@ -200,13 +247,12 @@ func (idx *Index) Commit(seq *uint64) *Snapshot {
 		docs = append(docs, d)
 	}
 	snap := BuildSnapshot(idx.genID, idx.epoch, idx.seq, idx.engine, docs)
-	idx.snap.Store(snap)
+	idx.swap(snap)
 	return snap
 }
 
 type workerShard struct {
-	postings [fieldCount]map[string]PostingList
-	totalLen [fieldCount]uint64
+	fields [fieldCount]fieldAccum
 }
 
 type builtFieldData struct {
@@ -248,15 +294,13 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 	shards := make([]workerShard, workers)
 	for w := range workers {
 		for f := range fieldCount {
-			shards[w].postings[f] = make(map[string]PostingList)
+			shards[w].fields[f] = newFieldAccum()
 		}
 	}
 
-	optsNoGram := analyzer.AnalyzeOptions{SplitIdentifiers: true, CharNgrams: false}
-	optsFull := analyzer.AnalyzeOptions{SplitIdentifiers: true, CharNgrams: true}
-
 	analyzeRange := func(wIdx, lo, hi int) {
 		sh := &shards[wIdx]
+		var tagBuf, symBuf strings.Builder
 		for i := lo; i < hi; i++ {
 			doc := &sorted[i]
 			docID := uint32(i)
@@ -334,36 +378,28 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 				eb[d] = byte(int8(q))
 			}
 
-			addField := func(field int, terms []string) {
-				if len(terms) == 0 {
-					return
-				}
-				binary.LittleEndian.PutUint32(fieldLensBytes[(field*n+i)*4:], uint32(len(terms)))
-				sh.totalLen[field] += uint64(len(terms))
-
-				tf := make(map[string]uint32, len(terms)/2+1)
-				for _, t := range terms {
-					if len(t) == 0 || len(t) > 128 {
-						continue
-					}
-					tf[t]++
-				}
-				postings := sh.postings[field]
-				for term, freq := range tf {
-					pl := postings[term]
-					pl.DocIDs = append(pl.DocIDs, docID)
-					pl.Freqs = append(pl.Freqs, freq)
-					postings[term] = pl
+			endField := func(field int) {
+				if l := sh.fields[field].endDoc(docID); l > 0 {
+					binary.LittleEndian.PutUint32(fieldLensBytes[(field*n+i)*4:], l)
 				}
 			}
+			analyzeField := func(field int, text string) {
+				fa := &sh.fields[field]
+				eng.ForEachTerm(text, true, fa.addString)
+				endField(field)
+			}
 
-			addField(fieldTitle, eng.AnalyzeText(doc.Title, optsNoGram).Terms)
+			analyzeField(fieldTitle, doc.Title)
 			if chosung := analyzer.ExtractChosung(doc.Title); chosung != "" {
-				addField(fieldTitleChosung, strings.Fields(chosung))
+				fa := &sh.fields[fieldTitleChosung]
+				for _, c := range strings.Fields(chosung) {
+					fa.addString(c)
+				}
+				endField(fieldTitleChosung)
 			}
-			addField(fieldSummary, eng.AnalyzeText(doc.Summary, optsNoGram).Terms)
+			analyzeField(fieldSummary, doc.Summary)
 
-			var tagBuf strings.Builder
+			tagBuf.Reset()
 			if doc.Tag != "" {
 				tagBuf.WriteString(doc.Tag)
 				tagBuf.WriteByte(' ')
@@ -376,48 +412,47 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 				tagBuf.WriteString(kw)
 				tagBuf.WriteByte(' ')
 			}
-			addField(fieldTagsText, eng.AnalyzeText(tagBuf.String(), optsNoGram).Terms)
+			analyzeField(fieldTagsText, tagBuf.String())
 
-			var symBuf strings.Builder
+			symBuf.Reset()
 			for _, sec := range doc.Sections {
 				symBuf.WriteString(sec.Heading)
 				symBuf.WriteByte(' ')
 			}
-			addField(fieldSymbols, eng.AnalyzeText(symBuf.String(), optsNoGram).Terms)
+			analyzeField(fieldSymbols, symBuf.String())
 
 			if pathExact != "" {
-				addField(fieldPathText, eng.AnalyzeText(pathExact, optsNoGram).Terms)
+				analyzeField(fieldPathText, pathExact)
 			}
 
-			bodyAnalyzed := eng.AnalyzeText(bodyText, optsFull)
-			addField(fieldBody, bodyAnalyzed.Terms)
-			grams := bodyAnalyzed.CharNgrams
-			if len(grams) > 4096 {
-				grams = grams[:4096]
-			}
-			addField(fieldBodyNgram, grams)
+			analyzeField(fieldBody, bodyText)
+			// Only the first maxBodyNgrams grams are indexed, so stop generating there.
+			analyzer.ForEachCharNgram(bodyText, maxBodyNgrams, sh.fields[fieldBodyNgram].addBytes)
+			endField(fieldBodyNgram)
 		}
 	}
 
 	if workers == 1 {
 		analyzeRange(0, 0, n)
 	} else {
+		// Hand out small ascending doc chunks dynamically: document cost varies
+		// widely (a generated source file vs. a one-line note), and fixed equal
+		// ranges left most workers idle while one finished a heavy range. Each
+		// worker still sees ascending docIDs; encodeMergedField merges by docID.
+		chunks := make(chan int, (n+analyzeChunkDocs-1)/analyzeChunkDocs)
+		for lo := 0; lo < n; lo += analyzeChunkDocs {
+			chunks <- lo
+		}
+		close(chunks)
 		var wg sync.WaitGroup
-		chunk := (n + workers - 1) / workers
 		for w := range workers {
-			lo := w * chunk
-			if lo >= n {
-				break
-			}
-			hi := lo + chunk
-			if hi > n {
-				hi = n
-			}
 			wg.Add(1)
-			go func(wIdx, start, end int) {
+			go func(wIdx int) {
 				defer wg.Done()
-				analyzeRange(wIdx, start, end)
-			}(w, lo, hi)
+				for lo := range chunks {
+					analyzeRange(wIdx, lo, min(lo+analyzeChunkDocs, n))
+				}
+			}(w)
 		}
 		wg.Wait()
 	}
@@ -427,7 +462,7 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 		for f := range fieldCount {
 			var tot uint64
 			for w := range workers {
-				tot += shards[w].totalLen[f]
+				tot += shards[w].fields[f].totalLen
 			}
 			avgFieldLen[f] = float64(tot) / float64(n)
 			if avgFieldLen[f] < 1.0 {
@@ -476,46 +511,25 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 		buildWG.Add(1)
 		go func(field int) {
 			defer buildWG.Done()
-			builtFields[field] = mergeAndEncodeField(shards, field)
+			builtFields[field] = encodeMergedField(shards, field)
 		}(f)
 	}
 
 	metaBytes, _ := encodeMetaSection(storedDocs)
 	buildWG.Wait()
 
-	// Assemble body block table + body data.
-	var bodyTblBuf bytes.Buffer
-	var bodyDataBuf bytes.Buffer
-	bodyTblBuf.Grow((bodyBlockCount + 1) * 4)
-	var off4 [4]byte
-	var curBodyOff uint32
+	// Assemble the contiguous DOK3IDX3 segment directly from the encoded parts,
+	// releasing each part once copied, so the build never holds an extra
+	// intermediate copy of the compressed bodies, sections or postings.
+	bodyDataTotal := 0
 	for b := range bodyBlockCount {
-		binary.LittleEndian.PutUint32(off4[:], curBodyOff)
-		_, _ = bodyTblBuf.Write(off4[:])
-		_, _ = bodyDataBuf.Write(compBodyBlocks[b])
-		curBodyOff += uint32(len(compBodyBlocks[b]))
+		bodyDataTotal += len(compBodyBlocks[b])
 	}
-	binary.LittleEndian.PutUint32(off4[:], curBodyOff)
-	_, _ = bodyTblBuf.Write(off4[:])
-
-	// Assemble uncompressed per-doc section offset table + data (direct O(1) mmap reads, zero flate).
-	var secTblBuf bytes.Buffer
-	var secDataBuf bytes.Buffer
-	secTblBuf.Grow((n + 1) * 4)
-	var curSecOff uint32
+	secDataTotal := 0
 	for i := range n {
-		binary.LittleEndian.PutUint32(off4[:], curSecOff)
-		_, _ = secTblBuf.Write(off4[:])
-		if len(secEncoded[i]) > 0 {
-			_, _ = secDataBuf.Write(secEncoded[i])
-			curSecOff += uint32(len(secEncoded[i]))
-		}
+		secDataTotal += len(secEncoded[i])
 	}
-	binary.LittleEndian.PutUint32(off4[:], curSecOff)
-	_, _ = secTblBuf.Write(off4[:])
-
-	// Assemble contiguous DOK3IDX3 segment buffer.
-	totalSize := segHeaderSize + len(genID) + len(metaBytes) + bodyTblBuf.Len() + bodyDataBuf.Len() + len(embedBytes) + len(fieldLensBytes) + secTblBuf.Len() + secDataBuf.Len() + 4
+	totalSize := segHeaderSize + len(genID) + len(metaBytes) + (bodyBlockCount+1)*4 + bodyDataTotal + len(embedBytes) + len(fieldLensBytes) + (n+1)*4 + secDataTotal + 4
 	for f := range fieldCount {
 		totalSize += len(builtFields[f].dictBytes) + len(builtFields[f].termBytes) + len(builtFields[f].postBytes)
 	}
@@ -529,12 +543,41 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 
 	genIDOff, genIDLen := appendSection([]byte(genID))
 	metaOff, metaLen := appendSection(metaBytes)
-	bodyTblOff, bodyTblLen := appendSection(bodyTblBuf.Bytes())
-	bodyDataOff, bodyDataLen := appendSection(bodyDataBuf.Bytes())
+
+	// Body block offset table followed by the compressed body blocks.
+	bodyTblOff := uint32(len(seg))
+	var curBodyOff uint32
+	for b := range bodyBlockCount {
+		seg = binary.LittleEndian.AppendUint32(seg, curBodyOff)
+		curBodyOff += uint32(len(compBodyBlocks[b]))
+	}
+	seg = binary.LittleEndian.AppendUint32(seg, curBodyOff)
+	bodyTblLen := uint32(len(seg)) - bodyTblOff
+	bodyDataOff := uint32(len(seg))
+	for b := range bodyBlockCount {
+		seg = append(seg, compBodyBlocks[b]...)
+		compBodyBlocks[b] = nil
+	}
+	bodyDataLen := uint32(len(seg)) - bodyDataOff
+
 	embedOff, embedLen := appendSection(embedBytes)
 	fieldLensOff, fieldLensLen := appendSection(fieldLensBytes)
-	secTblOff, secTblLen := appendSection(secTblBuf.Bytes())
-	secDataOff, secDataLen := appendSection(secDataBuf.Bytes())
+
+	// Uncompressed per-doc section offset table + data (direct O(1) mmap reads, zero flate).
+	secTblOff := uint32(len(seg))
+	var curSecOff uint32
+	for i := range n {
+		seg = binary.LittleEndian.AppendUint32(seg, curSecOff)
+		curSecOff += uint32(len(secEncoded[i]))
+	}
+	seg = binary.LittleEndian.AppendUint32(seg, curSecOff)
+	secTblLen := uint32(len(seg)) - secTblOff
+	secDataOff := uint32(len(seg))
+	for i := range n {
+		seg = append(seg, secEncoded[i]...)
+		secEncoded[i] = nil
+	}
+	secDataLen := uint32(len(seg)) - secDataOff
 
 	var fieldMetas [fieldCount]fieldSegMeta
 	for f := range fieldCount {
@@ -542,6 +585,7 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 		dOff, _ := appendSection(bf.dictBytes)
 		tOff, tLen := appendSection(bf.termBytes)
 		pOff, pLen := appendSection(bf.postBytes)
+		bf.dictBytes, bf.termBytes, bf.postBytes = nil, nil, nil
 		fieldMetas[f] = fieldSegMeta{
 			dictOff:   dOff,
 			dictCount: bf.dictCount,
@@ -654,91 +698,6 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 	}
 }
 
-func mergeAndEncodeField(shards []workerShard, field int) builtFieldData {
-	if len(shards) == 1 {
-		m := shards[0].postings[field]
-		terms := make([]string, 0, len(m))
-		for t := range m {
-			terms = append(terms, t)
-		}
-		sort.Strings(terms)
-		return encodeFieldPostings(terms, func(t string, emit func(docID, freq uint32)) uint32 {
-			pl := m[t]
-			for i, docID := range pl.DocIDs {
-				emit(docID, pl.Freqs[i])
-			}
-			return uint32(len(pl.DocIDs))
-		})
-	}
-
-	seen := make(map[string]struct{}, len(shards[0].postings[field])*2)
-	for w := range shards {
-		for t := range shards[w].postings[field] {
-			seen[t] = struct{}{}
-		}
-	}
-	terms := make([]string, 0, len(seen))
-	for t := range seen {
-		terms = append(terms, t)
-	}
-	sort.Strings(terms)
-
-	return encodeFieldPostings(terms, func(t string, emit func(docID, freq uint32)) uint32 {
-		var df uint32
-		for w := range shards {
-			if pl, ok := shards[w].postings[field][t]; ok {
-				for i, docID := range pl.DocIDs {
-					emit(docID, pl.Freqs[i])
-				}
-				df += uint32(len(pl.DocIDs))
-			}
-		}
-		return df
-	})
-}
-
-func encodeFieldPostings(sortedTerms []string, visit func(term string, emit func(docID, freq uint32)) uint32) builtFieldData {
-	count := len(sortedTerms)
-	dictBytes := make([]byte, (count+1)*dictEntrySize)
-	var termBuf bytes.Buffer
-	var postBuf bytes.Buffer
-	var uv [binary.MaxVarintLen64]byte
-
-	for i, term := range sortedTerms {
-		tOff := uint32(termBuf.Len())
-		_, _ = termBuf.WriteString(term)
-		pOff := uint32(postBuf.Len())
-
-		var prev uint32
-		df := visit(term, func(docID, freq uint32) {
-			delta := docID - prev
-			prev = docID
-			k1 := binary.PutUvarint(uv[:], uint64(delta))
-			_, _ = postBuf.Write(uv[:k1])
-			k2 := binary.PutUvarint(uv[:], uint64(freq))
-			_, _ = postBuf.Write(uv[:k2])
-		})
-
-		base := i * dictEntrySize
-		binary.LittleEndian.PutUint32(dictBytes[base:base+4], tOff)
-		binary.LittleEndian.PutUint16(dictBytes[base+4:base+6], uint16(len(term)))
-		binary.LittleEndian.PutUint32(dictBytes[base+8:base+12], df)
-		binary.LittleEndian.PutUint32(dictBytes[base+12:base+16], pOff)
-	}
-
-	// Sentinel entry at index count holds total termLen & postLen for O(1) slice end lookup.
-	sentBase := count * dictEntrySize
-	binary.LittleEndian.PutUint32(dictBytes[sentBase:sentBase+4], uint32(termBuf.Len()))
-	binary.LittleEndian.PutUint32(dictBytes[sentBase+12:sentBase+16], uint32(postBuf.Len()))
-
-	return builtFieldData{
-		dictBytes: dictBytes,
-		termBytes: termBuf.Bytes(),
-		postBytes: postBuf.Bytes(),
-		dictCount: uint32(count),
-	}
-}
-
 func effectiveBody(doc *domain.Document) string {
 	if strings.TrimSpace(doc.Body) != "" {
 		return doc.Body
@@ -754,11 +713,29 @@ func buildSnippetSource(doc *domain.Document, body string) string {
 	if src == "" {
 		src = strings.TrimSpace(doc.Summary)
 	}
-	runes := []rune(src)
-	if len(runes) > 1200 {
-		return string(runes[:1200])
+	return truncateRunes(src, 1200)
+}
+
+// truncateRunes returns string([]rune(s)[:max]) when s is longer than max runes,
+// without converting the whole string to a rune slice. A truncated result is a
+// copy, so a retained snippet never pins the whole document body in memory.
+func truncateRunes(s string, max int) string {
+	if len(s) <= max {
+		return s
 	}
-	return src
+	count := 0
+	for i := range s {
+		if count == max {
+			prefix := s[:i]
+			if utf8.ValidString(prefix) {
+				return strings.Clone(prefix)
+			}
+			// Invalid UTF-8: keep the exact per-byte U+FFFD replacement of a []rune round trip.
+			return string([]rune(s)[:max])
+		}
+		count++
+	}
+	return s
 }
 
 func buildStoredSections(sections []domain.DocumentSection) []StoredSection {
@@ -768,11 +745,7 @@ func buildStoredSections(sections []domain.DocumentSection) []StoredSection {
 	}
 	out := make([]StoredSection, 0, limit)
 	for _, s := range sections[:limit] {
-		body := s.Body
-		runes := []rune(body)
-		if len(runes) > 400 {
-			body = string(runes[:400])
-		}
+		body := truncateRunes(s.Body, 400)
 		out = append(out, StoredSection{
 			SectionID: s.SectionID,
 			Heading:   s.Heading,
