@@ -3,7 +3,7 @@
 Measured on a single local workstation comparing:
 - **`dok3search-go` (M11, `DOK3IDX3`)**: 100% pure Go, `CGO_ENABLED=0`, **0 external dependencies**, Zap/Scorch-style `mmap` flat segment, sorted binary-search term dictionary, zero-alloc delta-varint posting scanner, direct-mmap sections, 16-doc flate-compressed lazy body blocks (`documents_bodies.pack` + `documents_meta.json.gz`), `int8` quantized 128-dim embeddings, quoted phrase & Levenshtein fuzzy search.
 - **`blevesearch/bleve/v2` (`v2.6.4`)**: Pure-Go (`CGO_ENABLED=0`, 52 external Go modules) Scorch v2 + `mmap` baseline (default `standard` analyzer, minimal JSON response without snippets/facets/originals/embeddings).
-- **[`dok3search`](https://github.com/LeeYudok/dok3search) (Rust)**: Rust + Tantivy + bundled SQLite + Tree-sitter.
+- **[`dok3search-rs`](https://github.com/LeeYudok/dok3search-rs) (Rust)**: Rust + Tantivy + bundled SQLite + Tree-sitter.
 
 ## Environment
 
@@ -12,7 +12,7 @@ Measured on a single local workstation comparing:
 - **Rust**: `rustc 1.100.0`, `cargo 1.100.0` (`--release`)
 - **Reproduce**:
   ```sh
-  RUST_REPO=../dok3search sh bench/compare.sh
+  RUST_REPO=../dok3search-rs sh bench/compare.sh
   ```
 
 ---
@@ -38,7 +38,7 @@ All servers indexed the exact same combined corpus (`frontend/src/samples/` + `d
 
 ### Build, Footprint, Indexing & Warm Restart
 
-| Metric | `dok3search-go` (M11, 0-dep) | `blevesearch/bleve/v2` (`v2.6.4`)* | `dok3search` (Rust Tantivy) |
+| Metric | `dok3search-go` (M11, 0-dep) | `blevesearch/bleve/v2` (`v2.6.4`)* | `dok3search-rs` (Rust Tantivy) |
 | --- | ---: | ---: | ---: |
 | External dependencies | **0** (`CGO_ENABLED=0`) | 52 Go modules (`CGO_ENABLED=0`) | Cargo + C bundles |
 | Clean cold release build | **3.03 s** (`go build -a`) | 3.79 s (`go build -a`) | 34.81 s (`cargo build --release`) |

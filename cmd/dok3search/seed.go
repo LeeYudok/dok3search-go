@@ -58,7 +58,7 @@ func loadSeedDocuments(designDir string) ([]domain.Document, map[string][]byte, 
 	filenames["dok3search-manual"] = "dok3search-manual.md"
 
 	if designDir == "" {
-		for _, cand := range []string{"frontend/src/samples/design", "../dok3search/frontend/src/samples/design"} {
+		for _, cand := range []string{"frontend/src/samples/design", "../dok3search-rs/frontend/src/samples/design", "../dok3search/frontend/src/samples/design"} {
 			if st, err := os.Stat(cand); err == nil && st.IsDir() {
 				designDir = cand
 				break

@@ -1,6 +1,6 @@
 # dok3search-go
 
-Pure Go, zero-dependency (`CGO_ENABLED=0`, empty `go.mod` `require`) air-gapped document and code search backend compatible with [`dok3search`](https://github.com/LeeYudok/dok3search) REST API and SPA frontend.
+Pure Go, zero-dependency (`CGO_ENABLED=0`, empty `go.mod` `require`) air-gapped document and code search backend compatible with [`dok3search-rs`](https://github.com/LeeYudok/dok3search-rs) REST API and SPA frontend.
 
 ## Why Pure Go + Zero Dependencies?
 

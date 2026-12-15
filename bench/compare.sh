@@ -1,15 +1,15 @@
 #!/bin/sh
 # Reproducible Rust (Tantivy) vs Pure-Go (zero-dependency) benchmark comparison.
-# Usage: RUST_REPO=../dok3search sh bench/compare.sh
+# Usage: RUST_REPO=../dok3search-rs sh bench/compare.sh
 set -eu
 
 GO_REPO=$(cd "$(dirname "$0")/.." && pwd)
-RUST_REPO=${RUST_REPO:-"$GO_REPO/../dok3search"}
+RUST_REPO=${RUST_REPO:-"$GO_REPO/../dok3search-rs"}
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/dok3-rust-vs-go.XXXXXX")
 trap 'rm -rf "$TMP_ROOT"' EXIT HUP INT TERM
 
 if [ ! -f "$RUST_REPO/backend/rust/Cargo.toml" ]; then
-  echo "error: RUST_REPO not found at $RUST_REPO (set RUST_REPO=/path/to/dok3search)" >&2
+  echo "error: RUST_REPO not found at $RUST_REPO (set RUST_REPO=/path/to/dok3search-rs)" >&2
   exit 1
 fi
 

@@ -155,7 +155,7 @@ func resolveStaticDir(configured string) string {
 	if configured != "" {
 		return configured
 	}
-	for _, cand := range []string{"frontend/dist", "../dok3search/frontend/dist"} {
+	for _, cand := range []string{"frontend/dist", "../dok3search-rs/frontend/dist", "../dok3search/frontend/dist"} {
 		if st, err := os.Stat(cand + "/index.html"); err == nil && !st.IsDir() {
 			return cand
 		}
