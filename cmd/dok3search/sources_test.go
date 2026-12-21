@@ -341,3 +341,99 @@ func TestDocumentCountFollowsAPIWrites(t *testing.T) {
 		t.Fatalf("after API delete document_count = %d, want 1", count())
 	}
 }
+
+// failRegistryWrites makes writes of the named registry file fail until the
+// test ends.
+func failRegistryWrites(t *testing.T, name string) {
+	t.Helper()
+	orig := writeRegistryFile
+	writeRegistryFile = func(path string, raw []byte) error {
+		if filepath.Base(path) == name {
+			return fmt.Errorf("injected write failure: %s", name)
+		}
+		return orig(path, raw)
+	}
+	t.Cleanup(func() { writeRegistryFile = orig })
+}
+
+// TestRegistryWriteFailureKeepsServedState: when the registry cannot be
+// saved after the new generation is active, the in-memory registry keeps
+// matching what is served, and a source that comes back without documents
+// (restart with the old registry) is read again in full.
+func TestRegistryWriteFailureKeepsServedState(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 not installed")
+	}
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"web/a.jsp": "<% a %>", "web/b.jsp": "<% b %>"})
+	db := filepath.Join(t.TempDir(), "kb.db")
+	if out, err := exec.Command("sqlite3", db, "CREATE TABLE kb(id INTEGER PRIMARY KEY, title TEXT, body TEXT); INSERT INTO kb VALUES(1,'a','x'),(2,'b','y'),(3,'c','z');").CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3: %v %s", err, out)
+	}
+	data := t.TempDir()
+	rt, svc := openRuntime(t, data)
+	if _, err := rt.CreateSource(domain.CreateSourceRequest{SourceID: "pt", Path: dir}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.CreateSource(domain.CreateSourceRequest{SourceID: "kb", Kind: domain.SourceSqlite, Path: db,
+		Relational: &domain.RelationalSourceOptions{SelectQuery: "SELECT id, title, body FROM kb", IDColumn: "id",
+			TitleColumn: "title", BodyColumn: "body", CursorMode: "integer_pk", CursorColumn: "id"}}); err != nil {
+		t.Fatal(err)
+	}
+	registered := func() map[string]bool {
+		m := map[string]bool{}
+		for _, s := range rt.ListSources() {
+			m[s.SourceID] = true
+		}
+		return m
+	}
+
+	// Registration whose registry write fails: the documents are served, so
+	// the source stays registered in memory.
+	dir2 := t.TempDir()
+	writeFiles(t, dir2, map[string]string{"x.jsp": "<% x %>"})
+	failRegistryWrites(t, "sources.json")
+	if _, err := rt.CreateSource(domain.CreateSourceRequest{SourceID: "bt", Path: dir2}); err == nil {
+		t.Fatal("registration must report the failed registry write")
+	}
+	if !registered()["bt"] || sourceCounts(svc)["bt"] != 1 {
+		t.Fatalf("served bt docs %d, registered %v: memory must match the served index", sourceCounts(svc)["bt"], registered())
+	}
+
+	// Deletion whose registry write fails: the deletion stands in memory.
+	// For kb the cursor file write fails, so the old cursor stays on disk.
+	for _, id := range []string{"pt", "kb"} {
+		if id == "kb" {
+			failRegistryWrites(t, "source_cursors.json")
+		}
+		if err := rt.DeleteSource(id); err == nil {
+			t.Fatalf("deleting %s must report the failed registry write", id)
+		}
+		if registered()[id] || sourceCounts(svc)[id] != 0 {
+			t.Fatalf("after failed save of deleting %s: registered %v, docs %d", id, registered(), sourceCounts(svc)[id])
+		}
+	}
+
+	// A restart reads the old sources.json, which still lists pt and kb (kb
+	// with its old cursor) but their documents are gone; the next sync reads
+	// them again in full. bt is not listed, so its documents are dropped.
+	writeRegistryFile = storage.AtomicWrite
+	rt2, svc2 := openRuntime(t, data)
+	if !registered2(rt2)["pt"] || !registered2(rt2)["kb"] {
+		t.Fatalf("restart registry: %v", registered2(rt2))
+	}
+	if _, err := rt2.SyncAll("periodic", domain.IndexJobIncremental); err != nil {
+		t.Fatal(err)
+	}
+	if got := sourceCounts(svc2); got["pt"] != 2 || got["kb"] != 3 || got["bt"] != 0 {
+		t.Fatalf("sources restored after restart: %v, want pt 2 kb 3 bt 0", got)
+	}
+}
+
+func registered2(rt *adminRuntime) map[string]bool {
+	m := map[string]bool{}
+	for _, s := range rt.ListSources() {
+		m[s.SourceID] = true
+	}
+	return m
+}
