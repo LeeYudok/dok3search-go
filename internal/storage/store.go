@@ -212,6 +212,13 @@ func (s *Store) ListDocuments() []domain.Document {
 	return out
 }
 
+// Filename returns the stored original file name of a document, or "".
+func (s *Store) Filename(id string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.filenames[id]
+}
+
 // GetDocument fetches a document by ID without ACL filtering (callers enforce ACL).
 func (s *Store) GetDocument(id string) (domain.Document, bool) {
 	s.mu.RLock()
