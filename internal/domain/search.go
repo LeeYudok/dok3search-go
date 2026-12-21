@@ -283,16 +283,22 @@ func (r FileBatchRequest) Normalized() FileBatchRequest {
 	return r
 }
 
-// MaxFiles returns the effective cap on returned files.
+// MaxFiles returns the effective cap on returned files: MaxFileBatchPaths
+// when limit is absent, otherwise limit capped at MaxFileBatchPaths. An
+// explicit 0 returns no files (every key unmatched), like dok3search-rs.
 func (r FileBatchRequest) MaxFiles() int {
-	if r.Limit == nil || *r.Limit <= 0 || *r.Limit > MaxFileBatchPaths {
+	if r.Limit == nil || *r.Limit > MaxFileBatchPaths {
 		return MaxFileBatchPaths
 	}
-	return *r.Limit
+	return max(*r.Limit, 0)
 }
 
-// Validate rejects requests with more selector keys than MaxFileBatchPaths.
+// Validate rejects a negative limit and requests with more selector keys
+// than MaxFileBatchPaths.
 func (r FileBatchRequest) Validate() error {
+	if r.Limit != nil && *r.Limit < 0 {
+		return NewError(ErrKindInvalidInput, "limit must not be negative")
+	}
 	if n := len(r.Paths) + len(r.SvcIDs) + len(r.Names); n > MaxFileBatchPaths {
 		return NewError(ErrKindInvalidInput, fmt.Sprintf("too many lookup keys: %d (max %d)", n, MaxFileBatchPaths))
 	}

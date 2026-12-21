@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
@@ -165,5 +167,54 @@ func TestCreateSourceRejectsBadExtraExtensions(t *testing.T) {
 	}
 	if len(rt.ListSources()) != 1 {
 		t.Fatalf("rejected sources must not stay registered: %+v", rt.ListSources())
+	}
+}
+
+// TestAPIDocumentsSurviveReindex: an API document survives a full rescan of
+// a source with the same source_id, and document writes racing index jobs
+// are never overwritten by a rebuild.
+func TestAPIDocumentsSurviveReindex(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"web/a.jsp": "<% a %>"})
+	rt, svc := openRuntime(t, t.TempDir())
+	if _, err := rt.CreateSource(domain.CreateSourceRequest{SourceID: "pt", Path: dir}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.UpsertDocument("note", domain.UpsertDocumentRequest{Title: "note", Body: "api body", SourceID: "pt"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.SyncAll("manual", domain.IndexJobFull); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := svc.Store().GetDocument("note"); !ok {
+		t.Fatal("API document with source_id pt was dropped by a full pt rescan")
+	}
+
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if _, err := rt.UpsertDocument(fmt.Sprintf("race-%02d", i), domain.UpsertDocumentRequest{Title: "r", Body: "race body"}); err != nil {
+				t.Error(err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			writeFiles(t, dir, map[string]string{fmt.Sprintf("web/f%02d.jsp", i): "<% f %>"})
+			if _, err := rt.SyncAll("periodic", domain.IndexJobIncremental); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if _, err := rt.SyncAll("periodic", domain.IndexJobIncremental); err != nil {
+		t.Fatal(err)
+	}
+	if got := sourceCounts(svc); got["api"] != 12 || got["pt"] != 14 {
+		t.Fatalf("after racing writes and syncs: %v, want api 12 pt 14 (13 files + note)", got)
+	}
+	if svc.Index().DocCount() != 26 {
+		t.Fatalf("index serves %d docs, want 26", svc.Index().DocCount())
 	}
 }

@@ -514,16 +514,27 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 	return a.syncSources(trigger, mode, nil, func(domain.RegisteredSource) bool { return true })
 }
 
-// syncSources rescans the sources accepted by want and builds the next
-// generation. Documents that were not re-read in this run are carried over
-// from the store: those of registered sources that were skipped or unchanged,
-// and API documents (PUT /api/v1/documents, source_uri api://). Documents of
-// sources that are no longer registered are dropped. jobSource is recorded on
-// the job record.
+// syncSources takes syncMu and runs syncSourcesLocked.
 func (a *adminRuntime) syncSources(trigger string, mode domain.IndexJobMode, jobSource *string, want func(domain.RegisteredSource) bool) (domain.IndexJobRecord, error) {
 	a.syncMu.Lock()
 	defer a.syncMu.Unlock()
+	return a.syncSourcesLocked(trigger, mode, jobSource, want)
+}
 
+// syncSourcesLocked rescans the sources accepted by want and builds the next
+// generation. The caller holds syncMu, which also serializes source
+// registration and document writes, so the store cannot change underneath.
+//
+// Documents that were not re-read in this run are carried over from the
+// store: API documents (source_uri api://) always, and documents of
+// registered sources that were skipped or unchanged. Documents of sources
+// that are no longer registered are dropped. A scanned document wins over a
+// carried one with the same ID.
+//
+// Scan caches and source sync state are committed only after the new
+// generation is active, so a failed job leaves the next incremental scan
+// seeing the changes again.
+func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMode, jobSource *string, want func(domain.RegisteredSource) bool) (domain.IndexJobRecord, error) {
 	a.mu.Lock()
 	registered := make(map[string]bool, len(a.sources))
 	sources := make([]domain.RegisteredSource, 0, len(a.sources))
@@ -562,10 +573,13 @@ func (a *adminRuntime) syncSources(trigger string, mode domain.IndexJobMode, job
 	// rescanned holds the sources whose documents this run produced; every
 	// other document is carried over or dropped below.
 	rescanned := make(map[string]bool, len(sources))
+	scannedIDs := make(map[string]bool)
+	nextCache := make(map[string]map[string]cachedFileEntry, len(sources))
+	syncedAt := make(map[string]uint64, len(sources))
 	anyChanged := mode == domain.IndexJobFull || a.svc.Index().DocCount() == 0
 
 	for _, src := range sources {
-		nowMs := uint64(time.Now().UnixMilli())
+		syncedAt[src.SourceID] = uint64(time.Now().UnixMilli())
 		if src.Kind == domain.SourceSqlite || src.Kind == domain.SourcePostgres || src.Kind == domain.SourceMysql {
 			dbDocs, dbErr := a.syncRelationalSource(src)
 			if dbErr != nil {
@@ -576,13 +590,6 @@ func (a *adminRuntime) syncSources(trigger string, mode domain.IndexJobMode, job
 			if len(dbDocs) > 0 {
 				anyChanged = true
 			}
-			a.mu.Lock()
-			s := a.sources[src.SourceID]
-			s.LastSyncedAtMs = &nowMs
-			s.LastError = nil
-			a.sources[src.SourceID] = s
-			a.persistSourcesLocked()
-			a.mu.Unlock()
 			continue
 		}
 
@@ -605,26 +612,23 @@ func (a *adminRuntime) syncSources(trigger string, mode domain.IndexJobMode, job
 				allFilenames[k] = v
 			}
 		}
+		nextCache[src.SourceID] = sr.NextCache
 		rec.SkippedFiles = append(rec.SkippedFiles, sr.Skipped...)
-
-		a.mu.Lock()
-		s := a.sources[src.SourceID]
-		s.LastSyncedAtMs = &nowMs
-		s.LastError = nil
-		a.sources[src.SourceID] = s
-		a.scanCache[src.SourceID] = sr.NextCache
-		a.persistSourcesLocked()
-		a.persistScanCacheLocked()
-		a.mu.Unlock()
+	}
+	for _, d := range allDocs {
+		scannedIDs[d.ID] = true
 	}
 
 	// keep reports whether a stored document survives into the next generation
 	// without being re-read.
 	keep := func(d domain.Document) bool {
-		if rescanned[d.SourceID] {
+		if scannedIDs[d.ID] {
 			return false
 		}
-		return registered[d.SourceID] || strings.HasPrefix(d.SourceURI, "api://")
+		if strings.HasPrefix(d.SourceURI, "api://") {
+			return true
+		}
+		return registered[d.SourceID] && !rescanned[d.SourceID]
 	}
 	store := a.svc.Store()
 	if !anyChanged {
@@ -638,7 +642,36 @@ func (a *adminRuntime) syncSources(trigger string, mode domain.IndexJobMode, job
 		}
 	}
 
+	// commit records scan caches, sync times and per-source document counts
+	// once the job has succeeded.
+	commit := func(counts map[string]int) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for id, at := range syncedAt {
+			s, ok := a.sources[id]
+			if !ok {
+				continue
+			}
+			t := at
+			s.LastSyncedAtMs = &t
+			s.LastError = nil
+			a.sources[id] = s
+			if c, ok := nextCache[id]; ok {
+				a.scanCache[id] = c
+			}
+		}
+		if counts != nil {
+			for id, s := range a.sources {
+				s.DocumentCount = counts[id]
+				a.sources[id] = s
+			}
+		}
+		a.persistSourcesLocked()
+		a.persistScanCacheLocked()
+	}
+
 	if !anyChanged {
+		commit(nil)
 		nowMs := uint64(time.Now().UnixMilli())
 		meta := a.svc.Index().SnapshotMeta()
 		g := meta.GenerationID
@@ -652,13 +685,13 @@ func (a *adminRuntime) syncSources(trigger string, mode domain.IndexJobMode, job
 		return rec, nil
 	}
 
-	for _, d := range store.ListDocuments() {
-		if keep(d) {
-			allDocs = append(allDocs, d)
-			if name := store.Filename(d.ID); name != "" {
-				allFilenames[d.ID] = name
-			}
-		}
+	carried, carriedNames, err := store.SelectDocuments(keep)
+	if err != nil {
+		return fail(err)
+	}
+	allDocs = append(allDocs, carried...)
+	for id, name := range carriedNames {
+		allFilenames[id] = name
 	}
 
 	if _, err := store.ReplaceAllBatch(allDocs, allOriginals, allFilenames); err != nil {
@@ -668,6 +701,8 @@ func (a *adminRuntime) syncSources(trigger string, mode domain.IndexJobMode, job
 	if a.mgr != nil {
 		gen, err := a.mgr.RebuildAndActivateDocs(allDocs)
 		if err != nil {
+			// The store already holds the new documents; the next job
+			// rebuilds from it (unregistered sources are dropped then).
 			return fail(err)
 		}
 		g := gen.GenerationID
@@ -705,13 +740,7 @@ func (a *adminRuntime) syncSources(trigger string, mode domain.IndexJobMode, job
 	for _, d := range allDocs {
 		counts[d.SourceID]++
 	}
-	a.mu.Lock()
-	for id, s := range a.sources {
-		s.DocumentCount = counts[id]
-		a.sources[id] = s
-	}
-	a.persistSourcesLocked()
-	a.mu.Unlock()
+	commit(counts)
 
 	nowMs := uint64(time.Now().UnixMilli())
 	rec.IndexedDocuments = len(allDocs)
@@ -885,6 +914,10 @@ func (a *adminRuntime) ListSources() []domain.RegisteredSource {
 }
 
 func (a *adminRuntime) CreateSource(req domain.CreateSourceRequest) (domain.RegisteredSource, error) {
+	// Source registry and document writes share syncMu with index jobs so a
+	// rebuild never overwrites or resurrects a concurrent change.
+	a.syncMu.Lock()
+	defer a.syncMu.Unlock()
 	id := strings.TrimSpace(req.SourceID)
 	if id == "" || len(id) > domain.MaxSourceIDLen {
 		return domain.RegisteredSource{}, domain.NewError(domain.ErrKindInvalidInput, "invalid source_id")
@@ -948,7 +981,7 @@ func (a *adminRuntime) CreateSource(req domain.CreateSourceRequest) (domain.Regi
 	// Index the new source right away, like dok3search-rs: the call returns
 	// once its documents are searchable. A failed first sync rolls the
 	// registration back so the caller can fix the request and retry.
-	if _, err := a.syncSources("source_registered", domain.IndexJobIncremental, &id, func(s domain.RegisteredSource) bool { return s.SourceID == id }); err != nil {
+	if _, err := a.syncSourcesLocked("source_registered", domain.IndexJobIncremental, &id, func(s domain.RegisteredSource) bool { return s.SourceID == id }); err != nil {
 		a.mu.Lock()
 		delete(a.sources, id)
 		delete(a.scanCache, id)
@@ -997,6 +1030,10 @@ func (a *adminRuntime) normalizeExtraExtensions(raw []string) ([]string, error) 
 }
 
 func (a *adminRuntime) DeleteSource(id string) error {
+	// Source registry and document writes share syncMu with index jobs so a
+	// rebuild never overwrites or resurrects a concurrent change.
+	a.syncMu.Lock()
+	defer a.syncMu.Unlock()
 	if id == "local-markdown" {
 		return domain.NewError(domain.ErrKindInvalidInput, "cannot delete env-managed local-markdown source")
 	}
@@ -1015,11 +1052,15 @@ func (a *adminRuntime) DeleteSource(id string) error {
 
 	// Drop the source's documents now, like dok3search-rs. No source is
 	// rescanned: the rebuild carries every other document over.
-	_, err := a.syncSources("source_deleted", domain.IndexJobIncremental, &id, func(domain.RegisteredSource) bool { return false })
+	_, err := a.syncSourcesLocked("source_deleted", domain.IndexJobIncremental, &id, func(domain.RegisteredSource) bool { return false })
 	return err
 }
 
 func (a *adminRuntime) UpdateClassification(id string, req domain.UpdateClassificationRequest) (domain.DocumentClassification, error) {
+	// Source registry and document writes share syncMu with index jobs so a
+	// rebuild never overwrites or resurrects a concurrent change.
+	a.syncMu.Lock()
+	defer a.syncMu.Unlock()
 	cls, _, err := a.svc.Store().UpdateClassification(id, req)
 	if err != nil {
 		return domain.DocumentClassification{}, err
@@ -1033,6 +1074,10 @@ func (a *adminRuntime) UpdateClassification(id string, req domain.UpdateClassifi
 }
 
 func (a *adminRuntime) UpsertDocument(id string, req domain.UpsertDocumentRequest) (domain.Document, error) {
+	// Source registry and document writes share syncMu with index jobs so a
+	// rebuild never overwrites or resurrects a concurrent change.
+	a.syncMu.Lock()
+	defer a.syncMu.Unlock()
 	if strings.TrimSpace(id) == "" || strings.TrimSpace(req.Title) == "" {
 		return domain.Document{}, domain.NewError(domain.ErrKindInvalidInput, "document id and title are required")
 	}
@@ -1102,6 +1147,10 @@ func (a *adminRuntime) UpsertDocument(id string, req domain.UpsertDocumentReques
 }
 
 func (a *adminRuntime) DeleteDocument(id string) (bool, error) {
+	// Source registry and document writes share syncMu with index jobs so a
+	// rebuild never overwrites or resurrects a concurrent change.
+	a.syncMu.Lock()
+	defer a.syncMu.Unlock()
 	deleted, _, err := a.svc.Store().DeleteDocument(id)
 	if err != nil || !deleted {
 		return deleted, err

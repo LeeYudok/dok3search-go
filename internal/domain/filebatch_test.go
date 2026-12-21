@@ -63,4 +63,11 @@ func TestFileBatchRequestBodyAliasAndLimits(t *testing.T) {
 	if (FileBatchRequest{}).MaxFiles() != MaxFileBatchPaths || (FileBatchRequest{Limit: &big}).MaxFiles() != MaxFileBatchPaths || (FileBatchRequest{Limit: &small}).MaxFiles() != 3 {
 		t.Fatal("MaxFiles must default to and cap at MaxFileBatchPaths")
 	}
+	zero, neg := 0, -1
+	if (FileBatchRequest{Limit: &zero}).MaxFiles() != 0 {
+		t.Fatal("explicit limit 0 must return no files")
+	}
+	if err := (FileBatchRequest{Limit: &neg, Paths: []string{"a"}}).Validate(); err == nil {
+		t.Fatal("negative limit must fail")
+	}
 }

@@ -212,11 +212,56 @@ func (s *Store) ListDocuments() []domain.Document {
 	return out
 }
 
-// Filename returns the stored original file name of a document, or "".
-func (s *Store) Filename(id string) string {
+// SelectDocuments returns the documents accepted by keep with full bodies and
+// sections, sorted by ID, plus their stored original file names. Unlike
+// ListDocuments it reports a body pack read failure instead of returning
+// documents with empty bodies, and it inflates bodies only when keep accepted
+// at least one stored document.
+func (s *Store) SelectDocuments(keep func(domain.Document) bool) ([]domain.Document, map[string]string, error) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.filenames[id]
+	out := make([]domain.Document, 0)
+	names := make(map[string]string)
+	wantBody := make(map[string]bool)
+	for id, d := range s.docs {
+		if !keep(d) {
+			continue
+		}
+		out = append(out, d)
+		if n := s.filenames[id]; n != "" {
+			names[id] = n
+		}
+		if _, ok := s.bodyIndex[id]; ok {
+			wantBody[id] = true
+		}
+	}
+	root := s.root
+	bodyStart := s.bodyStart
+	bodyOffsets := s.bodyOffsets
+	s.mu.RUnlock()
+
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].ID < out[j].ID
+	})
+	if root == "" || len(wantBody) == 0 || len(bodyOffsets) < 2 {
+		return out, names, nil
+	}
+	bodies, err := readAllBodyPack(filepath.Join(root, "documents_bodies.pack"), bodyStart, bodyOffsets)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range out {
+		e, ok := bodies[out[i].ID]
+		if !ok {
+			if wantBody[out[i].ID] {
+				return nil, nil, domain.NewError(domain.ErrKindStorage, "body pack is missing document "+out[i].ID)
+			}
+			continue
+		}
+		out[i].Body = e.Body
+		out[i].Markdown = e.Markdown
+		out[i].Sections = e.Sections
+	}
+	return out, names, nil
 }
 
 // GetDocument fetches a document by ID without ACL filtering (callers enforce ACL).

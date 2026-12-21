@@ -422,15 +422,18 @@ const maxIdentLen = 128
 // not a single such token (or longer than 128 bytes) matches nothing. The
 // fieldIdent postings are exact, so no body re-check is needed.
 func (s *Snapshot) scoreIdentMode(query string, allowed []bool) []scoredDoc {
-	target := strings.ToLower(strings.TrimSpace(query))
-	if target == "" || len(target) > maxIdentLen {
+	// Validate the raw query before lower-casing: strings.ToLower maps some
+	// non-ASCII letters (Kelvin sign) to ASCII, which rs rejects.
+	raw := strings.TrimSpace(query)
+	if raw == "" || len(raw) > maxIdentLen {
 		return nil
 	}
-	for i := 0; i < len(target); i++ {
-		if !isIdentByte(target[i]) {
+	for i := 0; i < len(raw); i++ {
+		if !isIdentByte(raw[i]) {
 			return nil
 		}
 	}
+	target := string(appendLowerASCII(nil, raw))
 	_, postSlice, ok := s.lookupTerm(fieldIdent, target)
 	if !ok {
 		return nil
@@ -758,6 +761,8 @@ func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchR
 	includeBody := req.WantsBody()
 	maxFiles := req.MaxFiles()
 
+	// A key counts as matched only through a returned document, like rs: once
+	// maxFiles files are returned, further keys stay unmatched.
 	seenDoc := make(map[uint32]bool)
 	lookup := func(index map[string][]uint32, key string) bool {
 		matched := false
@@ -766,13 +771,18 @@ func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchR
 			if !principal.Allows(doc.AclScope) {
 				continue
 			}
-			if sourceFilter != "" && doc.SourceID != sourceFilter && doc.Source != sourceFilter {
+			// source and source_id both filter on the source ID, never the label.
+			if sourceFilter != "" && doc.SourceID != sourceFilter {
+				continue
+			}
+			if seenDoc[docID] {
+				matched = true
+				continue
+			}
+			if len(res.Files) >= maxFiles {
 				continue
 			}
 			matched = true
-			if seenDoc[docID] || len(res.Files) >= maxFiles {
-				continue
-			}
 			seenDoc[docID] = true
 			name := domain.FileNameOf(doc.PathExact)
 			item := domain.FileBatchItem{

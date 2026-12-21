@@ -71,11 +71,45 @@ func TestLookupFilesContract(t *testing.T) {
 		t.Fatalf("operator lookup = %+v", r)
 	}
 
-	// limit caps returned files but every key still counts as matched.
-	one := 1
+	// limit caps returned files; a key counts as matched only through a
+	// returned file (rs), and an explicit 0 returns nothing.
+	one, zero := 1, 0
 	r = idx.LookupFiles(pub, domain.FileBatchRequest{Names: []string{"index.jsp"}, Limit: &one})
 	if len(r.Files) != 1 || len(r.Unmatched) != 0 {
 		t.Fatalf("limited lookup = %+v", r)
+	}
+	r = idx.LookupFiles(pub, domain.FileBatchRequest{SvcIDs: []string{"BT_XYZ_01", "REPORT_PRINT_VIEW"}, Limit: &one})
+	if len(r.Files) != 1 || len(r.Unmatched) != 1 || r.Unmatched[0] != "REPORT_PRINT_VIEW" {
+		t.Fatalf("limit 1 with two files = %+v", r)
+	}
+	r = idx.LookupFiles(pub, domain.FileBatchRequest{SvcIDs: []string{"BT_XYZ_01"}, Paths: []string{"web/biz/BT_XYZ_01_biz.jsp"}, SourceID: "bt", Limit: &one})
+	if len(r.Files) != 1 || len(r.Unmatched) != 0 {
+		t.Fatalf("two keys on one returned file must both match: %+v", r)
+	}
+	r = idx.LookupFiles(pub, domain.FileBatchRequest{Names: []string{"index.jsp"}, Limit: &zero})
+	if len(r.Files) != 0 || len(r.Unmatched) != 1 {
+		t.Fatalf("limit 0 = %+v", r)
+	}
+}
+
+// TestLookupFilesSourceFilterUsesSourceID: a source whose label equals
+// another source's ID must not leak into that source's lookups.
+func TestLookupFilesSourceFilterUsesSourceID(t *testing.T) {
+	idx := NewInMemory("gen-label", analyzer.NewBuiltinEngine())
+	a := lookupDoc("pt", "web/index.jsp", domain.PublicScope())
+	b := lookupDoc("bt", "web/index.jsp", domain.PublicScope())
+	b.Source = "pt" // label collides with the other source's ID
+	idx.UpsertDocument(a)
+	idx.UpsertDocument(b)
+	idx.Commit(nil)
+	for _, req := range []domain.FileBatchRequest{
+		{SourceID: "pt", Names: []string{"index.jsp"}},
+		{Source: "pt", Names: []string{"index.jsp"}},
+	} {
+		r := idx.LookupFiles(domain.AnonymousPublic(), req)
+		if len(r.Files) != 1 || r.Files[0].SourceID != "pt" {
+			t.Fatalf("source filter %+v = %+v", req, r)
+		}
 	}
 }
 
@@ -133,5 +167,15 @@ func TestIdentModeWholeTokenLikeRust(t *testing.T) {
 	}
 	if got := hits("obj.default"); len(got) != 0 {
 		t.Fatalf("non-identifier query must match nothing, got %v", got)
+	}
+	// U+212A KELVIN SIGN lower-cases to ASCII 'k'; rs rejects it as a
+	// non-identifier character, so it must not reach "kelvin".
+	idx.UpsertDocument(makeTestDoc("kelvin", "kelvin", "var kelvin = 1;", "code", domain.PublicScope(), "kelvin.js"))
+	idx.Commit(nil)
+	if got := hits("kelvin"); len(got) != 1 {
+		t.Fatalf("ident kelvin = %v", got)
+	}
+	if got := hits("\u212Aelvin"); len(got) != 0 {
+		t.Fatalf("non-ASCII ident query must match nothing, got %v", got)
 	}
 }

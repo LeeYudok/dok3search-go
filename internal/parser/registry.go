@@ -18,9 +18,11 @@ var DefaultDocumentExtensions = map[string]bool{
 	"py": true, "txt": true, "log": true,
 }
 
-// PlainTextExtensions are parsed as plain text but are not scanned by default;
-// a local directory source opts in per extension (extra_extensions). The list
-// matches dok3search-rs PlainTextParser.
+// PlainTextExtensions are parsed as plain text (the list matches
+// dok3search-rs PlainTextParser). txt and log are also in
+// DefaultDocumentExtensions and scanned by default; the others (json, yaml,
+// yml, toml, xml, csv) are scanned only when a local directory source opts in
+// through extra_extensions.
 var PlainTextExtensions = map[string]bool{
 	"txt": true, "log": true, "json": true, "yaml": true, "yml": true, "toml": true, "xml": true, "csv": true,
 }
