@@ -267,6 +267,48 @@ func TestRelationalIncrementalKeepsExistingRows(t *testing.T) {
 	if got := sourceCounts(svc)["kb"]; got != 6 || svc.Index().DocCount() != 6 {
 		t.Fatalf("full sync: store %d index %d, want 6", got, svc.Index().DocCount())
 	}
+
+	// A full sync of an empty table resets the cursor, so rows inserted
+	// later with lower keys are still collected.
+	sql("DELETE FROM kb;")
+	if _, err := rt.SyncAll("manual", domain.IndexJobFull); err != nil {
+		t.Fatal(err)
+	}
+	if got := sourceCounts(svc)["kb"]; got != 0 {
+		t.Fatalf("full sync of an empty table left %d rows", got)
+	}
+	sql("INSERT INTO kb VALUES(1,'t1','row body 1'),(2,'t2','row body 2');")
+	if _, err := rt.SyncAll("periodic", domain.IndexJobIncremental); err != nil {
+		t.Fatal(err)
+	}
+	if got := sourceCounts(svc)["kb"]; got != 2 {
+		t.Fatalf("rows re-inserted after an empty full sync: %d, want 2", got)
+	}
+}
+
+// TestRelationalStalledCursorFails: when more rows remain but the cursor
+// cannot advance, the job fails instead of indexing a partial source.
+func TestRelationalStalledCursorFails(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 not installed")
+	}
+	db := filepath.Join(t.TempDir(), "kb.db")
+	if out, err := exec.Command("sqlite3", db, "CREATE TABLE kb(id INTEGER PRIMARY KEY, k TEXT, title TEXT, body TEXT); INSERT INTO kb VALUES(1,'x','a','b'),(2,'y','c','d'),(3,'z','e','f');").CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3: %v %s", err, out)
+	}
+	rt, svc := openRuntime(t, t.TempDir())
+	_, err := rt.CreateSource(domain.CreateSourceRequest{SourceID: "kb", Kind: domain.SourceSqlite, Path: db,
+		Relational: &domain.RelationalSourceOptions{SelectQuery: "SELECT id, k, title, body FROM kb", IDColumn: "id",
+			TitleColumn: "title", BodyColumn: "body", CursorMode: "integer_pk", CursorColumn: "k", BatchLimit: 1}})
+	if err == nil {
+		t.Fatal("non-integer cursor values with more rows must fail the registration")
+	}
+	if got := sourceCounts(svc)["kb"]; got != 0 {
+		t.Fatalf("failed registration indexed %d rows", got)
+	}
+	if len(rt.ListSources()) != 0 {
+		t.Fatalf("failed registration stayed registered: %+v", rt.ListSources())
+	}
 }
 
 // TestDocumentCountFollowsAPIWrites: document_count includes API documents

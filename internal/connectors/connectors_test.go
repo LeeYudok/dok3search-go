@@ -249,3 +249,27 @@ func TestGitRepoConnectorRealRepoIncremental(t *testing.T) {
 		t.Fatalf("incremental collect = %+v, err=%v", b2, err)
 	}
 }
+
+// TestUpdatedAtFirstBatchOrdersByID: the next batch resumes after
+// (timestamp, id), so the first batch must already order by both.
+func TestUpdatedAtFirstBatchOrdersByID(t *testing.T) {
+	adp, err := NewRelationalSourceAdapter(RelationalSourceConfig{
+		Dialect: DialectSQLite, SourceID: "db", SourceLabel: "DB",
+		SelectQuery:  "SELECT id, title, body, updated_at FROM articles",
+		Columns:      ColumnMapping{IDColumn: "id", TitleColumn: "title", BodyColumn: "body"},
+		CursorMode:   CursorUpdatedAt,
+		CursorColumn: "updated_at",
+		AclScope:     domain.PublicScope(),
+		BatchLimit:   2,
+	}, &fakeRowReader{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := adp.BuildQuery(nil)
+	next, _ := adp.BuildQuery(&CursorValue{Kind: CursorUpdatedAt, TextVal: "2026-12-01", TieID: "2", HasCursor: true})
+	for _, q := range []string{first, next} {
+		if !strings.Contains(q, `"updated_at" ASC, "id" ASC`) {
+			t.Fatalf("query must order by updated_at then id: %s", q)
+		}
+	}
+}

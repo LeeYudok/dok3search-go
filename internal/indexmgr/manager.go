@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
@@ -48,6 +49,8 @@ type Manager struct {
 	idx    *index.Index
 	mu     sync.Mutex
 	state  State
+	// prepSeq keeps prepared generation IDs unique within one millisecond.
+	prepSeq atomic.Uint64
 }
 
 // OpenManager opens or initializes a Blue-Green generation manager under root/generations.
@@ -136,7 +139,7 @@ func (m *Manager) PrepareGeneration(docs []domain.Document, seq uint64) (*Prepar
 	m.mu.Lock()
 	nextEpoch := m.state.ActiveEpoch + 1
 	m.mu.Unlock()
-	genID := fmt.Sprintf("gen-%06d-%d", nextEpoch, time.Now().UnixMilli())
+	genID := fmt.Sprintf("gen-%06d-%d-%d", nextEpoch, time.Now().UnixMilli(), m.prepSeq.Add(1))
 	snap := index.BuildSnapshot(genID, nextEpoch, seq, m.engine, docs)
 	genDir := filepath.Join(m.root, genID)
 	if err := snap.SaveToDir(genDir); err != nil {
@@ -167,12 +170,19 @@ func (m *Manager) Activate(p *PreparedGeneration) (GenerationRecord, error) {
 		return GenerationRecord{}, fmt.Errorf("generation %s is stale (active epoch moved to %d)", p.id, m.state.ActiveEpoch)
 	}
 
+	// Write the next state first and adopt it only once it is on disk, so a
+	// failed write leaves the manager, the state file and the served
+	// snapshot on the previous generation.
 	now := time.Now().Unix()
+	next := State{ActiveGeneration: p.id, ActiveEpoch: p.epoch, Generations: make(map[string]GenerationRecord, len(m.state.Generations)+1)}
+	for id, rec := range m.state.Generations {
+		next.Generations[id] = rec
+	}
 	if prev := m.state.ActiveGeneration; prev != "" {
-		if rec, ok := m.state.Generations[prev]; ok {
+		if rec, ok := next.Generations[prev]; ok {
 			t := now
 			rec.RetiredAtUnix = &t
-			m.state.Generations[prev] = rec
+			next.Generations[prev] = rec
 		}
 	}
 	rec := GenerationRecord{
@@ -183,11 +193,13 @@ func (m *Manager) Activate(p *PreparedGeneration) (GenerationRecord, error) {
 		AnalyzerVersion: m.engine.Version(),
 		CreatedAtUnix:   now,
 	}
-	m.state.ActiveGeneration = p.id
-	m.state.ActiveEpoch = p.epoch
-	m.state.Generations[p.id] = rec
+	next.Generations[p.id] = rec
 
+	prevState := m.state
+	m.state = next
 	if err := m.saveStateLocked(); err != nil {
+		m.state = prevState
+		m.Discard(p)
 		return GenerationRecord{}, err
 	}
 	m.idx.SwapSnapshot(p.snap)

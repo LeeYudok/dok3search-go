@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -468,18 +469,22 @@ func (a *adminRuntime) loadPersistedState() {
 	}
 }
 
-func (a *adminRuntime) persistSourcesLocked() {
+// persistSourcesLocked, persistCursorsLocked and persistScanCacheLocked write
+// the registry files; callers that change the registry report their errors.
+func (a *adminRuntime) persistSourcesLocked() error {
 	if a.dataDir == "" {
-		return
+		return nil
 	}
 	srcs := make([]domain.RegisteredSource, 0, len(a.sources))
 	for _, s := range a.sources {
 		srcs = append(srcs, s)
 	}
 	sort.Slice(srcs, func(i, j int) bool { return srcs[i].SourceID < srcs[j].SourceID })
-	if raw, err := json.MarshalIndent(srcs, "", "  "); err == nil {
-		_ = storage.AtomicWrite(filepath.Join(a.dataDir, "sources.json"), raw)
+	raw, err := json.MarshalIndent(srcs, "", "  ")
+	if err != nil {
+		return err
 	}
+	return storage.AtomicWrite(filepath.Join(a.dataDir, "sources.json"), raw)
 }
 
 func (a *adminRuntime) persistJobsLocked() {
@@ -491,22 +496,26 @@ func (a *adminRuntime) persistJobsLocked() {
 	}
 }
 
-func (a *adminRuntime) persistCursorsLocked() {
+func (a *adminRuntime) persistCursorsLocked() error {
 	if a.dataDir == "" {
-		return
+		return nil
 	}
-	if raw, err := json.MarshalIndent(a.cursors, "", "  "); err == nil {
-		_ = storage.AtomicWrite(filepath.Join(a.dataDir, "source_cursors.json"), raw)
+	raw, err := json.MarshalIndent(a.cursors, "", "  ")
+	if err != nil {
+		return err
 	}
+	return storage.AtomicWrite(filepath.Join(a.dataDir, "source_cursors.json"), raw)
 }
 
-func (a *adminRuntime) persistScanCacheLocked() {
+func (a *adminRuntime) persistScanCacheLocked() error {
 	if a.dataDir == "" {
-		return
+		return nil
 	}
-	if raw, err := json.Marshal(a.scanCache); err == nil {
-		_ = storage.AtomicWrite(filepath.Join(a.dataDir, "scan_state.json"), raw)
+	raw, err := json.Marshal(a.scanCache)
+	if err != nil {
+		return err
 	}
+	return storage.AtomicWrite(filepath.Join(a.dataDir, "scan_state.json"), raw)
 }
 
 // SyncAll rescans every registered source.
@@ -601,7 +610,9 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 			if len(res.docs) > 0 || len(res.deleted) > 0 {
 				anyChanged = true
 			}
-			nextCursor[src.SourceID] = res.cursor
+			if res.full || res.cursor.HasCursor {
+				nextCursor[src.SourceID] = res.cursor
+			}
 			continue
 		}
 
@@ -656,7 +667,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 
 	// commit records scan caches, sync times and per-source document counts
 	// once the job has succeeded.
-	commit := func(counts map[string]int) {
+	commit := func(counts map[string]int) error {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		for id, at := range syncedAt {
@@ -671,18 +682,22 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 			if c, ok := nextCache[id]; ok {
 				a.scanCache[id] = c
 			}
-			if c, ok := nextCursor[id]; ok && c.HasCursor {
-				a.cursors[id] = c
+			if c, ok := nextCursor[id]; ok {
+				if c.HasCursor {
+					a.cursors[id] = c
+				} else {
+					delete(a.cursors, id) // full collection found no rows
+				}
 			}
 		}
 		a.setDocumentCountsLocked(counts)
-		a.persistSourcesLocked()
-		a.persistScanCacheLocked()
-		a.persistCursorsLocked()
+		return errors.Join(a.persistSourcesLocked(), a.persistScanCacheLocked(), a.persistCursorsLocked())
 	}
 
 	if !anyChanged {
-		commit(nil)
+		if err := commit(nil); err != nil {
+			return fail(fmt.Errorf("persist source state: %w", err))
+		}
 		nowMs := uint64(time.Now().UnixMilli())
 		meta := a.svc.Index().SnapshotMeta()
 		g := meta.GenerationID
@@ -716,13 +731,13 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		}
 		if _, err := store.ReplaceAllBatch(allDocs, allOriginals, allFilenames); err != nil {
 			a.mgr.Discard(prep)
-			return fail(err)
+			return fail(storeTouched(err))
 		}
 		gen, err := a.mgr.Activate(prep)
 		if err != nil {
 			// Only the state file write can fail here: the store already
 			// holds the new documents and the next rebuild serves them.
-			return fail(err)
+			return fail(storeTouched(err))
 		}
 		g := gen.GenerationID
 		rec.ActiveGeneration = &g
@@ -730,7 +745,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		rec.Rebuilt = true
 	} else {
 		if _, err := store.ReplaceAllBatch(allDocs, allOriginals, allFilenames); err != nil {
-			return fail(err)
+			return fail(storeTouched(err))
 		}
 		idx := a.svc.Index()
 		live := make(map[string]bool, len(allDocs))
@@ -758,7 +773,11 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		rec.Rebuilt = true
 	}
 
-	commit(nil)
+	if err := commit(nil); err != nil {
+		// The new generation is served; the next incremental job sees the
+		// unrecorded changes again.
+		return fail(fmt.Errorf("persist source state: %w", err))
+	}
 
 	nowMs := uint64(time.Now().UnixMilli())
 	rec.IndexedDocuments = len(allDocs)
@@ -878,6 +897,9 @@ func (a *adminRuntime) syncRelationalSource(src domain.RegisteredSource, full bo
 	if curPtr != nil {
 		next = *curPtr
 	}
+	// A collection that stops while the adapter still reports more rows is a
+	// failure, never a partial success: a full job would otherwise drop the
+	// rows it did not reach.
 	for range maxRelationalBatches {
 		batch, err := adp.Collect(curPtr)
 		if err != nil {
@@ -889,24 +911,37 @@ func (a *adminRuntime) syncRelationalSource(src domain.RegisteredSource, full bo
 		if batch.NextCursor.HasCursor {
 			next = batch.NextCursor
 		}
-		if !batch.HasMore || !advanced {
-			break
+		if !batch.HasMore {
+			return relationalResult{docs: docs, deleted: deleted, cursor: next, full: full}, nil
+		}
+		if !advanced {
+			return relationalResult{}, domain.NewError(domain.ErrKindStorage, fmt.Sprintf("source %q: more rows remain but the cursor did not advance", src.SourceID))
 		}
 		c := batch.NextCursor
 		curPtr = &c
 	}
-	return relationalResult{docs: docs, deleted: deleted, cursor: next}, nil
+	return relationalResult{}, domain.NewError(domain.ErrKindStorage, fmt.Sprintf("source %q: more than %d batches in one job", src.SourceID, maxRelationalBatches))
 }
+
+// errStoreTouched marks a job failure after the document store may already
+// hold the new generation's documents (ReplaceAllBatch is not atomic, and
+// activation can fail after it). Callers must not assume the old documents
+// are still there.
+var errStoreTouched = errors.New("document store may hold the failed job's documents")
+
+func storeTouched(err error) error { return fmt.Errorf("%w: %w", errStoreTouched, err) }
 
 // maxRelationalBatches bounds one job's DB collection loop.
 const maxRelationalBatches = 100_000
 
 // relationalResult is one DB source collection: changed rows, deleted IDs
-// (tombstones) and the cursor to commit when the job succeeds.
+// (tombstones) and the cursor to commit when the job succeeds. After a full
+// collection the cursor replaces the old one even when it is empty.
 type relationalResult struct {
 	docs    []domain.Document
 	deleted []string
 	cursor  connectors.CursorValue
+	full    bool
 }
 
 func (a *adminRuntime) appendJob(rec domain.IndexJobRecord) {
@@ -1049,20 +1084,20 @@ func (a *adminRuntime) CreateSource(req domain.CreateSourceRequest) (domain.Regi
 		return domain.RegisteredSource{}, domain.NewError(domain.ErrKindInvalidInput, fmt.Sprintf("source %q already exists", id))
 	}
 	a.sources[id] = src
-	a.persistSourcesLocked()
 	a.mu.Unlock()
 
 	// Index the new source right away, like dok3search-rs: the call returns
-	// once its documents are searchable. A failed first sync rolls the
-	// registration back so the caller can fix the request and retry.
+	// once its documents are searchable. The job writes the registry when it
+	// succeeds. A failed first sync rolls the registration back so the caller
+	// can fix the request and retry.
 	if _, err := a.syncSourcesLocked("source_registered", domain.IndexJobIncremental, &id, func(s domain.RegisteredSource) bool { return s.SourceID == id }); err != nil {
 		a.mu.Lock()
 		delete(a.sources, id)
 		delete(a.scanCache, id)
-		a.persistSourcesLocked()
-		a.persistScanCacheLocked()
+		delete(a.cursors, id)
+		perr := errors.Join(a.persistSourcesLocked(), a.persistScanCacheLocked(), a.persistCursorsLocked())
 		a.mu.Unlock()
-		return domain.RegisteredSource{}, err
+		return domain.RegisteredSource{}, errors.Join(err, perr)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1128,23 +1163,35 @@ func (a *adminRuntime) DeleteSource(id string) error {
 	// rescanned: the rebuild carries every other document over. The registry
 	// change is persisted only after the rebuild; a failed rebuild restores
 	// the entry so the delete can be retried.
-	if _, err := a.syncSourcesLocked("source_deleted", domain.IndexJobIncremental, &id, func(domain.RegisteredSource) bool { return false }); err != nil {
+	// restore puts the registration back. withState also restores the cursor
+	// and scan cache, which is right only while the documents are still in
+	// the store; without them the next sync re-reads the source in full.
+	restore := func(withState bool) {
 		a.mu.Lock()
 		a.sources[id] = src
-		if hasCursor {
+		if withState && hasCursor {
 			a.cursors[id] = cursor
 		}
-		if hasCache {
+		if withState && hasCache {
 			a.scanCache[id] = cache
 		}
 		a.mu.Unlock()
+	}
+	if _, err := a.syncSourcesLocked("source_deleted", domain.IndexJobIncremental, &id, func(domain.RegisteredSource) bool { return false }); err != nil {
+		restore(!errors.Is(err, errStoreTouched))
 		return err
 	}
+	// The job's commit already wrote the registry without the source; write
+	// the cursor and cache files again in case the job made no rebuild.
 	a.mu.Lock()
-	a.persistSourcesLocked()
-	a.persistCursorsLocked()
-	a.persistScanCacheLocked()
+	err := errors.Join(a.persistSourcesLocked(), a.persistCursorsLocked(), a.persistScanCacheLocked())
 	a.mu.Unlock()
+	if err != nil {
+		// The registry on disk may still list the source: keep it registered
+		// in memory too, so the next sync and a restart agree.
+		restore(false)
+		return fmt.Errorf("persist source deletion: %w", err)
+	}
 	return nil
 }
 
