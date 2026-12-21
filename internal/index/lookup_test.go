@@ -2,6 +2,8 @@ package index
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
@@ -93,5 +95,43 @@ func TestLookupFilesLargeCorpus(t *testing.T) {
 	})
 	if len(r.Files) != 2 || len(r.Unmatched) != 0 {
 		t.Fatalf("large corpus lookup = %+v", r)
+	}
+}
+
+// TestIdentModeWholeTokenLikeRust pins ident search to dok3search-rs: the
+// query must equal a whole [A-Za-z0-9_$] run, case-insensitively.
+func TestIdentModeWholeTokenLikeRust(t *testing.T) {
+	idx := NewInMemory("gen-ident", analyzer.NewBuiltinEngine())
+	for id, body := range map[string]string{
+		"plain":  "var x = DEFAULT;",
+		"snake":  "var default_value = 1;",
+		"dollar": "var $default = 1;",
+		"dotted": "obj.default.call()",
+		"korean": "값default값",
+		"svc":    "call('P_M_ABC_14')",
+	} {
+		idx.UpsertDocument(makeTestDoc(id, id, body, "code", domain.PublicScope(), id+".js"))
+	}
+	idx.Commit(nil)
+	hits := func(q string) []string {
+		req := domain.DefaultSearchRequest()
+		req.Query = q
+		req.SearchMode = domain.ModeIdent
+		req.Limit = 50
+		var out []string
+		for _, h := range idx.Search(domain.AnonymousPublic(), req).Hits {
+			out = append(out, h.DocumentID)
+		}
+		sort.Strings(out)
+		return out
+	}
+	if got := strings.Join(hits("default"), ","); got != "dotted,korean,plain" {
+		t.Fatalf("ident default = %s, want dotted,korean,plain", got)
+	}
+	if got := strings.Join(hits("P_M_ABC_14"), ","); got != "svc" {
+		t.Fatalf("ident svcid = %s", got)
+	}
+	if got := hits("obj.default"); len(got) != 0 {
+		t.Fatalf("non-identifier query must match nothing, got %v", got)
 	}
 }

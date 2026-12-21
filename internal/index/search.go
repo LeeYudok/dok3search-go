@@ -413,30 +413,35 @@ func (s *Snapshot) scoreHybridMode(eng *analyzer.Engine, query string, fuzzy boo
 	return out
 }
 
+// maxIdentLen caps an ident query like dok3search-rs (128 bytes).
+const maxIdentLen = 128
+
+// scoreIdentMode matches documents whose body contains the query as a whole
+// identifier token, following dok3search-rs: a token is a maximal run of ASCII
+// letters, digits, '_' and '$', compared case-insensitively. A query that is
+// not a single such token (or longer than 128 bytes) matches nothing. The
+// fieldIdent postings are exact, so no body re-check is needed.
 func (s *Snapshot) scoreIdentMode(query string, allowed []bool) []scoredDoc {
 	target := strings.ToLower(strings.TrimSpace(query))
-	if target == "" {
+	if target == "" || len(target) > maxIdentLen {
+		return nil
+	}
+	for i := 0; i < len(target); i++ {
+		if !isIdentByte(target[i]) {
+			return nil
+		}
+	}
+	_, postSlice, ok := s.lookupTerm(fieldIdent, target)
+	if !ok {
 		return nil
 	}
 	var out []scoredDoc
-	seen := make(map[uint32]bool)
-	for _, f := range []int{fieldSymbols, fieldBody, fieldTitle} {
-		_, postSlice, ok := s.lookupTerm(f, target)
-		if !ok {
-			continue
+	forEachPosting(postSlice, func(docID, _ uint32) {
+		if allowed != nil && !allowed[docID] {
+			return
 		}
-		forEachPosting(postSlice, func(docID, _ uint32) {
-			if (allowed != nil && !allowed[docID]) || seen[docID] {
-				return
-			}
-			body := s.loadDocBody(docID)
-			secs := s.loadDocSections(docID)
-			if containsExactWord(body, secs, target) {
-				seen[docID] = true
-				out = append(out, scoredDoc{docID: docID, score: fieldWeights[f]})
-			}
-		})
-	}
+		out = append(out, scoredDoc{docID: docID, score: fieldWeights[fieldIdent]})
+	})
 	return out
 }
 

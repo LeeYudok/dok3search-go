@@ -19,10 +19,14 @@ import (
 var indexMagicV3 = [8]byte{'D', 'O', 'K', '3', 'I', 'D', 'X', 3}
 
 const (
-	segmentFileName  = "index.dok3"
-	segHeaderSize    = 368
-	dictEntrySize    = 16
-	bodySegBlockSize = 16
+	segmentFileName = "index.dok3"
+	// Header: 112 fixed bytes, fieldCount float64 average field lengths, then
+	// fieldCount 24-byte field metas (368 bytes for schema v5's 8 fields).
+	segAvgFieldLenOff = 112
+	segFieldMetaOff   = segAvgFieldLenOff + fieldCount*8
+	segHeaderSize     = segFieldMetaOff + fieldCount*24
+	dictEntrySize     = 16
+	bodySegBlockSize  = 16
 )
 
 type fieldSegMeta struct {
@@ -164,13 +168,13 @@ func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, veri
 
 	var avgFieldLen [fieldCount]float64
 	for f := range fieldCount {
-		bits := binary.LittleEndian.Uint64(raw[112+f*8 : 112+(f+1)*8])
+		bits := binary.LittleEndian.Uint64(raw[segAvgFieldLenOff+f*8 : segAvgFieldLenOff+(f+1)*8])
 		avgFieldLen[f] = math.Float64frombits(bits)
 	}
 
 	var fields [fieldCount]fieldSegMeta
 	for f := range fieldCount {
-		base := 176 + f*24
+		base := segFieldMetaOff + f*24
 		fm := fieldSegMeta{
 			dictOff:   binary.LittleEndian.Uint32(raw[base : base+4]),
 			dictCount: binary.LittleEndian.Uint32(raw[base+4 : base+8]),

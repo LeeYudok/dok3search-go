@@ -16,8 +16,10 @@ import (
 	"github.com/LeeYudok/dok3search-go/internal/domain"
 )
 
-// SchemaVersion matches dok3-index schema v5.
-const SchemaVersion uint32 = 5
+// SchemaVersion matches dok3-index schema v6 (v6 adds the identifier field
+// used by ident search). A stored generation with another version is not
+// loaded; the server rebuilds it from the document store.
+const SchemaVersion uint32 = 6
 
 const (
 	fieldTitle = iota
@@ -28,6 +30,10 @@ const (
 	fieldSummary
 	fieldBody
 	fieldBodyNgram
+	// fieldIdent holds every whole identifier token of the body (dok3search-rs
+	// identifier_exact): maximal runs of ASCII letters, digits, '_' and '$',
+	// lower-cased. Only ident search reads it.
+	fieldIdent
 	fieldCount
 )
 
@@ -40,6 +46,7 @@ var fieldWeights = [fieldCount]float64{
 	fieldSummary:      1.5,
 	fieldBody:         1.0,
 	fieldBodyNgram:    0.35,
+	fieldIdent:        3.0,
 }
 
 // analyzeChunkDocs is the unit of dynamic work distribution during analysis.
@@ -312,6 +319,7 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 	analyzeRange := func(wIdx, lo, hi int) {
 		sh := &shards[wIdx]
 		var tagBuf, symBuf strings.Builder
+		var identBuf []byte
 		for i := lo; i < hi; i++ {
 			doc := &sorted[i]
 			docID := uint32(i)
@@ -440,6 +448,13 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 			// Only the first maxBodyNgrams grams are indexed, so stop generating there.
 			analyzer.ForEachCharNgram(bodyText, maxBodyNgrams, sh.fields[fieldBodyNgram].addBytes)
 			endField(fieldBodyNgram)
+
+			identField := &sh.fields[fieldIdent]
+			forEachIdentToken(bodyText, func(tok string) {
+				identBuf = appendLowerASCII(identBuf[:0], tok)
+				identField.addBytes(identBuf)
+			})
+			endField(fieldIdent)
 		}
 	}
 
@@ -607,7 +622,7 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 		}
 	}
 
-	// Write fixed 368-byte header.
+	// Write the fixed-size header (segHeaderSize bytes).
 	copy(seg[0:8], indexMagicV3[:])
 	binary.LittleEndian.PutUint32(seg[8:12], SchemaVersion)
 	binary.LittleEndian.PutUint32(seg[12:16], 1)
@@ -633,10 +648,10 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 	binary.LittleEndian.PutUint32(seg[104:108], secDataOff)
 	binary.LittleEndian.PutUint32(seg[108:112], secDataLen)
 	for f := range fieldCount {
-		binary.LittleEndian.PutUint64(seg[112+f*8:112+(f+1)*8], math.Float64bits(avgFieldLen[f]))
+		binary.LittleEndian.PutUint64(seg[segAvgFieldLenOff+f*8:segAvgFieldLenOff+(f+1)*8], math.Float64bits(avgFieldLen[f]))
 	}
 	for f := range fieldCount {
-		base := 176 + f*24
+		base := segFieldMetaOff + f*24
 		fm := fieldMetas[f]
 		binary.LittleEndian.PutUint32(seg[base:base+4], fm.dictOff)
 		binary.LittleEndian.PutUint32(seg[base+4:base+8], fm.dictCount)
@@ -807,4 +822,38 @@ func (l fileLookup) add(path string, docID uint32) {
 	if svcid := domain.SvcIDOf(name); svcid != "" {
 		l.bySvcID[svcid] = append(l.bySvcID[svcid], docID)
 	}
+}
+
+// isIdentByte reports whether b belongs to an identifier token. Bytes >= 0x80
+// never do, so a byte scan splits UTF-8 text like the rune-based rs tokenizer.
+func isIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$'
+}
+
+// forEachIdentToken calls fn for every maximal identifier run in text.
+func forEachIdentToken(text string, fn func(tok string)) {
+	start := -1
+	for i := 0; i <= len(text); i++ {
+		if i < len(text) && isIdentByte(text[i]) {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			fn(text[start:i])
+			start = -1
+		}
+	}
+}
+
+func appendLowerASCII(dst []byte, s string) []byte {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		dst = append(dst, c)
+	}
+	return dst
 }
