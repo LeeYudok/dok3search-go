@@ -215,13 +215,13 @@ func (s *Store) ListDocuments() []domain.Document {
 // SelectDocuments returns the documents accepted by keep with full bodies and
 // sections, sorted by ID, plus their stored original file names. Unlike
 // ListDocuments it reports a body pack read failure instead of returning
-// documents with empty bodies, and it inflates bodies only when keep accepted
-// at least one stored document.
+// documents with empty bodies, and it reads only the pack blocks that hold
+// accepted documents, one block at a time.
 func (s *Store) SelectDocuments(keep func(domain.Document) bool) ([]domain.Document, map[string]string, error) {
 	s.mu.RLock()
 	out := make([]domain.Document, 0)
 	names := make(map[string]string)
-	wantBody := make(map[string]bool)
+	refs := make(map[string]bodyRef)
 	for id, d := range s.docs {
 		if !keep(d) {
 			continue
@@ -230,8 +230,8 @@ func (s *Store) SelectDocuments(keep func(domain.Document) bool) ([]domain.Docum
 		if n := s.filenames[id]; n != "" {
 			names[id] = n
 		}
-		if _, ok := s.bodyIndex[id]; ok {
-			wantBody[id] = true
+		if ref, ok := s.bodyIndex[id]; ok && d.Body == "" {
+			refs[id] = ref
 		}
 	}
 	root := s.root
@@ -242,26 +242,77 @@ func (s *Store) SelectDocuments(keep func(domain.Document) bool) ([]domain.Docum
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].ID < out[j].ID
 	})
-	if root == "" || len(wantBody) == 0 || len(bodyOffsets) < 2 {
+	if root == "" || len(refs) == 0 || len(bodyOffsets) < 2 {
 		return out, names, nil
 	}
-	bodies, err := readAllBodyPack(filepath.Join(root, "documents_bodies.pack"), bodyStart, bodyOffsets)
-	if err != nil {
-		return nil, nil, err
-	}
+	pos := make(map[string]int, len(out))
 	for i := range out {
-		e, ok := bodies[out[i].ID]
-		if !ok {
-			if wantBody[out[i].ID] {
-				return nil, nil, domain.NewError(domain.ErrKindStorage, "body pack is missing document "+out[i].ID)
-			}
-			continue
+		pos[out[i].ID] = i
+	}
+	byBlock := make(map[uint32][]string)
+	for id, ref := range refs {
+		byBlock[ref.blockIdx] = append(byBlock[ref.blockIdx], id)
+	}
+	blocks := make([]uint32, 0, len(byBlock))
+	for b := range byBlock {
+		blocks = append(blocks, b)
+	}
+	sort.Slice(blocks, func(i, j int) bool { return blocks[i] < blocks[j] })
+	packPath := filepath.Join(root, "documents_bodies.pack")
+	for _, b := range blocks {
+		entries, err := readBodyPackBlock(packPath, bodyStart, bodyOffsets, b)
+		if err != nil {
+			return nil, nil, err
 		}
-		out[i].Body = e.Body
-		out[i].Markdown = e.Markdown
-		out[i].Sections = e.Sections
+		found := make(map[string]storedBodyEntry, len(entries))
+		for _, e := range entries {
+			found[e.ID] = e
+		}
+		for _, id := range byBlock[b] {
+			e, ok := found[id]
+			if !ok {
+				return nil, nil, domain.NewError(domain.ErrKindStorage, "body pack is missing document "+id)
+			}
+			d := &out[pos[id]]
+			d.Body = e.Body
+			d.Markdown = e.Markdown
+			d.Sections = e.Sections
+		}
 	}
 	return out, names, nil
+}
+
+// GetDocumentStrict is GetDocument for rebuilds: it reports a body pack read
+// failure or a missing body entry instead of returning the document with an
+// empty body.
+func (s *Store) GetDocumentStrict(id string) (domain.Document, bool, error) {
+	s.mu.RLock()
+	d, ok := s.docs[id]
+	if !ok {
+		s.mu.RUnlock()
+		return domain.Document{}, false, nil
+	}
+	root := s.root
+	ref, hasRef := s.bodyIndex[id]
+	bodyStart := s.bodyStart
+	bodyOffsets := s.bodyOffsets
+	s.mu.RUnlock()
+	if root == "" || !hasRef || d.Body != "" || len(bodyOffsets) < 2 {
+		return d, true, nil
+	}
+	entries, err := readBodyPackBlock(filepath.Join(root, "documents_bodies.pack"), bodyStart, bodyOffsets, ref.blockIdx)
+	if err != nil {
+		return domain.Document{}, true, err
+	}
+	for _, e := range entries {
+		if e.ID == id {
+			d.Body = e.Body
+			d.Markdown = e.Markdown
+			d.Sections = e.Sections
+			return d, true, nil
+		}
+	}
+	return domain.Document{}, true, domain.NewError(domain.ErrKindStorage, "body pack is missing document "+id)
 }
 
 // GetDocument fetches a document by ID without ACL filtering (callers enforce ACL).

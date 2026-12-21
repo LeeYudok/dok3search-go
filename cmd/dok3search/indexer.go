@@ -575,21 +575,33 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 	rescanned := make(map[string]bool, len(sources))
 	scannedIDs := make(map[string]bool)
 	nextCache := make(map[string]map[string]cachedFileEntry, len(sources))
+	nextCursor := make(map[string]connectors.CursorValue)
+	dropIDs := make(map[string]bool)
 	syncedAt := make(map[string]uint64, len(sources))
 	anyChanged := mode == domain.IndexJobFull || a.svc.Index().DocCount() == 0
 
 	for _, src := range sources {
 		syncedAt[src.SourceID] = uint64(time.Now().UnixMilli())
 		if src.Kind == domain.SourceSqlite || src.Kind == domain.SourcePostgres || src.Kind == domain.SourceMysql {
-			dbDocs, dbErr := a.syncRelationalSource(src)
+			full := mode == domain.IndexJobFull
+			res, dbErr := a.syncRelationalSource(src, full)
 			if dbErr != nil {
 				return fail(dbErr)
 			}
-			allDocs = append(allDocs, dbDocs...)
-			rescanned[src.SourceID] = true
-			if len(dbDocs) > 0 {
+			allDocs = append(allDocs, res.docs...)
+			// A full collection replaces the source; an incremental one only
+			// upserts changed rows and drops tombstoned IDs, so the source's
+			// other documents are carried over.
+			if full {
+				rescanned[src.SourceID] = true
+			}
+			for _, id := range res.deleted {
+				dropIDs[id] = true
+			}
+			if len(res.docs) > 0 || len(res.deleted) > 0 {
 				anyChanged = true
 			}
+			nextCursor[src.SourceID] = res.cursor
 			continue
 		}
 
@@ -597,7 +609,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		prevCache := a.scanCache[src.SourceID]
 		a.mu.Unlock()
 
-		sr, err := scanDirectory(src.SourceID, src.Label, src.Path, src.DefaultCategory, src.DefaultTag, a.reg, extensionSet(src.ExtraExtensions), prevCache, mode == domain.IndexJobFull, a.llm, a.svc.Store().GetDocument, a.svc.Store().PutOriginal)
+		sr, err := scanDirectory(src.SourceID, src.Label, src.Path, src.DefaultCategory, src.DefaultTag, a.reg, extensionSet(src.ExtraExtensions), prevCache, mode == domain.IndexJobFull, a.llm, a.cachedDocument, a.svc.Store().PutOriginal)
 		if err != nil {
 			return fail(err)
 		}
@@ -622,7 +634,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 	// keep reports whether a stored document survives into the next generation
 	// without being re-read.
 	keep := func(d domain.Document) bool {
-		if scannedIDs[d.ID] {
+		if scannedIDs[d.ID] || dropIDs[d.ID] {
 			return false
 		}
 		if strings.HasPrefix(d.SourceURI, "api://") {
@@ -659,15 +671,14 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 			if c, ok := nextCache[id]; ok {
 				a.scanCache[id] = c
 			}
-		}
-		if counts != nil {
-			for id, s := range a.sources {
-				s.DocumentCount = counts[id]
-				a.sources[id] = s
+			if c, ok := nextCursor[id]; ok && c.HasCursor {
+				a.cursors[id] = c
 			}
 		}
+		a.setDocumentCountsLocked(counts)
 		a.persistSourcesLocked()
 		a.persistScanCacheLocked()
+		a.persistCursorsLocked()
 	}
 
 	if !anyChanged {
@@ -694,15 +705,23 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		allFilenames[id] = name
 	}
 
-	if _, err := store.ReplaceAllBatch(allDocs, allOriginals, allFilenames); err != nil {
-		return fail(err)
-	}
-
 	if a.mgr != nil {
-		gen, err := a.mgr.RebuildAndActivateDocs(allDocs)
+		// Build and save the generation first, then replace the store, then
+		// activate: a failed build or store write leaves both the store and
+		// the served generation as they were. ReplaceAllBatch bumps the
+		// store sequence by one.
+		prep, err := a.mgr.PrepareGeneration(allDocs, store.CurrentSequence()+1)
 		if err != nil {
-			// The store already holds the new documents; the next job
-			// rebuilds from it (unregistered sources are dropped then).
+			return fail(err)
+		}
+		if _, err := store.ReplaceAllBatch(allDocs, allOriginals, allFilenames); err != nil {
+			a.mgr.Discard(prep)
+			return fail(err)
+		}
+		gen, err := a.mgr.Activate(prep)
+		if err != nil {
+			// Only the state file write can fail here: the store already
+			// holds the new documents and the next rebuild serves them.
 			return fail(err)
 		}
 		g := gen.GenerationID
@@ -710,6 +729,9 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		rec.ActiveEpoch = gen.Epoch
 		rec.Rebuilt = true
 	} else {
+		if _, err := store.ReplaceAllBatch(allDocs, allOriginals, allFilenames); err != nil {
+			return fail(err)
+		}
 		idx := a.svc.Index()
 		live := make(map[string]bool, len(allDocs))
 		for _, d := range allDocs {
@@ -736,11 +758,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		rec.Rebuilt = true
 	}
 
-	counts := make(map[string]int)
-	for _, d := range allDocs {
-		counts[d.SourceID]++
-	}
-	commit(counts)
+	commit(nil)
 
 	nowMs := uint64(time.Now().UnixMilli())
 	rec.IndexedDocuments = len(allDocs)
@@ -748,6 +766,33 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 	rec.FinishedAtMs = &nowMs
 	a.appendJob(rec)
 	return rec, nil
+}
+
+// cachedDocument loads a scan-cache hit for an incremental rescan. A body
+// that cannot be read makes the scanner re-parse the file instead of carrying
+// an empty body forward.
+func (a *adminRuntime) cachedDocument(id string) (domain.Document, bool) {
+	d, ok, err := a.svc.Store().GetDocumentStrict(id)
+	if err != nil || !ok {
+		return domain.Document{}, false
+	}
+	return d, true
+}
+
+// setDocumentCountsLocked sets every source's document_count from the store
+// (API documents with a source's ID count toward it). counts may be passed
+// when already known. Caller holds a.mu.
+func (a *adminRuntime) setDocumentCountsLocked(counts map[string]int) {
+	if counts == nil {
+		counts = make(map[string]int)
+		for _, d := range a.svc.Store().ListDocumentMetas() {
+			counts[d.SourceID]++
+		}
+	}
+	for id, s := range a.sources {
+		s.DocumentCount = counts[id]
+		a.sources[id] = s
+	}
 }
 
 // extensionSet turns a source's extra_extensions into a lookup set.
@@ -762,9 +807,9 @@ func extensionSet(exts []string) map[string]bool {
 	return out
 }
 
-func (a *adminRuntime) syncRelationalSource(src domain.RegisteredSource) ([]domain.Document, error) {
+func (a *adminRuntime) syncRelationalSource(src domain.RegisteredSource, full bool) (relationalResult, error) {
 	if src.Relational == nil {
-		return nil, domain.NewError(domain.ErrKindInvalidInput, "relational options required for DB source")
+		return relationalResult{}, domain.NewError(domain.ErrKindInvalidInput, "relational options required for DB source")
 	}
 	var reader connectors.DbRowReader
 	var dialect connectors.Dialect
@@ -778,17 +823,17 @@ func (a *adminRuntime) syncRelationalSource(src domain.RegisteredSource) ([]doma
 		dsn := os.Getenv(src.Relational.DsnEnv)
 		reader, err = connectors.NewPostgresRowReader(dsn)
 		if err != nil {
-			return nil, err
+			return relationalResult{}, err
 		}
 	case domain.SourceMysql:
 		dialect = connectors.DialectMySQL
 		dsn := os.Getenv(src.Relational.DsnEnv)
 		reader, err = connectors.NewMySQLRowReader(dsn)
 		if err != nil {
-			return nil, err
+			return relationalResult{}, err
 		}
 	default:
-		return nil, domain.NewError(domain.ErrKindInvalidInput, "unsupported DB source kind")
+		return relationalResult{}, domain.NewError(domain.ErrKindInvalidInput, "unsupported DB source kind")
 	}
 
 	adp, err := connectors.NewRelationalSourceAdapter(connectors.RelationalSourceConfig{
@@ -813,26 +858,55 @@ func (a *adminRuntime) syncRelationalSource(src domain.RegisteredSource) ([]doma
 		BatchLimit:      src.Relational.BatchLimit,
 	}, reader)
 	if err != nil {
-		return nil, err
+		return relationalResult{}, err
 	}
-	a.mu.Lock()
-	cur := a.cursors[src.SourceID]
-	a.mu.Unlock()
+	// A full job starts from no cursor; an incremental one resumes. Collect
+	// every batch the adapter reports (HasMore) and stop if the cursor stops
+	// advancing. The new cursor is committed by the caller after the job.
 	var curPtr *connectors.CursorValue
-	if cur.HasCursor {
-		curPtr = &cur
-	}
-	batch, err := adp.Collect(curPtr)
-	if err != nil {
-		return nil, err
-	}
-	if batch.NextCursor.HasCursor {
+	if !full {
 		a.mu.Lock()
-		a.cursors[src.SourceID] = batch.NextCursor
-		a.persistCursorsLocked()
+		cur := a.cursors[src.SourceID]
 		a.mu.Unlock()
+		if cur.HasCursor {
+			curPtr = &cur
+		}
 	}
-	return batch.Documents, nil
+	var docs []domain.Document
+	var deleted []string
+	var next connectors.CursorValue
+	if curPtr != nil {
+		next = *curPtr
+	}
+	for range maxRelationalBatches {
+		batch, err := adp.Collect(curPtr)
+		if err != nil {
+			return relationalResult{}, err
+		}
+		docs = append(docs, batch.Documents...)
+		deleted = append(deleted, batch.DeletedIDs...)
+		advanced := batch.NextCursor.HasCursor && (curPtr == nil || batch.NextCursor != *curPtr)
+		if batch.NextCursor.HasCursor {
+			next = batch.NextCursor
+		}
+		if !batch.HasMore || !advanced {
+			break
+		}
+		c := batch.NextCursor
+		curPtr = &c
+	}
+	return relationalResult{docs: docs, deleted: deleted, cursor: next}, nil
+}
+
+// maxRelationalBatches bounds one job's DB collection loop.
+const maxRelationalBatches = 100_000
+
+// relationalResult is one DB source collection: changed rows, deleted IDs
+// (tombstones) and the cursor to commit when the job succeeds.
+type relationalResult struct {
+	docs    []domain.Document
+	deleted []string
+	cursor  connectors.CursorValue
 }
 
 func (a *adminRuntime) appendJob(rec domain.IndexJobRecord) {
@@ -1038,22 +1112,40 @@ func (a *adminRuntime) DeleteSource(id string) error {
 		return domain.NewError(domain.ErrKindInvalidInput, "cannot delete env-managed local-markdown source")
 	}
 	a.mu.Lock()
-	if _, exists := a.sources[id]; !exists {
+	src, exists := a.sources[id]
+	if !exists {
 		a.mu.Unlock()
 		return domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("source %q not found", id))
 	}
+	cursor, hasCursor := a.cursors[id]
+	cache, hasCache := a.scanCache[id]
 	delete(a.sources, id)
 	delete(a.cursors, id)
 	delete(a.scanCache, id)
+	a.mu.Unlock()
+
+	// Drop the source's documents now, like dok3search-rs. No source is
+	// rescanned: the rebuild carries every other document over. The registry
+	// change is persisted only after the rebuild; a failed rebuild restores
+	// the entry so the delete can be retried.
+	if _, err := a.syncSourcesLocked("source_deleted", domain.IndexJobIncremental, &id, func(domain.RegisteredSource) bool { return false }); err != nil {
+		a.mu.Lock()
+		a.sources[id] = src
+		if hasCursor {
+			a.cursors[id] = cursor
+		}
+		if hasCache {
+			a.scanCache[id] = cache
+		}
+		a.mu.Unlock()
+		return err
+	}
+	a.mu.Lock()
 	a.persistSourcesLocked()
 	a.persistCursorsLocked()
 	a.persistScanCacheLocked()
 	a.mu.Unlock()
-
-	// Drop the source's documents now, like dok3search-rs. No source is
-	// rescanned: the rebuild carries every other document over.
-	_, err := a.syncSourcesLocked("source_deleted", domain.IndexJobIncremental, &id, func(domain.RegisteredSource) bool { return false })
-	return err
+	return nil
 }
 
 func (a *adminRuntime) UpdateClassification(id string, req domain.UpdateClassificationRequest) (domain.DocumentClassification, error) {
@@ -1142,6 +1234,10 @@ func (a *adminRuntime) UpsertDocument(id string, req domain.UpsertDocumentReques
 		a.svc.Index().UpsertDocument(doc)
 		a.svc.Index().Commit(nil)
 	}
+	a.mu.Lock()
+	a.setDocumentCountsLocked(nil)
+	a.persistSourcesLocked()
+	a.mu.Unlock()
 	stored, _ := a.svc.Store().GetDocument(id)
 	return stored, nil
 }
@@ -1163,5 +1259,9 @@ func (a *adminRuntime) DeleteDocument(id string) (bool, error) {
 		a.svc.Index().DeleteDocument(id)
 		a.svc.Index().Commit(nil)
 	}
+	a.mu.Lock()
+	a.setDocumentCountsLocked(nil)
+	a.persistSourcesLocked()
+	a.mu.Unlock()
 	return true, nil
 }

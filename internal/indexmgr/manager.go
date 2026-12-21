@@ -112,22 +112,60 @@ func (m *Manager) RebuildAndActivate() (GenerationRecord, error) {
 
 // RebuildAndActivateDocs builds a new Blue-Green generation from the provided document slice without re-reading bodies from disk.
 func (m *Manager) RebuildAndActivateDocs(docs []domain.Document) (GenerationRecord, error) {
+	prep, err := m.PrepareGeneration(docs, m.store.CurrentSequence())
+	if err != nil {
+		return GenerationRecord{}, err
+	}
+	return m.Activate(prep)
+}
+
+// PreparedGeneration is a built and saved generation that is not active yet.
+type PreparedGeneration struct {
+	snap  *index.Snapshot
+	dir   string
+	id    string
+	epoch uint64
+	seq   uint64
+}
+
+// PrepareGeneration builds docs into a new generation directory without
+// activating it, so a caller can replace the document store in between and
+// still back out (Discard) when that fails. seq is the store sequence the
+// generation will represent once activated.
+func (m *Manager) PrepareGeneration(docs []domain.Document, seq uint64) (*PreparedGeneration, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	nextEpoch := m.state.ActiveEpoch + 1
+	m.mu.Unlock()
 	genID := fmt.Sprintf("gen-%06d-%d", nextEpoch, time.Now().UnixMilli())
-	seq := m.store.CurrentSequence()
-
 	snap := index.BuildSnapshot(genID, nextEpoch, seq, m.engine, docs)
 	genDir := filepath.Join(m.root, genID)
 	if err := snap.SaveToDir(genDir); err != nil {
 		_ = os.RemoveAll(genDir)
-		return GenerationRecord{}, err
+		return nil, err
 	}
 	// Serve from the saved file's mmap instead of the heap-built copy; on
 	// failure the heap copy simply stays in use.
 	_ = snap.UseSavedSegment(genDir)
+	return &PreparedGeneration{snap: snap, dir: genDir, id: genID, epoch: nextEpoch, seq: seq}, nil
+}
+
+// Discard removes a prepared generation that will not be activated.
+func (m *Manager) Discard(p *PreparedGeneration) {
+	if p == nil {
+		return
+	}
+	p.snap.Close()
+	_ = os.RemoveAll(p.dir)
+}
+
+// Activate makes a prepared generation the active one.
+func (m *Manager) Activate(p *PreparedGeneration) (GenerationRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p.epoch != m.state.ActiveEpoch+1 {
+		m.Discard(p)
+		return GenerationRecord{}, fmt.Errorf("generation %s is stale (active epoch moved to %d)", p.id, m.state.ActiveEpoch)
+	}
 
 	now := time.Now().Unix()
 	if prev := m.state.ActiveGeneration; prev != "" {
@@ -138,21 +176,21 @@ func (m *Manager) RebuildAndActivateDocs(docs []domain.Document) (GenerationReco
 		}
 	}
 	rec := GenerationRecord{
-		GenerationID:    genID,
-		Epoch:           nextEpoch,
-		Sequence:        seq,
+		GenerationID:    p.id,
+		Epoch:           p.epoch,
+		Sequence:        p.seq,
 		SchemaVersion:   index.SchemaVersion,
 		AnalyzerVersion: m.engine.Version(),
 		CreatedAtUnix:   now,
 	}
-	m.state.ActiveGeneration = genID
-	m.state.ActiveEpoch = nextEpoch
-	m.state.Generations[genID] = rec
+	m.state.ActiveGeneration = p.id
+	m.state.ActiveEpoch = p.epoch
+	m.state.Generations[p.id] = rec
 
 	if err := m.saveStateLocked(); err != nil {
 		return GenerationRecord{}, err
 	}
-	m.idx.SwapSnapshot(snap)
+	m.idx.SwapSnapshot(p.snap)
 	m.gcRetiredLocked(2)
 	debug.FreeOSMemory()
 	return rec, nil

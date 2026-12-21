@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -216,5 +217,85 @@ func TestAPIDocumentsSurviveReindex(t *testing.T) {
 	}
 	if svc.Index().DocCount() != 26 {
 		t.Fatalf("index serves %d docs, want 26", svc.Index().DocCount())
+	}
+}
+
+// TestRelationalIncrementalKeepsExistingRows: an incremental DB sync only
+// returns rows past the cursor; the source's earlier rows must stay, and a
+// small batch limit must still collect every row.
+func TestRelationalIncrementalKeepsExistingRows(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 not installed")
+	}
+	db := filepath.Join(t.TempDir(), "kb.db")
+	sql := func(q string) {
+		t.Helper()
+		if out, err := exec.Command("sqlite3", db, q).CombinedOutput(); err != nil {
+			t.Fatalf("sqlite3 %q: %v %s", q, err, out)
+		}
+	}
+	sql("CREATE TABLE kb(id INTEGER PRIMARY KEY, title TEXT, body TEXT);")
+	for i := 1; i <= 5; i++ {
+		sql(fmt.Sprintf("INSERT INTO kb VALUES(%d,'t%d','row body %d');", i, i, i))
+	}
+	rt, svc := openRuntime(t, t.TempDir())
+	src, err := rt.CreateSource(domain.CreateSourceRequest{SourceID: "kb", Kind: domain.SourceSqlite, Path: db,
+		Relational: &domain.RelationalSourceOptions{SelectQuery: "SELECT id, title, body FROM kb", IDColumn: "id",
+			TitleColumn: "title", BodyColumn: "body", CursorMode: "integer_pk", CursorColumn: "id", BatchLimit: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.DocumentCount != 5 {
+		t.Fatalf("register collected %d rows, want 5 (batch limit 2 must page)", src.DocumentCount)
+	}
+	if _, err := rt.SyncAll("periodic", domain.IndexJobIncremental); err != nil {
+		t.Fatal(err)
+	}
+	if got := sourceCounts(svc)["kb"]; got != 5 {
+		t.Fatalf("unchanged incremental sync left %d rows, want 5", got)
+	}
+	sql("INSERT INTO kb VALUES(6,'t6','row body 6');")
+	if _, err := rt.SyncAll("periodic", domain.IndexJobIncremental); err != nil {
+		t.Fatal(err)
+	}
+	if got := sourceCounts(svc)["kb"]; got != 6 {
+		t.Fatalf("incremental sync with one new row left %d rows, want 6", got)
+	}
+	if _, err := rt.SyncAll("manual", domain.IndexJobFull); err != nil {
+		t.Fatal(err)
+	}
+	if got := sourceCounts(svc)["kb"]; got != 6 || svc.Index().DocCount() != 6 {
+		t.Fatalf("full sync: store %d index %d, want 6", got, svc.Index().DocCount())
+	}
+}
+
+// TestDocumentCountFollowsAPIWrites: document_count includes API documents
+// that carry a source's ID and follows their writes.
+func TestDocumentCountFollowsAPIWrites(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"web/a.jsp": "<% a %>"})
+	rt, _ := openRuntime(t, t.TempDir())
+	if _, err := rt.CreateSource(domain.CreateSourceRequest{SourceID: "pt", Path: dir}); err != nil {
+		t.Fatal(err)
+	}
+	count := func() int {
+		for _, s := range rt.ListSources() {
+			if s.SourceID == "pt" {
+				return s.DocumentCount
+			}
+		}
+		return -1
+	}
+	if _, err := rt.UpsertDocument("note", domain.UpsertDocumentRequest{Title: "n", Body: "b", SourceID: "pt"}); err != nil {
+		t.Fatal(err)
+	}
+	if count() != 2 {
+		t.Fatalf("after API upsert document_count = %d, want 2", count())
+	}
+	if _, err := rt.DeleteDocument("note"); err != nil {
+		t.Fatal(err)
+	}
+	if count() != 1 {
+		t.Fatalf("after API delete document_count = %d, want 1", count())
 	}
 }
