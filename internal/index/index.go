@@ -98,7 +98,9 @@ type Snapshot struct {
 	Docs            []StoredDoc
 	DocByID         map[string]uint32
 	DocsByScope     map[string][]uint32
-	DocsByPathExact map[string][]uint32
+	DocsByPathExact map[string][]uint32 // exact relative path → docs
+	DocsByName      map[string][]uint32 // file name (last path segment) → docs
+	DocsBySvcID     map[string][]uint32 // domain.SvcIDOf(file name) → docs
 	AvgFieldLen     [fieldCount]float64
 	allPublic       bool
 	segData         []byte
@@ -653,7 +655,7 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 	// Build Snapshot directly over seg without re-decompressing metaSection.
 	docByID := make(map[string]uint32, n)
 	docsByScope := make(map[string][]uint32)
-	docsByPathExact := make(map[string][]uint32)
+	lookup := newFileLookup()
 	allPublic := true
 	for i := range n {
 		d := &storedDocs[i]
@@ -664,13 +666,7 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 			allPublic = false
 		}
 		docsByScope[scopeKey] = append(docsByScope[scopeKey], docID)
-		if d.PathExact != "" {
-			docsByPathExact[d.PathExact] = append(docsByPathExact[d.PathExact], docID)
-			base := filepath.Base(d.PathExact)
-			if base != "" && base != d.PathExact {
-				docsByPathExact[base] = append(docsByPathExact[base], docID)
-			}
-		}
+		lookup.add(d.PathExact, docID)
 	}
 
 	poolCap := runtime.NumCPU() * 2
@@ -691,7 +687,9 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 		Docs:            storedDocs,
 		DocByID:         docByID,
 		DocsByScope:     docsByScope,
-		DocsByPathExact: docsByPathExact,
+		DocsByPathExact: lookup.byPath,
+		DocsByName:      lookup.byName,
+		DocsBySvcID:     lookup.bySvcID,
 		AvgFieldLen:     avgFieldLen,
 		allPublic:       allPublic,
 		segData:         seg,
@@ -779,4 +777,34 @@ func cloneStrings(in []string) []string {
 	out := make([]string, len(in))
 	copy(out, in)
 	return out
+}
+
+// fileLookup holds the exact-match keys served by POST /api/v1/files.
+type fileLookup struct {
+	byPath  map[string][]uint32
+	byName  map[string][]uint32
+	bySvcID map[string][]uint32
+}
+
+func newFileLookup() fileLookup {
+	return fileLookup{
+		byPath:  make(map[string][]uint32),
+		byName:  make(map[string][]uint32),
+		bySvcID: make(map[string][]uint32),
+	}
+}
+
+func (l fileLookup) add(path string, docID uint32) {
+	if path == "" {
+		return
+	}
+	l.byPath[path] = append(l.byPath[path], docID)
+	name := domain.FileNameOf(path)
+	if name == "" {
+		return
+	}
+	l.byName[name] = append(l.byName[name], docID)
+	if svcid := domain.SvcIDOf(name); svcid != "" {
+		l.bySvcID[svcid] = append(l.bySvcID[svcid], docID)
+	}
 }

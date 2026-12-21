@@ -391,6 +391,11 @@ func (s *server) handleLookupFiles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	req = req.Normalized()
+	if err := req.Validate(); err != nil {
+		writeError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, s.cfg.Search.LookupFiles(p, req))
 }
 

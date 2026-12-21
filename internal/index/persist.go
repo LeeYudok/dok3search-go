@@ -195,7 +195,7 @@ func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, veri
 	n := len(docs)
 	docByID := make(map[string]uint32, n)
 	docsByScope := make(map[string][]uint32)
-	docsByPathExact := make(map[string][]uint32)
+	lookup := newFileLookup()
 	allPublic := true
 	for i := range n {
 		d := &docs[i]
@@ -206,13 +206,7 @@ func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, veri
 			allPublic = false
 		}
 		docsByScope[scopeKey] = append(docsByScope[scopeKey], docID)
-		if d.PathExact != "" {
-			docsByPathExact[d.PathExact] = append(docsByPathExact[d.PathExact], docID)
-			base := filepath.Base(d.PathExact)
-			if base != "" && base != d.PathExact {
-				docsByPathExact[base] = append(docsByPathExact[base], docID)
-			}
-		}
+		lookup.add(d.PathExact, docID)
 	}
 
 	poolCap := runtime.NumCPU() * 2
@@ -233,7 +227,9 @@ func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, veri
 		Docs:            docs,
 		DocByID:         docByID,
 		DocsByScope:     docsByScope,
-		DocsByPathExact: docsByPathExact,
+		DocsByPathExact: lookup.byPath,
+		DocsByName:      lookup.byName,
+		DocsBySvcID:     lookup.bySvcID,
 		AvgFieldLen:     avgFieldLen,
 		allPublic:       allPublic,
 		segData:         raw,

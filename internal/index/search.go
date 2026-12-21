@@ -2,7 +2,6 @@ package index
 
 import (
 	"math"
-	"path/filepath"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -735,38 +734,29 @@ func (idx *Index) LookupFiles(principal domain.Principal, req domain.FileBatchRe
 }
 
 // LookupFiles performs exact path/svcid/name batch lookup on this Snapshot.
+//
+// Every key is answered from the exact-match maps built with the snapshot, so
+// the result does not depend on corpus size. paths match the normalized
+// relative path only (a bare file name is not a path), svcids match
+// domain.SvcIDOf of the file name, and names match the file name. A key is
+// unmatched when no visible document (ACL + source filter) carries it.
 func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchRequest) domain.FileBatchResult {
+	req = req.Normalized()
 	res := domain.FileBatchResult{
 		Files:     []domain.FileBatchItem{},
 		Unmatched: []string{},
 	}
-	sourceFilter := strings.TrimSpace(req.SourceID)
+	sourceFilter := req.SourceID
 	if sourceFilter == "" {
-		sourceFilter = strings.TrimSpace(req.Source)
+		sourceFilter = req.Source
 	}
-	includeBody := req.IncludeBody()
-
-	keys := make([]string, 0, len(req.Paths)+len(req.SvcIDs)+len(req.Names))
-	keys = append(keys, req.Paths...)
-	keys = append(keys, req.SvcIDs...)
-	keys = append(keys, req.Names...)
-	if len(keys) > domain.MaxFileBatchPaths {
-		keys = keys[:domain.MaxFileBatchPaths]
-	}
+	includeBody := req.WantsBody()
+	maxFiles := req.MaxFiles()
 
 	seenDoc := make(map[uint32]bool)
-	for _, rawKey := range keys {
-		normKey := normalizePath(strings.TrimSpace(rawKey))
-		if normKey == "" {
-			continue
-		}
-		docIDs := s.DocsByPathExact[normKey]
-		if len(docIDs) == 0 {
-			base := filepath.Base(normKey)
-			docIDs = s.DocsByPathExact[base]
-		}
+	lookup := func(index map[string][]uint32, key string) bool {
 		matched := false
-		for _, docID := range docIDs {
+		for _, docID := range index[key] {
 			doc := &s.Docs[docID]
 			if !principal.Allows(doc.AclScope) {
 				continue
@@ -775,14 +765,18 @@ func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchR
 				continue
 			}
 			matched = true
-			if seenDoc[docID] {
+			if seenDoc[docID] || len(res.Files) >= maxFiles {
 				continue
 			}
 			seenDoc[docID] = true
+			name := domain.FileNameOf(doc.PathExact)
 			item := domain.FileBatchItem{
 				DocumentID: doc.ID,
+				Source:     doc.SourceID,
 				SourceID:   doc.SourceID,
 				Path:       doc.PathExact,
+				Name:       name,
+				SvcID:      domain.SvcIDOf(name),
 				Title:      doc.Title,
 				Language:   doc.Language,
 				AclScope:   doc.AclScope,
@@ -793,8 +787,21 @@ func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchR
 			}
 			res.Files = append(res.Files, item)
 		}
-		if !matched {
-			res.Unmatched = append(res.Unmatched, rawKey)
+		return matched
+	}
+	for _, p := range req.Paths {
+		if !lookup(s.DocsByPathExact, normalizePath(p)) {
+			res.Unmatched = append(res.Unmatched, p)
+		}
+	}
+	for _, id := range req.SvcIDs {
+		if !lookup(s.DocsBySvcID, id) {
+			res.Unmatched = append(res.Unmatched, id)
+		}
+	}
+	for _, n := range req.Names {
+		if !lookup(s.DocsByName, n) {
+			res.Unmatched = append(res.Unmatched, n)
 		}
 	}
 	return res
