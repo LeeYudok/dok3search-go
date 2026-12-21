@@ -165,6 +165,11 @@ func (a *RelationalSourceAdapter) BuildQuery(cursor *CursorValue) (string, []DbP
 
 	where := ""
 	orderBy := qCol + " ASC"
+	if a.cfg.CursorMode != CursorIntegerPk {
+		// The next batch resumes after (timestamp, id), so every batch,
+		// the first included, must order by both.
+		orderBy = fmt.Sprintf("%s ASC, %s ASC", qCol, qID)
+	}
 	if cursor != nil && cursor.HasCursor {
 		if a.cfg.CursorMode == CursorIntegerPk {
 			params = append(params, DbParam{IsInt: true, IntVal: cursor.IntVal})
@@ -179,7 +184,6 @@ func (a *RelationalSourceAdapter) BuildQuery(cursor *CursorValue) (string, []DbP
 			} else {
 				where = fmt.Sprintf(" WHERE %s > %s", qCol, p1)
 			}
-			orderBy = fmt.Sprintf("%s ASC, %s ASC", qCol, qID)
 		}
 	}
 

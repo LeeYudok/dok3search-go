@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -233,33 +234,135 @@ type SearchRecommendationsResponse struct {
 	Snapshot        SearchSnapshotMeta `json:"snapshot"`
 }
 
-// MaxFileBatchPaths caps POST /api/v1/files path lookups.
+// MaxFileBatchPaths caps the number of selector keys (paths + svcids + names)
+// in one POST /api/v1/files request and the number of returned files.
 const MaxFileBatchPaths = 10_000
 
 // FileBatchRequest is the payload for POST /api/v1/files.
+//
+// The contract follows dok3search-rs: paths match the exact relative path,
+// svcids match the service ID derived from the file name (SvcIDOf), names
+// match the file name. Bodies are returned only when include_body (alias
+// body) is true.
 type FileBatchRequest struct {
-	Source   string   `json:"source,omitempty"`
-	SourceID string   `json:"source_id,omitempty"`
-	Paths    []string `json:"paths,omitempty"`
-	SvcIDs   []string `json:"svcids,omitempty"`
-	Names    []string `json:"names,omitempty"`
-	Body     *bool    `json:"body,omitempty"`
+	Source      string   `json:"source,omitempty"`
+	SourceID    string   `json:"source_id,omitempty"`
+	Paths       []string `json:"paths,omitempty"`
+	SvcIDs      []string `json:"svcids,omitempty"`
+	Names       []string `json:"names,omitempty"`
+	IncludeBody *bool    `json:"include_body,omitempty"`
+	Body        *bool    `json:"body,omitempty"`
+	Limit       *int     `json:"limit,omitempty"`
 }
 
-// IncludeBody returns whether bodies should be returned (defaults to true).
-func (r FileBatchRequest) IncludeBody() bool {
-	return r.Body == nil || *r.Body
+// WantsBody reports whether bodies should be returned. include_body wins over
+// its alias body; both default to false.
+func (r FileBatchRequest) WantsBody() bool {
+	if r.IncludeBody != nil {
+		return *r.IncludeBody
+	}
+	return r.Body != nil && *r.Body
+}
+
+// Normalized trims selector keys, drops empty ones and caps limit.
+func (r FileBatchRequest) Normalized() FileBatchRequest {
+	trim := func(in []string) []string {
+		out := make([]string, 0, len(in))
+		for _, v := range in {
+			if v = strings.TrimSpace(v); v != "" {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
+	r.Source = strings.TrimSpace(r.Source)
+	r.SourceID = strings.TrimSpace(r.SourceID)
+	r.Paths = trim(r.Paths)
+	r.SvcIDs = trim(r.SvcIDs)
+	r.Names = trim(r.Names)
+	return r
+}
+
+// MaxFiles returns the effective cap on returned files: MaxFileBatchPaths
+// when limit is absent, otherwise limit capped at MaxFileBatchPaths. An
+// explicit 0 returns no files (every key unmatched), like dok3search-rs.
+func (r FileBatchRequest) MaxFiles() int {
+	if r.Limit == nil || *r.Limit > MaxFileBatchPaths {
+		return MaxFileBatchPaths
+	}
+	return max(*r.Limit, 0)
+}
+
+// Validate rejects a negative limit and requests with more selector keys
+// than MaxFileBatchPaths.
+func (r FileBatchRequest) Validate() error {
+	if r.Limit != nil && *r.Limit < 0 {
+		return NewError(ErrKindInvalidInput, "limit must not be negative")
+	}
+	if n := len(r.Paths) + len(r.SvcIDs) + len(r.Names); n > MaxFileBatchPaths {
+		return NewError(ErrKindInvalidInput, fmt.Sprintf("too many lookup keys: %d (max %d)", n, MaxFileBatchPaths))
+	}
+	return nil
 }
 
 // FileBatchItem is a single matched file in POST /api/v1/files.
 type FileBatchItem struct {
 	DocumentID string   `json:"document_id"`
+	Source     string   `json:"source"`
 	SourceID   string   `json:"source_id"`
 	Path       string   `json:"path"`
+	Name       string   `json:"name"`
+	SvcID      string   `json:"svcid,omitempty"`
 	Title      string   `json:"title"`
 	Language   string   `json:"language"`
 	AclScope   AclScope `json:"acl_scope"`
 	Body       *string  `json:"body,omitempty"`
+}
+
+// FileNameOf returns the last slash-separated segment of a relative path.
+func FileNameOf(path string) string {
+	if i := strings.LastIndexByte(path, '/'); i >= 0 {
+		return path[i+1:]
+	}
+	return path
+}
+
+// SvcIDOf derives a screen/service ID from a file name with the same rule as
+// dok3search-rs svcid_of: drop one known extension, the WSVC./IMO./SVC./MSG.
+// prefixes and one _meta/_view/_task/_act/_biz/_ctl/_mock suffix, then keep
+// the stem only when it looks like an upper-case ID with at least one '_'.
+// It returns "" when the name carries no service ID.
+func SvcIDOf(name string) string {
+	stem := name
+	for _, ext := range []string{".js", ".jsp", ".xml", ".md", ".html", ".json"} {
+		if s, ok := strings.CutSuffix(stem, ext); ok {
+			stem = s
+			break
+		}
+	}
+	for _, prefix := range []string{"WSVC.", "IMO.", "SVC.", "MSG."} {
+		stem = strings.TrimPrefix(stem, prefix)
+	}
+	for _, suffix := range []string{"_meta", "_view", "_task", "_act", "_biz", "_ctl", "_mock"} {
+		if s, ok := strings.CutSuffix(stem, suffix); ok {
+			stem = s
+			break
+		}
+	}
+	if !strings.Contains(stem, "_") {
+		return ""
+	}
+	first := stem[0]
+	if !(first >= 'A' && first <= 'Z') && !(first >= '0' && first <= '9') {
+		return ""
+	}
+	for i := 0; i < len(stem); i++ {
+		c := stem[i]
+		if !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '_' {
+			return ""
+		}
+	}
+	return stem
 }
 
 // FileBatchResult is returned by POST /api/v1/files.

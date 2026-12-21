@@ -18,6 +18,15 @@ var DefaultDocumentExtensions = map[string]bool{
 	"py": true, "txt": true, "log": true,
 }
 
+// PlainTextExtensions are parsed as plain text (the list matches
+// dok3search-rs PlainTextParser). txt and log are also in
+// DefaultDocumentExtensions and scanned by default; the others (json, yaml,
+// yml, toml, xml, csv) are scanned only when a local directory source opts in
+// through extra_extensions.
+var PlainTextExtensions = map[string]bool{
+	"txt": true, "log": true, "json": true, "yaml": true, "yml": true, "toml": true, "xml": true, "csv": true,
+}
+
 // Registry dispatches file parsing based on normalized extension.
 type Registry struct{}
 
@@ -30,6 +39,13 @@ func NewRegistry() *Registry {
 func (r *Registry) SupportsExtension(ext string) bool {
 	clean := strings.ToLower(strings.TrimPrefix(ext, "."))
 	return DefaultDocumentExtensions[clean]
+}
+
+// CanParse reports whether a parser exists for ext, including opt-in
+// extensions outside DefaultDocumentExtensions.
+func (r *Registry) CanParse(ext string) bool {
+	clean := strings.ToLower(strings.TrimPrefix(ext, "."))
+	return DefaultDocumentExtensions[clean] || PlainTextExtensions[clean]
 }
 
 // Parse parses raw bytes according to filename's extension.
@@ -70,7 +86,7 @@ func (r *Registry) parseByExtension(filename string, raw []byte) (domain.ParsedD
 		return ParseHWPX(filename, raw)
 	case "rs", "java", "go", "sql", "jsp", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "py":
 		return ParseCode(filename, raw)
-	case "txt", "log":
+	case "txt", "log", "json", "yaml", "yml", "toml", "xml", "csv":
 		return ParsePlainText(filename, raw)
 	default:
 		return domain.ParsedDocument{}, domain.NewError(domain.ErrKindParse, "unsupported file extension: "+ext)

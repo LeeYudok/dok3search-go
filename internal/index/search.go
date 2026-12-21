@@ -2,7 +2,6 @@ package index
 
 import (
 	"math"
-	"path/filepath"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -414,30 +413,38 @@ func (s *Snapshot) scoreHybridMode(eng *analyzer.Engine, query string, fuzzy boo
 	return out
 }
 
+// maxIdentLen caps an ident query like dok3search-rs (128 bytes).
+const maxIdentLen = 128
+
+// scoreIdentMode matches documents whose body contains the query as a whole
+// identifier token, following dok3search-rs: a token is a maximal run of ASCII
+// letters, digits, '_' and '$', compared case-insensitively. A query that is
+// not a single such token (or longer than 128 bytes) matches nothing. The
+// fieldIdent postings are exact, so no body re-check is needed.
 func (s *Snapshot) scoreIdentMode(query string, allowed []bool) []scoredDoc {
-	target := strings.ToLower(strings.TrimSpace(query))
-	if target == "" {
+	// Validate the raw query before lower-casing: strings.ToLower maps some
+	// non-ASCII letters (Kelvin sign) to ASCII, which rs rejects.
+	raw := strings.TrimSpace(query)
+	if raw == "" || len(raw) > maxIdentLen {
+		return nil
+	}
+	for i := 0; i < len(raw); i++ {
+		if !isIdentByte(raw[i]) {
+			return nil
+		}
+	}
+	target := string(appendLowerASCII(nil, raw))
+	_, postSlice, ok := s.lookupTerm(fieldIdent, target)
+	if !ok {
 		return nil
 	}
 	var out []scoredDoc
-	seen := make(map[uint32]bool)
-	for _, f := range []int{fieldSymbols, fieldBody, fieldTitle} {
-		_, postSlice, ok := s.lookupTerm(f, target)
-		if !ok {
-			continue
+	forEachPosting(postSlice, func(docID, _ uint32) {
+		if allowed != nil && !allowed[docID] {
+			return
 		}
-		forEachPosting(postSlice, func(docID, _ uint32) {
-			if (allowed != nil && !allowed[docID]) || seen[docID] {
-				return
-			}
-			body := s.loadDocBody(docID)
-			secs := s.loadDocSections(docID)
-			if containsExactWord(body, secs, target) {
-				seen[docID] = true
-				out = append(out, scoredDoc{docID: docID, score: fieldWeights[f]})
-			}
-		})
-	}
+		out = append(out, scoredDoc{docID: docID, score: fieldWeights[fieldIdent]})
+	})
 	return out
 }
 
@@ -735,54 +742,56 @@ func (idx *Index) LookupFiles(principal domain.Principal, req domain.FileBatchRe
 }
 
 // LookupFiles performs exact path/svcid/name batch lookup on this Snapshot.
+//
+// Every key is answered from the exact-match maps built with the snapshot, so
+// the result does not depend on corpus size. paths match the normalized
+// relative path only (a bare file name is not a path), svcids match
+// domain.SvcIDOf of the file name, and names match the file name. A key is
+// unmatched when no visible document (ACL + source filter) carries it.
 func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchRequest) domain.FileBatchResult {
+	req = req.Normalized()
 	res := domain.FileBatchResult{
 		Files:     []domain.FileBatchItem{},
 		Unmatched: []string{},
 	}
-	sourceFilter := strings.TrimSpace(req.SourceID)
+	sourceFilter := req.SourceID
 	if sourceFilter == "" {
-		sourceFilter = strings.TrimSpace(req.Source)
+		sourceFilter = req.Source
 	}
-	includeBody := req.IncludeBody()
+	includeBody := req.WantsBody()
+	maxFiles := req.MaxFiles()
 
-	keys := make([]string, 0, len(req.Paths)+len(req.SvcIDs)+len(req.Names))
-	keys = append(keys, req.Paths...)
-	keys = append(keys, req.SvcIDs...)
-	keys = append(keys, req.Names...)
-	if len(keys) > domain.MaxFileBatchPaths {
-		keys = keys[:domain.MaxFileBatchPaths]
-	}
-
+	// A key counts as matched only through a returned document, like rs: once
+	// maxFiles files are returned, further keys stay unmatched.
 	seenDoc := make(map[uint32]bool)
-	for _, rawKey := range keys {
-		normKey := normalizePath(strings.TrimSpace(rawKey))
-		if normKey == "" {
-			continue
-		}
-		docIDs := s.DocsByPathExact[normKey]
-		if len(docIDs) == 0 {
-			base := filepath.Base(normKey)
-			docIDs = s.DocsByPathExact[base]
-		}
+	lookup := func(index map[string][]uint32, key string) bool {
 		matched := false
-		for _, docID := range docIDs {
+		for _, docID := range index[key] {
 			doc := &s.Docs[docID]
 			if !principal.Allows(doc.AclScope) {
 				continue
 			}
-			if sourceFilter != "" && doc.SourceID != sourceFilter && doc.Source != sourceFilter {
+			// source and source_id both filter on the source ID, never the label.
+			if sourceFilter != "" && doc.SourceID != sourceFilter {
+				continue
+			}
+			if seenDoc[docID] {
+				matched = true
+				continue
+			}
+			if len(res.Files) >= maxFiles {
 				continue
 			}
 			matched = true
-			if seenDoc[docID] {
-				continue
-			}
 			seenDoc[docID] = true
+			name := domain.FileNameOf(doc.PathExact)
 			item := domain.FileBatchItem{
 				DocumentID: doc.ID,
+				Source:     doc.SourceID,
 				SourceID:   doc.SourceID,
 				Path:       doc.PathExact,
+				Name:       name,
+				SvcID:      domain.SvcIDOf(name),
 				Title:      doc.Title,
 				Language:   doc.Language,
 				AclScope:   doc.AclScope,
@@ -793,8 +802,21 @@ func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchR
 			}
 			res.Files = append(res.Files, item)
 		}
-		if !matched {
-			res.Unmatched = append(res.Unmatched, rawKey)
+		return matched
+	}
+	for _, p := range req.Paths {
+		if !lookup(s.DocsByPathExact, normalizePath(p)) {
+			res.Unmatched = append(res.Unmatched, p)
+		}
+	}
+	for _, id := range req.SvcIDs {
+		if !lookup(s.DocsBySvcID, id) {
+			res.Unmatched = append(res.Unmatched, id)
+		}
+	}
+	for _, n := range req.Names {
+		if !lookup(s.DocsByName, n) {
+			res.Unmatched = append(res.Unmatched, n)
 		}
 	}
 	return res

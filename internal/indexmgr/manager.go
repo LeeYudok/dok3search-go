@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
@@ -48,6 +49,8 @@ type Manager struct {
 	idx    *index.Index
 	mu     sync.Mutex
 	state  State
+	// prepSeq keeps prepared generation IDs unique within one millisecond.
+	prepSeq atomic.Uint64
 }
 
 // OpenManager opens or initializes a Blue-Green generation manager under root/generations.
@@ -112,47 +115,94 @@ func (m *Manager) RebuildAndActivate() (GenerationRecord, error) {
 
 // RebuildAndActivateDocs builds a new Blue-Green generation from the provided document slice without re-reading bodies from disk.
 func (m *Manager) RebuildAndActivateDocs(docs []domain.Document) (GenerationRecord, error) {
+	prep, err := m.PrepareGeneration(docs, m.store.CurrentSequence())
+	if err != nil {
+		return GenerationRecord{}, err
+	}
+	return m.Activate(prep)
+}
+
+// PreparedGeneration is a built and saved generation that is not active yet.
+type PreparedGeneration struct {
+	snap  *index.Snapshot
+	dir   string
+	id    string
+	epoch uint64
+	seq   uint64
+}
+
+// PrepareGeneration builds docs into a new generation directory without
+// activating it, so a caller can replace the document store in between and
+// still back out (Discard) when that fails. seq is the store sequence the
+// generation will represent once activated.
+func (m *Manager) PrepareGeneration(docs []domain.Document, seq uint64) (*PreparedGeneration, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	nextEpoch := m.state.ActiveEpoch + 1
-	genID := fmt.Sprintf("gen-%06d-%d", nextEpoch, time.Now().UnixMilli())
-	seq := m.store.CurrentSequence()
-
+	m.mu.Unlock()
+	genID := fmt.Sprintf("gen-%06d-%d-%d", nextEpoch, time.Now().UnixMilli(), m.prepSeq.Add(1))
 	snap := index.BuildSnapshot(genID, nextEpoch, seq, m.engine, docs)
 	genDir := filepath.Join(m.root, genID)
 	if err := snap.SaveToDir(genDir); err != nil {
 		_ = os.RemoveAll(genDir)
-		return GenerationRecord{}, err
+		return nil, err
 	}
 	// Serve from the saved file's mmap instead of the heap-built copy; on
 	// failure the heap copy simply stays in use.
 	_ = snap.UseSavedSegment(genDir)
+	return &PreparedGeneration{snap: snap, dir: genDir, id: genID, epoch: nextEpoch, seq: seq}, nil
+}
 
+// Discard removes a prepared generation that will not be activated.
+func (m *Manager) Discard(p *PreparedGeneration) {
+	if p == nil {
+		return
+	}
+	p.snap.Close()
+	_ = os.RemoveAll(p.dir)
+}
+
+// Activate makes a prepared generation the active one.
+func (m *Manager) Activate(p *PreparedGeneration) (GenerationRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p.epoch != m.state.ActiveEpoch+1 {
+		m.Discard(p)
+		return GenerationRecord{}, fmt.Errorf("generation %s is stale (active epoch moved to %d)", p.id, m.state.ActiveEpoch)
+	}
+
+	// Write the next state first and adopt it only once it is on disk, so a
+	// failed write leaves the manager, the state file and the served
+	// snapshot on the previous generation.
 	now := time.Now().Unix()
+	next := State{ActiveGeneration: p.id, ActiveEpoch: p.epoch, Generations: make(map[string]GenerationRecord, len(m.state.Generations)+1)}
+	for id, rec := range m.state.Generations {
+		next.Generations[id] = rec
+	}
 	if prev := m.state.ActiveGeneration; prev != "" {
-		if rec, ok := m.state.Generations[prev]; ok {
+		if rec, ok := next.Generations[prev]; ok {
 			t := now
 			rec.RetiredAtUnix = &t
-			m.state.Generations[prev] = rec
+			next.Generations[prev] = rec
 		}
 	}
 	rec := GenerationRecord{
-		GenerationID:    genID,
-		Epoch:           nextEpoch,
-		Sequence:        seq,
+		GenerationID:    p.id,
+		Epoch:           p.epoch,
+		Sequence:        p.seq,
 		SchemaVersion:   index.SchemaVersion,
 		AnalyzerVersion: m.engine.Version(),
 		CreatedAtUnix:   now,
 	}
-	m.state.ActiveGeneration = genID
-	m.state.ActiveEpoch = nextEpoch
-	m.state.Generations[genID] = rec
+	next.Generations[p.id] = rec
 
+	prevState := m.state
+	m.state = next
 	if err := m.saveStateLocked(); err != nil {
+		m.state = prevState
+		m.Discard(p)
 		return GenerationRecord{}, err
 	}
-	m.idx.SwapSnapshot(snap)
+	m.idx.SwapSnapshot(p.snap)
 	m.gcRetiredLocked(2)
 	debug.FreeOSMemory()
 	return rec, nil
