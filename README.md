@@ -2,6 +2,8 @@
 
 Pure Go, zero-dependency (`CGO_ENABLED=0`, empty `go.mod` `require`) air-gapped document and code search backend compatible with [`dok3search-rs`](https://github.com/LeeYudok/dok3search-rs) REST API and SPA frontend.
 
+**[한국어 매뉴얼](docs/index.md)** · [Quick start](docs/quickstart.md) · [REST API](docs/rest.md) · [MCP / ACP / A2A](docs/agents.md)
+
 ## Why Pure Go + Zero Dependencies?
 
 In air-gapped Windows environments where operators must modify code and rebuild locally using `cmd.exe`:
