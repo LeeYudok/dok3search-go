@@ -1,6 +1,6 @@
 import { parse } from 'yaml'
 import designIndex from './samples/design/index.yaml?raw'
-import manualSource from '../../docs/manual/dok3search-manual.md?raw'
+import manualSource from '../../docs/index.md?raw'
 import {
   categories,
   isReferenceTopic,
@@ -117,12 +117,12 @@ const manualHeading = /^# ([^\r\n]+)\r?\n/.exec(manualSource)
 
 const manualDocument: Document = {
   id: 'dok3search-manual',
-  title: manualHeading?.[1].trim() ?? 'dok3search 제품·운영 매뉴얼',
+  title: manualHeading?.[1].trim() ?? 'dok3search-go 매뉴얼',
   summary:
-    '기동 모드, 환경 변수, HTTP API, MCP 도구, 재색인, 백업과 복구 절차를 정리한 제품·운영 매뉴얼입니다.',
+    '빠른 시작, 검색과 인용, 소스와 색인, 에이전트 연동, 운영과 진단으로 이어지는 dok3search-go 매뉴얼 첫 장입니다.',
   source: 'dok3search 운영 매뉴얼',
   tag: 'dok3search',
-  date: '2026-11-22',
+  date: '2026-12-22',
   category: 'manual',
   body: '',
   markdown: manualSource.replace(/^# [^\r\n]+\r?\n+/, ''),

@@ -14,6 +14,7 @@
 | REST 요청과 권한 | [api](../internal/api/), [auth](../internal/auth/), [search](../internal/search/) | `go test ./internal/api ./internal/auth ./internal/search` |
 | 에이전트 도구 | [protocol.go](../internal/agent/protocol.go), [agent_test.go](../internal/agent/agent_test.go) | `go test ./internal/agent` |
 | 외부 데이터와 분류 | [connectors](../internal/connectors/), [classifier](../internal/classifier/) | `go test ./internal/connectors ./internal/classifier` |
+| 웹 화면 | [frontend](../frontend/) — dok3search-rs 에서 가져온 SPA, REST 계약으로만 서버와 통신 | `npm --prefix frontend ci && npm --prefix frontend run build && npm --prefix frontend test` |
 
 ## 변경 전후에 지킬 조건
 

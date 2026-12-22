@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   server: {
-    fs: { allow: ['.', '../docs/manual'] },
+    fs: { allow: ['.', '../docs'] },
   },
   test: {
     environment: 'jsdom',

@@ -21,6 +21,13 @@ Machine-readable metadata lives in `AGENTS.yaml`. Keep `AGENTS.md` and `AGENTS.y
 - Empty slices in JSON DTOs must serialize as `[]` (never `null`).
 - Windows-safe atomic file replacement: always `Sync()` then `Close()` before `os.Rename()`, with retry on `os.ErrPermission`.
 
+## Frontend (`frontend/`)
+
+- The SPA came from dok3search-rs `f5b89cc` `frontend/` (#31). It talks to the server only through the REST contract, so keep REST changes compatible with it.
+- npm dependencies live only in `frontend/package-lock.json`; they never touch `go.mod`. Use `npm ci` (lock file as-is).
+- The in-browser manual sample reads `docs/index.md` (`frontend/src/local-samples.ts`).
+- Verify with `npm --prefix frontend ci && npm --prefix frontend run build && npm --prefix frontend test` (CI job `frontend`).
+
 ## Verification
 
 Single entrypoint (also used by CI on Ubuntu and Windows):
