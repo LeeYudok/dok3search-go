@@ -4,6 +4,7 @@
 
 [빠른 시작](quickstart.md)의 `base`와 `api`를 사용한다. 먼저 조회 요청으로 범위를 좁힌다.
 
+<!-- check: health -->
 ```sh
 curl -sS "$base/health/ready"
 curl -sS "$base/metrics"
@@ -19,6 +20,7 @@ curl -sS "$api/auth/me"
 3. 검색 조건을 확인한다. 필터를 빼고 짧은 고유명으로 검색한다. `POST /api/v1/search/analyze`에서 분석 결과를 확인한다. 함수 이름은 `search_mode`를 `ident`로 바꿔 비교한다.
 4. 갱신 여부를 확인한다. 관리자는 아래 요청으로 `last_error`, `skipped_files`, `state`, `active_generation`을 확인한다.
 
+<!-- check: jobs -->
 ```sh
 curl -sS "$api/sources"
 curl -sS "$api/index/jobs"

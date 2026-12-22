@@ -9,12 +9,13 @@
 | A2A 작업을 보낸다 | `POST /a2a` | `GET /.well-known/agent.json` |
 | HTTP만 사용한다 | [REST API](rest.md) | `GET /health/ready` |
 
-서버 소개는 `GET /llms.txt`에서 읽는다. HTTP MCP와 A2A에는 [전용 Bearer 토큰](configuration.md)이 필요하다. 아래 예제는 [실습 환경](quickstart.md)을 사용한다.
+응답 객체의 필드는 [JSON 필드 사전](fields.md)을 참조한다. 서버 소개는 `GET /llms.txt`에서 읽는다. HTTP MCP와 A2A에는 [전용 Bearer 토큰](configuration.md)이 필요하다. 아래 예제는 [실습 환경](quickstart.md)을 사용한다.
 
 ## MCP 표준 입출력
 
 클라이언트의 실행 파일에는 `"$lab/server"`의 실제 절대 경로를, 인수에는 `--mcp-stdio` 하나를 지정한다. 환경 변수 `DOK3_SOURCE_DIR`에 실습 입력 폴더의 절대 경로를 넣는다. 이 프로세스는 입력 파일을 직접 읽는다. 실행 중인 HTTP 서버의 추가 소스까지 조회하려면 해당 서버의 HTTP 인터페이스를 사용한다.
 
+<!-- check: stdio -->
 ```sh
 DOK3_SOURCE_DIR="$lab/input" "$lab/server" --mcp-stdio <<'JSONL'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"manual","version":"1"}}}
@@ -22,8 +23,15 @@ DOK3_SOURCE_DIR="$lab/input" "$lab/server" --mcp-stdio <<'JSONL'
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kb_search","arguments":{"query":"quartzengine","limit":1}}}
 {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"kb_get_section","arguments":{"document_id":"local-markdown:runbook.md","section_id":"runbook"}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"kb_get_document","arguments":{"document_id":"local-markdown:runbook.md","toc_only":true}}}
+{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"kb_list_categories","arguments":{}}}
+{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"kb_search_api","arguments":{"endpoint":"quartzengine"}}}
+{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"kb_search_error","arguments":{"error_code":"quartzengine"}}}
+{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"kb_search_code","arguments":{"path":"runbook","ext":"md","query":"quartzengine"}}}
 JSONL
 ```
+
+실습은 7개 도구를 모두 호출한다. 마지막 세 요청은 같은 실습 문서에서 인수 처리 방식을 확인한다. 실제 API 검색에는 경로를, 오류 검색에는 오류 코드를 넣는다.
 
 한 줄에 JSON 하나를 보낸다. 알림에는 응답이 없다. `id`로 응답을 대응시키고 `error`와 `result.isError`를 먼저 본다. `result.structuredContent`가 있으면 사용하고, 필요하면 `result.content[].text`의 JSON을 읽는다.
 
@@ -37,12 +45,13 @@ JSONL
 | `kb_get_document` | `document_id`가 필수다. `toc_only:true`로 목차를 먼저 본다 |
 | `kb_get_section` | `document_id`와 `section_id`가 필수다. `cursor`로 이어 읽는다 |
 
-검색 도구는 `category`, `language`, `source_id`, `tags`를 `arguments` 바로 아래에 둔다. `limit`은 1–100이다. 문서와 섹션의 `max_chars`는 1–100,000이다. 전체 스키마는 [도구 정의](../internal/agent/protocol.go)를 참조한다.
+검색 도구는 `category`, `language`, `source_id`, `tags`를 `arguments` 바로 아래에 둔다. `limit`은 1–100이다. `kb_get_document`는 기본 16,000자까지 반환한다. 긴 문서는 목차에서 섹션을 골라 이어 읽는다. 문서와 섹션의 `max_chars`는 1–100,000이다. 전체 스키마는 [도구 정의](../internal/agent/protocol.go)를 참조한다.
 
 ## HTTP MCP와 A2A
 
 서버에 등록한 토큰을 클라이언트 환경 변수 `MCP_KEY`에서 읽는다. 실습 서버 기본 설정에서는 두 POST 요청이 401을 반환한다. [토큰 설정](configuration.md) 후 실행한다.
 
+<!-- check: http -->
 ```sh
 curl -sS "$base/mcp" -H "Authorization: Bearer ${MCP_KEY:?}" \
   --json '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
@@ -55,6 +64,7 @@ MCP는 위 JSONL의 요청을 한 건씩 POST한다. 인증한 `GET /mcp`는 405
 
 ## ACP
 
+<!-- check: acp -->
 ```sh
 curl -sS "$base/acp" --json '{"action":"search","query":"quartzengine","limit":1}'
 curl -sS "$base/acp" --json '{"action":"get_document","document_id":"local-markdown:runbook.md","toc_only":true}'

@@ -16,6 +16,8 @@
 
 ## 서버와 색인
 
+포트는 1–65,535 중에서 고른다. 불리언 설정은 `true`, `false`, `1`, `0`으로 지정한다. 주기 갱신을 끄려면 `DOK3_REFRESH_INTERVAL_SECS`를 비운다. 숫자 0을 넣으면 시작에 실패한다.
+
 | 환경 변수 | 의미 |
 |---|---|
 | `DOK3_BIND`, `DOK3_PORT` | 기본 `127.0.0.1`, `8080` |
@@ -35,26 +37,32 @@
 - `bearer`는 `DOK3_AUTH_TOKENS`에서 `token:subject:scope1,scope2[:admin]` 형식을 읽는다. 여러 항목은 세미콜론으로 구분한다. 클라이언트는 `Authorization: Bearer` 뒤에 토큰을 보낸다.
 - `trusted_header`는 `DOK3_AUTH_USER_HEADER`와 `DOK3_AUTH_GROUPS_HEADER`를 읽는다. 기본 헤더는 `X-Auth-User`와 `X-Auth-Groups`다. 신뢰하는 프록시가 이 값을 덮어쓰는 환경에서 사용한다.
 
-```sh
-curl -sS "$api/auth/me" -H "Authorization: Bearer ${REST_KEY:?}"
-```
-
-`subject`, `allowed_scopes`, `is_admin`을 확인한다. 토큰 값은 문서와 로그에 남기지 않는다.
-
-## HTTP 에이전트 인증
+## REST와 HTTP 에이전트 인증 실습
 
 `DOK3_MCP_AUTH_TOKENS`는 REST와 별개로 같은 형식을 사용한다. [빠른 시작](quickstart.md)의 서버를 종료한 뒤 같은 셸에서 아래처럼 재시작한다. `openssl`은 실습용 임시 키를 만들 때만 사용한다.
 
+<!-- check: restart -->
 ```sh
+REST_KEY=$(openssl rand -hex 32)
 MCP_KEY=$(openssl rand -hex 32)
-DOK3_MCP_AUTH_TOKENS="$MCP_KEY:manual:public" \
+DOK3_AUTH_MODE=bearer DOK3_AUTH_TOKENS="${REST_KEY}:reader:public" \
+DOK3_MCP_AUTH_TOKENS="${MCP_KEY}:manual:public" \
   DOK3_BIND=127.0.0.1 DOK3_PORT=18273 \
   DOK3_SOURCE_DIR="$lab/input" DOK3_DATA_DIR="$lab/data" \
   "$lab/server" &
 server_pid=$!
 ```
 
-이제 [HTTP MCP와 A2A 예제](agents.md)를 실행한다. `/mcp`와 `/a2a`는 토큰을 검사한 뒤 공개 범위로 검색한다. `/acp`도 공개 범위로 처리하며 같은 토큰 검사를 거치지 않는다. [HTTP 어댑터](../internal/agent/http.go)에서 경로별 차이를 확인할 수 있다. 실습이 끝나면 `kill "$server_pid"`를 실행하고 `unset MCP_KEY`로 키를 지운다.
+시작 로그가 나오면 REST 키로 호출자를 확인한다. 아래 예제에서는 `subject`가 `reader`이고 `is_admin`은 `false`다.
+
+<!-- check: bearer -->
+```sh
+curl -sS "$api/auth/me" -H "Authorization: Bearer ${REST_KEY:?}"
+```
+
+`subject`, `allowed_scopes`, `is_admin`을 확인한다. 토큰 값은 문서와 로그에 남기지 않는다.
+
+이제 [HTTP MCP와 A2A 예제](agents.md)를 실행한다. `/mcp`와 `/a2a`는 토큰을 검사한 뒤 공개 범위로 검색한다. `/acp`도 공개 범위로 처리하며 같은 토큰 검사를 거치지 않는다. [HTTP 어댑터](../internal/agent/http.go)에서 경로별 차이를 확인할 수 있다. 실습이 끝나면 `kill "$server_pid"`를 실행하고 `unset MCP_KEY REST_KEY`로 키를 지운다.
 
 ---
 
