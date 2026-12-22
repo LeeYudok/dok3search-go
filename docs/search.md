@@ -8,6 +8,7 @@
 
 “quartzengine은 언제 재시작하나?”에서 식별자 `quartzengine`으로 먼저 찾는다. 결과가 많으면 응답의 분류와 태그를 보고 범위를 좁힌다.
 
+<!-- check: filter -->
 ```sh
 curl -sS "$api/search" --json '{
   "query":"quartzengine","filters":{"language":"markdown","category":"guide"},
@@ -19,12 +20,22 @@ curl -sS "$api/search" --json '{
 
 응답에 문자열 `next_cursor`가 있으면 같은 검색 요청의 `cursor`에 넣어 다음 페이지를 읽을 수도 있다. 검색 조건이 달라지면 커서를 새로 받는다. 섹션 조회에 쓰는 숫자 커서와 구분한다.
 
+## 구문과 코드 검색
+
+큰따옴표로 묶은 문구는 구문 검색에 쓴다. 경로는 `path:`, 확장자는 `ext:`, 코드 심벌은 `sym:` 또는 `symbol:`로 제한한다. 예를 들어 Go 코드에서 서버 실행 함수를 찾으려면 `path:cmd ext:go sym:runServer`를 쓴다. 아래 요청은 실습 문서 한 건을 찾는다.
+
+<!-- check: phrase -->
+```sh
+curl -sS "$api/search" --json '{"query":"ext:md path:runbook \"Restart quartzengine\""}'
+```
+
 ## 문서와 섹션 읽기
 
 1. `hits[]`에서 `title`, `sample_path`, `snippet`으로 후보를 고른다. `document_id`와 `revision_id`를 보관한다.
 2. `matched_section_id`가 없으면 상세 응답의 `sections[].section_id`를 고른다. 섹션이 없는 문서는 `body`를 확인한다.
 3. ID는 경로 한 구간씩 URL 인코딩한다. 아래 값은 실습 문서에만 해당한다.
 
+<!-- check: detail -->
 ```sh
 doc="$api/documents/local-markdown:runbook.md"
 curl -sS "$doc"
@@ -35,6 +46,7 @@ curl -sS "$doc/sections/runbook?cursor=0&max_chars=1000"
 
 ## 파일 이름이나 경로를 아는 경우
 
+<!-- check: files -->
 ```sh
 curl -sS "$api/files" --json '{"paths":["runbook.md"],"include_body":true}'
 ```

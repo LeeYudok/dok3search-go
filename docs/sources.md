@@ -6,6 +6,7 @@
 
 ## 로컬 폴더 추가
 
+<!-- check: register -->
 ```sh
 curl -sS "$api/auth/me"
 curl -sS "$api/sources"
@@ -23,6 +24,7 @@ Markdown, TXT, LOG 및 지원하는 코드와 문서 형식은 기본 수집 대
 
 ## 변경분 반영
 
+<!-- check: refresh -->
 ```sh
 printf '<item>greenplanet</item>\n' > "$lab/extra/test.xml"
 curl -sS "$api/index/jobs" --json '{"source_id":"extra","mode":"incremental"}'

@@ -2,7 +2,7 @@
 
 # REST API 레퍼런스
 
-경로는 서버 주소 기준이다. `{id}` 등은 실제 응답의 ID로 바꾼다. 본문은 `Content-Type: application/json`으로 전송한다. 예제의 `$api`는 `$base/api/v1`이다. [라우터](../internal/api/router.go)에서 요청 처리와 권한 검사를 확인할 수 있다.
+경로는 서버 주소 기준이다. `{id}` 등은 실제 응답의 ID로 바꾼다. 본문은 `Content-Type: application/json`으로 전송한다. 예제의 `$api`는 `$base/api/v1`이다. [JSON 필드 사전](fields.md)에서 응답 자료형과 생략 가능한 필드를 확인한다. [라우터](../internal/api/router.go)에서 요청 처리와 권한 검사를 확인할 수 있다.
 
 ## 서버와 호출자
 
@@ -10,7 +10,7 @@
 |---|---|---|
 | GET | `/health` | 실행 모드와 문서 수 |
 | GET | `/health/ready` | 준비 상태와 현재 색인 |
-| GET | `/metrics` | 운영 지표 |
+| GET | `/metrics` | 루프백 클라이언트 전용 텍스트 지표. Origin 검사도 적용한다 |
 | GET | `/api/v1/auth/me` | 호출자, 허용 범위, 관리자 여부 |
 | GET | `/api/v1/corpora` | 검색 대상 문서 집합 |
 
@@ -27,18 +27,21 @@
 | GET | `/api/v1/documents/{id}/original` | 원본 파일 바이트 |
 | GET | `/api/v1/documents/{id}/classification` | 요약, 분류, 태그, 잠금 상태 |
 
+분석 요청의 `text`는 공백을 제외한 내용이 있어야 하며 원문은 최대 65,536바이트다. `split_identifiers`와 `char_ngrams`는 기본값이 모두 `true`다. 결과의 `normalized_query_terms`와 `terms`를 비교해 검색어가 어떻게 분리됐는지 확인한다.
+
 ### 검색 요청
 
 | 필드 | 값과 기본 동작 |
 |---|---|
 | `query` | 검색할 문자열 |
 | `filters` | `category`, `topic`, `language`, `source_id`, `tags` 배열, `date_from`, `date_to` |
-| `page`, `limit` | 기본 1페이지, 15건 |
-| `include_snippets`, `fuzzy` | 발췌문과 유사어 매칭을 기본으로 켠다 |
+| `page`, `limit` | 기본 1페이지, 15건. 검색 한도는 최대 100건이다. 검색에서 0은 기본값으로 처리한다 |
+| `include_snippets`, `fuzzy` | 발췌문과 유사 문자열 매칭을 기본으로 켠다 |
 | `sort` | 기본 `relevance`. `date_desc`, `date_asc`, `title_asc`도 지원한다 |
 | `search_mode` | 기본 `keyword`. 식별자는 `ident`, 벡터 검색은 `semantic`, 결합 검색은 `hybrid`를 쓴다 |
 | `requested_scope` | 호출자에게 허용된 접근 범위 안에서 지정한다 |
 
+<!-- check: analysis -->
 ```sh
 curl -sS "$api/search" --json '{"query":"quartzengine","search_mode":"ident","fuzzy":false}'
 curl -sS "$api/search/analyze" --json '{"text":"quartzengine"}'
@@ -63,6 +66,7 @@ curl -sS "$api/search/recommendations?q=quartzengine&limit=3"
 
 [소스와 색인](sources.md)의 등록 예제부터 실행한다. 문서를 직접 관리하려면 새 ID를 사용한다. 아래 요청은 실습용 문서를 생성하고 태그를 바꾼다.
 
+<!-- check: mutation -->
 ```sh
 curl -sS -X PUT "$api/documents/manual-demo" --json '{"title":"Demo","body":"quartzengine manual"}'
 curl -sS -X PATCH "$api/documents/manual-demo/classification" --json '{"tags":["demo"]}'
@@ -70,6 +74,31 @@ curl -sS "$api/documents/manual-demo/classification"
 ```
 
 `reset_to_rule:true`는 규칙 분류로 되돌린다. 삭제 전 대상 ID를 확인한다. 전체 필드는 [관리 요청 자료형](../internal/domain/admin.go)에 있다.
+
+## 실습 결과 대조와 정리
+
+[빠른 시작](quickstart.md)의 실습 서버에서 [추가 폴더 등록과 재색인](sources.md), 위 문서 생성을 마친 뒤 실행한다. 원본 응답은 바이너리 파일이므로 별도 경로에 저장한다. `cmp`가 아무것도 출력하지 않고 종료하면 두 파일의 내용이 같다.
+
+<!-- check: audit -->
+```sh
+curl -sS "$base/health"
+curl -sS "$api/corpora"
+curl -sS "$api/documents/local-markdown:runbook.md/original" -o "$lab/download.md"
+cmp "$lab/input/runbook.md" "$lab/download.md"
+job_id=$(curl -fsS "$api/index/jobs" | jq -er '.jobs[0].job_id')
+curl -sS "$api/index/jobs/$job_id"
+```
+
+마지막 두 줄에는 `jq`가 필요하다. 첫 작업은 목록의 첫 항목을 뜻한다. 특정 실행을 확인하려면 해당 POST 응답의 `job_id`를 쓴다.
+
+다음 요청은 실습 문서와 추가 소스를 삭제한다. 실습 서버 주소와 두 ID를 확인하고, 앞서 등록 해제를 했다면 해당 삭제 요청은 건너뛴다.
+
+<!-- check: cleanup -->
+```sh
+curl -sS -X DELETE "$api/documents/manual-demo"
+curl -sS -X DELETE "$api/sources/extra"
+curl -sS "$api/search" --json '{"query":"quartzengine"}'
+```
 
 ## 오류 처리
 

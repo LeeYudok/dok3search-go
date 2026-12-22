@@ -6,6 +6,7 @@
 
 ## 1. 독립된 실습 서버 만들기
 
+<!-- check: start -->
 ```sh
 lab=$(mktemp -d)
 mkdir "$lab/input"
@@ -23,6 +24,7 @@ api="$base/api/v1"
 
 ## 2. 준비 상태와 결과 확인하기
 
+<!-- check: ready -->
 ```sh
 curl -sS "$base/health/ready"
 curl -sS "$api/search" --json '{"query":"quartzengine","limit":1}'
@@ -36,6 +38,7 @@ curl -sS "$api/search" --json '{"query":"quartzengine","limit":1}'
 
 ## 3. 근거 확인하기
 
+<!-- check: section -->
 ```sh
 curl -sS "$api/documents/local-markdown:runbook.md/sections/runbook"
 ```
@@ -48,6 +51,7 @@ curl -sS "$api/documents/local-markdown:runbook.md/sections/runbook"
 
 [소스 추가](sources.md)와 [에이전트 연동](agents.md)은 같은 셸의 `lab`, `base`, `api`를 사용한다. 실습을 모두 마친 뒤 이 서버만 종료한다.
 
+<!-- check: stop -->
 ```sh
 kill "$server_pid"
 wait "$server_pid"

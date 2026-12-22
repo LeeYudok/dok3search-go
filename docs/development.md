@@ -23,6 +23,17 @@
 - JSON 응답의 빈 배열은 `[]`로 직렬화한다. 새 필드가 있으면 빈 결과와 권한이 제한된 결과를 모두 검사한다.
 - 파일을 교체할 때는 `Sync()`와 `Close()`를 마친 뒤 `os.Rename()`을 사용한다. `os.ErrPermission`이면 재시도한다. [파일 처리 구현](../internal/storage/fsutil.go)을 참조한다.
 
+## 매뉴얼 검사
+
+`go test -count=1 ./scripts/go/doccheck`는 파일 링크, 목차, JSON 예제, 환경 변수, HTTP 경로와 MCP 도구를 대조한다. 구조체 필드가 바뀌면 아래 명령으로 [필드 사전](fields.md)을 갱신하고 차이를 검토한다.
+
+```sh
+go test ./scripts/go/doccheck -run TestFields -update-manual
+git diff -- docs/fields.md
+```
+
+[실습 검사](../scripts/check-manual.sh)는 문서에서 셸 명령을 읽어 실행한다. 신뢰하는 작업 사본에서 변경 내용을 검토한 뒤 `bash scripts/check-manual.sh`를 실행한다. Bash, Go, curl, jq, OpenSSL과 빈 로컬 포트가 필요하다. Ubuntu CI도 같은 명령을 실행한다. SQL 연동은 실습 검사에서 제외한다.
+
 ## 전체 검증
 
 저장소 루트에서 [CI](../.github/workflows/ci.yml)와 같은 명령을 실행한다.
