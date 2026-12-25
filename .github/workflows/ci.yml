@@ -39,6 +39,20 @@ jobs:
       - name: Run non-SQL manual examples
         run: bash scripts/check-manual.sh
 
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - name: Run REST conformance suite
+        run: python3 scripts/check-conformance.py
+
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 10
