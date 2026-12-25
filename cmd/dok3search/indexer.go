@@ -52,6 +52,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 	if err != nil {
 		return res, fmt.Errorf("resolve source dir %s: %w", rootDir, err)
 	}
+	nkBin := resolveNarakBin()
 	var paths []string
 	err = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -66,7 +67,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 			return nil
 		}
 		ext := filepath.Ext(d.Name())
-		if !reg.SupportsExtension(ext) && !extra[strings.ToLower(strings.TrimPrefix(ext, "."))] {
+		if !supportsWithNarak(reg, nkBin, ext) && !extra[strings.ToLower(strings.TrimPrefix(ext, "."))] {
 			return nil
 		}
 		paths = append(paths, path)
@@ -203,7 +204,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 					slots[idx] = parseSlot{skipped: fmt.Sprintf("%s: %v", fm.relSlash, err)}
 					continue
 				}
-				parsed, err := reg.Parse(fm.relSlash, raw)
+				parsed, err := parseDocumentWithNarak(reg, nkBin, fm.relSlash, raw)
 				if err != nil {
 					slots[idx] = parseSlot{skipped: fmt.Sprintf("%s: %v", fm.relSlash, err)}
 					continue
