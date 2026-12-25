@@ -14,9 +14,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - name: Run buildcheck
+        run: go run ./scripts/go/buildcheck
+
+  buildcheck-rocky:
+    name: buildcheck (rockylinux-9.8)
+    runs-on: ubuntu-latest
+    container:
+      image: rockylinux/rockylinux:9.8
+    steps:
+      - name: Install base tools
+        run: dnf install -y --setopt=install_weak_deps=False git tar gzip gcc python3 && dnf clean all
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
@@ -40,9 +56,35 @@ jobs:
         run: bash scripts/check-manual.sh
 
   conformance:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run REST conformance suite
+        run: python scripts/check-conformance.py
+
+  conformance-rocky:
+    name: conformance (rockylinux-9.8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    container:
+      image: rockylinux/rockylinux:9.8
+    steps:
+      - name: Install base tools
+        run: dnf install -y --setopt=install_weak_deps=False git tar gzip python3 && dnf clean all
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

@@ -55,6 +55,19 @@ set GOMEMLIMIT=500MiB
 
 `GOMEMLIMIT` is a soft limit: it never fails allocations, it only makes the garbage collector run more often as the heap approaches it. On the reference corpus in [BENCHMARK.md](BENCHMARK.md#5-m12-indexing-memory--gc-overhaul), `GOMEMLIMIT=500MiB` cut the cold-index peak RSS from 870 MB to 560 MB for a 5–20% longer build. `GOGC=25` gives a similar result by making every collection more aggressive.
 
+## Supported Platforms
+
+Every CI run verifies `buildcheck` and the REST conformance suite (`scripts/check-conformance.py`) across:
+
+| Platform | Target | CI Jobs |
+| --- | --- | --- |
+| Ubuntu (Linux) | `linux/amd64` | `buildcheck`, `conformance`, `manual`, `frontend` |
+| Rocky Linux 9.8 (container) | `linux/amd64` | `buildcheck-rocky`, `conformance-rocky` |
+| Windows | `windows/amd64` | `buildcheck`, `conformance` |
+| macOS | `darwin/arm64` | `buildcheck`, `conformance` |
+
+`go run ./scripts/go/buildcheck` also cross-compiles `linux/amd64`, `darwin/arm64`, and `windows/amd64` with `CGO_ENABLED=0`.
+
 ## Documentation
 
 - [BENCHMARK.md](BENCHMARK.md) — Measured Rust (Tantivy) vs. Pure-Go comparison (synthetic quality/ACL/load + real corpus)

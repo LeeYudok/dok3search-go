@@ -61,17 +61,28 @@ func run() error {
 		return fmt.Errorf("go build: %w", err)
 	}
 
-	// 5. Windows amd64 cross-compile check
-	fmt.Println("[5/7] GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/dok3search")
-	tmpDir, err := os.MkdirTemp("", "dok3search-win-build-*")
+	// 5. Cross-compile check (Linux, macOS, Windows)
+	fmt.Println("[5/7] Cross-compile check (linux/amd64, darwin/arm64, windows/amd64)")
+	tmpDir, err := os.MkdirTemp("", "dok3search-xcompile-*")
 	if err != nil {
 		return fmt.Errorf("mkdirtemp: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
-	winEnv := append(append([]string(nil), cgoOff...), "GOOS=windows", "GOARCH=amd64")
-	winOut := filepath.Join(tmpDir, "dok3search.exe")
-	if _, err := runCmd(winEnv, "go", "build", "-o", winOut, "./cmd/dok3search"); err != nil {
-		return fmt.Errorf("windows cross-compile: %w", err)
+	targets := []struct {
+		goos   string
+		goarch string
+		name   string
+	}{
+		{"linux", "amd64", "dok3search-linux-amd64"},
+		{"darwin", "arm64", "dok3search-darwin-arm64"},
+		{"windows", "amd64", "dok3search.exe"},
+	}
+	for _, tgt := range targets {
+		tgtEnv := append(append([]string(nil), cgoOff...), "GOOS="+tgt.goos, "GOARCH="+tgt.goarch)
+		tgtOut := filepath.Join(tmpDir, tgt.name)
+		if _, err := runCmd(tgtEnv, "go", "build", "-o", tgtOut, "./cmd/dok3search"); err != nil {
+			return fmt.Errorf("%s/%s cross-compile: %w", tgt.goos, tgt.goarch, err)
+		}
 	}
 
 	// 6. go test (-race when supported; pure CGO_ENABLED=0 fallback on air-gap Windows without gcc)
