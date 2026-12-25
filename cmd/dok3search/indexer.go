@@ -750,23 +750,27 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 	}
 
 	if a.mgr != nil {
-		// Build and save the generation first, then replace the store, then
-		// activate: a failed build or store write leaves both the store and
-		// the served generation as they were. ReplaceAllBatch bumps the
-		// store sequence by one.
+		// Build and save the generation first, then atomically replace the
+		// store and activate it inside the commit hook: if either the store
+		// write or generation activation fails, the store, journal, served
+		// generation, and in-memory state all stay on the previous generation.
+		// ReplaceAllBatchWithHook bumps the store sequence by one.
 		prep, err := a.mgr.PrepareGeneration(allDocs, store.CurrentSequence()+1)
 		if err != nil {
 			return fail(err)
 		}
-		if _, err := store.ReplaceAllBatch(allDocs, allOriginals, allFilenames); err != nil {
-			a.mgr.Discard(prep)
-			return fail(storeTouched(err))
-		}
-		gen, err := a.mgr.Activate(prep)
-		if err != nil {
-			// Only the state file write can fail here: the store already
-			// holds the new documents and the next rebuild serves them.
-			return fail(storeTouched(err))
+		var gen indexmgr.GenerationRecord
+		activateCalled := false
+		if _, err := store.ReplaceAllBatchWithHook(allDocs, allOriginals, allFilenames, func() error {
+			activateCalled = true
+			var actErr error
+			gen, actErr = a.mgr.Activate(prep)
+			return actErr
+		}); err != nil {
+			if !activateCalled {
+				a.mgr.Discard(prep)
+			}
+			return fail(err)
 		}
 		g := gen.GenerationID
 		rec.ActiveGeneration = &g
@@ -774,7 +778,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		rec.Rebuilt = true
 	} else {
 		if _, err := store.ReplaceAllBatch(allDocs, allOriginals, allFilenames); err != nil {
-			return fail(storeTouched(err))
+			return fail(err)
 		}
 		idx := a.svc.Index()
 		live := make(map[string]bool, len(allDocs))
@@ -951,14 +955,6 @@ func (a *adminRuntime) syncRelationalSource(src domain.RegisteredSource, full bo
 	}
 	return relationalResult{}, domain.NewError(domain.ErrKindStorage, fmt.Sprintf("source %q: more than %d batches in one job", src.SourceID, maxRelationalBatches))
 }
-
-// errStoreTouched marks a job failure after the document store may already
-// hold the new generation's documents (ReplaceAllBatch is not atomic, and
-// activation can fail after it). Callers must not assume the old documents
-// are still there.
-var errStoreTouched = errors.New("document store may hold the failed job's documents")
-
-func storeTouched(err error) error { return fmt.Errorf("%w: %w", errStoreTouched, err) }
 
 // errStateNotSaved marks a job whose new generation is active and whose
 // in-memory registry matches it, but whose registry files could not be
@@ -1207,22 +1203,20 @@ func (a *adminRuntime) DeleteSource(id string) error {
 	// rescanned: the rebuild carries every other document over, and the job
 	// writes the registry once the new generation is active.
 	//
-	// A failure before the rebuild changed the store restores the
-	// registration with its state. A failure after the store changed
-	// (errStoreTouched) restores only the registration, so the next sync
-	// reads the source again. Once the new generation is active
+	// A failure before the new generation is active rolls back the store,
+	// journal, and generation atomically, so restoring the registration with
+	// its state matches what is served. Once the new generation is active
 	// (errStateNotSaved) the deletion stands.
 	if _, err := a.syncSourcesLocked("source_deleted", domain.IndexJobIncremental, &id, func(domain.RegisteredSource) bool { return false }); err != nil {
 		if errors.Is(err, errStateNotSaved) {
 			return err
 		}
-		withState := !errors.Is(err, errStoreTouched)
 		a.mu.Lock()
 		a.sources[id] = src
-		if withState && hasCursor {
+		if hasCursor {
 			a.cursors[id] = cursor
 		}
-		if withState && hasCache {
+		if hasCache {
 			a.scanCache[id] = cache
 		}
 		a.mu.Unlock()

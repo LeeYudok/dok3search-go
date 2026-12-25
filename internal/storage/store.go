@@ -408,6 +408,14 @@ func (s *Store) UpsertDocument(doc domain.Document, originalBytes []byte, filena
 
 // ReplaceAllBatch stores a full batch of documents efficiently with parallel original writes and block compression.
 func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]byte, filenames map[string]string) (uint64, error) {
+	return s.ReplaceAllBatchWithHook(docs, originals, filenames, nil)
+}
+
+// ReplaceAllBatchWithHook behaves like ReplaceAllBatch and runs afterCommit
+// after the new pack, metadata, and journal entry are written to disk, before
+// in-memory state is updated. If afterCommit returns an error, the on-disk
+// pack, metadata, and journal are rolled back and in-memory state stays intact.
+func (s *Store) ReplaceAllBatchWithHook(docs []domain.Document, originals map[string][]byte, filenames map[string]string, afterCommit func() error) (uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -575,7 +583,25 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 			return 0, domain.WrapError(domain.ErrKindStorage, "backup documents_meta.json.gz", err)
 		}
 
-		restore := func(restoreMeta bool) {
+		journalPath := filepath.Join(s.root, "journal.jsonl")
+		journalExisted := false
+		var origJournalSize int64
+		if fi, err := os.Stat(journalPath); err == nil {
+			journalExisted = true
+			origJournalSize = fi.Size()
+		} else if !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(packTmp)
+			_ = os.Remove(metaTmp)
+			if packBackup != "" {
+				_ = os.Remove(packBackup)
+			}
+			if metaBackup != "" {
+				_ = os.Remove(metaBackup)
+			}
+			return 0, domain.WrapError(domain.ErrKindStorage, "stat journal.jsonl", err)
+		}
+
+		restore := func(restoreMeta, restoreJournal bool) {
 			if packBackup != "" {
 				_ = renameWithRetry(packBackup, packPath)
 			} else {
@@ -589,6 +615,13 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 				}
 			} else if metaBackup != "" {
 				_ = os.Remove(metaBackup)
+			}
+			if restoreJournal {
+				if journalExisted {
+					_ = os.Truncate(journalPath, origJournalSize)
+				} else {
+					_ = os.Remove(journalPath)
+				}
 			}
 		}
 
@@ -605,7 +638,7 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 		}
 		if err := renameWithRetry(metaTmp, metaPath); err != nil {
 			_ = os.Remove(metaTmp)
-			restore(false)
+			restore(false, false)
 			return 0, domain.WrapError(domain.ErrKindStorage, "commit documents_meta.json.gz", err)
 		}
 		if err := s.appendJournalLocked(JournalEntry{
@@ -614,8 +647,14 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 			DocumentID:  fmt.Sprintf("count:%d", len(sortedDocs)),
 			TimestampMs: uint64(time.Now().UnixMilli()),
 		}); err != nil {
-			restore(true)
+			restore(true, false)
 			return 0, err
+		}
+		if afterCommit != nil {
+			if err := afterCommit(); err != nil {
+				restore(true, true)
+				return 0, err
+			}
 		}
 
 		if packBackup != "" {
@@ -635,6 +674,11 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 		return s.seq, nil
 	}
 
+	if afterCommit != nil {
+		if err := afterCommit(); err != nil {
+			return 0, err
+		}
+	}
 	s.seq = nextSeq
 	s.docs = nextDocs
 	s.filenames = nextNames
