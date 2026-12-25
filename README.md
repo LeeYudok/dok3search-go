@@ -34,10 +34,6 @@ go run ./scripts/go/buildcheck
 CGO_ENABLED=0 go build -o bin/dok3search ./cmd/dok3search
 ```
 
-### Supported platforms
-
-Windows, macOS and Linux (Ubuntu and Rocky Linux 9.8). CI runs `buildcheck` and the REST conformance suite on all four, and `buildcheck` cross-compiles the Linux, macOS and Windows binaries.
-
 ## Web UI (`frontend/`)
 
 The server serves `frontend/dist` when it exists in the working directory, or the path in `DOK3_STATIC_DIR`. Building the UI needs Node.js 22+ and the npm packages pinned in `frontend/package-lock.json` (in an air-gapped network, point npm at an internal registry mirror). The Go server itself still has zero external dependencies.
@@ -58,6 +54,19 @@ set GOMEMLIMIT=500MiB
 ```
 
 `GOMEMLIMIT` is a soft limit: it never fails allocations, it only makes the garbage collector run more often as the heap approaches it. On the reference corpus in [BENCHMARK.md](BENCHMARK.md#5-m12-indexing-memory--gc-overhaul), `GOMEMLIMIT=500MiB` cut the cold-index peak RSS from 870 MB to 560 MB for a 5–20% longer build. `GOGC=25` gives a similar result by making every collection more aggressive.
+
+## Supported Platforms
+
+Every CI run verifies `buildcheck` and the REST conformance suite (`scripts/check-conformance.py`) across:
+
+| Platform | Target | CI Jobs |
+| --- | --- | --- |
+| Ubuntu (Linux) | `linux/amd64` | `buildcheck`, `conformance`, `manual`, `frontend` |
+| Rocky Linux 9.8 (container) | `linux/amd64` | `rocky` (both checks) |
+| Windows | `windows/amd64` | `buildcheck`, `conformance` |
+| macOS | `darwin/arm64` | `buildcheck`, `conformance` |
+
+`go run ./scripts/go/buildcheck` also cross-compiles `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64` with `CGO_ENABLED=0`.
 
 ## Documentation
 
