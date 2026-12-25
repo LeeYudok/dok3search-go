@@ -15,7 +15,7 @@ environments:
       go: '1.24+'
       cgo: '0'
       node: '22+ (frontend/ only)'
-  ci: 'github-actions (ubuntu-latest, windows-latest)'
+  ci: 'github-actions (ubuntu-latest, windows-latest, macos-latest, rockylinux 9.8 container)'
 
 nodes:
 - {id: domain, type: go-package, label: 'Core domain DTOs, ACL default-deny, errors, query operators', path: internal/domain}

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- CI runs `buildcheck` and the REST conformance suite on Windows, macOS, Ubuntu and Rocky Linux 9.8, and `buildcheck` cross-compiles all three operating systems (#34).
+
 ## [0.1.1] - 2026-12-26
 
 - `CHANGELOG.md`·`frontend/package.json`과 동기화된 `cmd/dok3search/version.go` 및 `dok3search --version` 플래그를 추가했습니다.
