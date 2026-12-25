@@ -515,32 +515,129 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 		}
 	}
 
-	s.seq++
-	s.docs = nextDocs
-	s.filenames = nextNames
-
+	nextSeq := s.seq + 1
 	if s.root != "" {
 		packPath := filepath.Join(s.root, "documents_bodies.pack")
-		idx, offs, start, err := writeBodyPack(packPath, sortedDocs)
+		metaPath := filepath.Join(s.root, "documents_meta.json.gz")
+
+		packBytes, idx, offs, start, err := encodeBodyPack(sortedDocs)
 		if err != nil {
 			return 0, err
 		}
-		s.bodyIndex = idx
-		s.bodyOffsets = offs
-		s.bodyStart = start
+		metaBytes, err := encodeMetaBytes(nextSeq, nextDocs, nextNames, s.classifications)
+		if err != nil {
+			return 0, err
+		}
 
+		packTmp, err := stageTempFile(packPath, packBytes)
+		if err != nil {
+			return 0, err
+		}
+		metaTmp, err := stageTempFile(metaPath, metaBytes)
+		if err != nil {
+			_ = os.Remove(packTmp)
+			return 0, err
+		}
+
+		packBackup := ""
+		if oldPack, err := os.ReadFile(packPath); err == nil {
+			if bak, bErr := stageTempFile(packPath, oldPack); bErr == nil {
+				packBackup = bak
+			} else {
+				_ = os.Remove(packTmp)
+				_ = os.Remove(metaTmp)
+				return 0, bErr
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(packTmp)
+			_ = os.Remove(metaTmp)
+			return 0, domain.WrapError(domain.ErrKindStorage, "backup documents_bodies.pack", err)
+		}
+
+		metaBackup := ""
+		if oldMeta, err := os.ReadFile(metaPath); err == nil {
+			if bak, bErr := stageTempFile(metaPath, oldMeta); bErr == nil {
+				metaBackup = bak
+			} else {
+				_ = os.Remove(packTmp)
+				_ = os.Remove(metaTmp)
+				if packBackup != "" {
+					_ = os.Remove(packBackup)
+				}
+				return 0, bErr
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(packTmp)
+			_ = os.Remove(metaTmp)
+			if packBackup != "" {
+				_ = os.Remove(packBackup)
+			}
+			return 0, domain.WrapError(domain.ErrKindStorage, "backup documents_meta.json.gz", err)
+		}
+
+		restore := func(restoreMeta bool) {
+			if packBackup != "" {
+				_ = renameWithRetry(packBackup, packPath)
+			} else {
+				_ = os.Remove(packPath)
+			}
+			if restoreMeta {
+				if metaBackup != "" {
+					_ = renameWithRetry(metaBackup, metaPath)
+				} else {
+					_ = os.Remove(metaPath)
+				}
+			} else if metaBackup != "" {
+				_ = os.Remove(metaBackup)
+			}
+		}
+
+		if err := renameWithRetry(packTmp, packPath); err != nil {
+			_ = os.Remove(packTmp)
+			_ = os.Remove(metaTmp)
+			if packBackup != "" {
+				_ = os.Remove(packBackup)
+			}
+			if metaBackup != "" {
+				_ = os.Remove(metaBackup)
+			}
+			return 0, domain.WrapError(domain.ErrKindStorage, "commit documents_bodies.pack", err)
+		}
+		if err := renameWithRetry(metaTmp, metaPath); err != nil {
+			_ = os.Remove(metaTmp)
+			restore(false)
+			return 0, domain.WrapError(domain.ErrKindStorage, "commit documents_meta.json.gz", err)
+		}
 		if err := s.appendJournalLocked(JournalEntry{
-			Sequence:    s.seq,
+			Sequence:    nextSeq,
 			Op:          "batch_sync",
 			DocumentID:  fmt.Sprintf("count:%d", len(sortedDocs)),
 			TimestampMs: uint64(time.Now().UnixMilli()),
 		}); err != nil {
+			restore(true)
 			return 0, err
 		}
-		if err := s.saveMetaLocked(); err != nil {
-			return 0, err
+
+		if packBackup != "" {
+			_ = os.Remove(packBackup)
 		}
+		if metaBackup != "" {
+			_ = os.Remove(metaBackup)
+		}
+		_ = os.Remove(filepath.Join(s.root, "documents.json"))
+
+		s.seq = nextSeq
+		s.docs = nextDocs
+		s.filenames = nextNames
+		s.bodyIndex = idx
+		s.bodyOffsets = offs
+		s.bodyStart = start
+		return s.seq, nil
 	}
+
+	s.seq = nextSeq
+	s.docs = nextDocs
+	s.filenames = nextNames
 	return s.seq, nil
 }
 
@@ -843,35 +940,43 @@ func (s *Store) appendJournalLocked(entry JournalEntry) error {
 	return nil
 }
 
-func (s *Store) saveMetaLocked() error {
-	docs := make([]domain.Document, 0, len(s.docs))
-	for _, d := range s.docs {
+func encodeMetaBytes(seq uint64, docMap map[string]domain.Document, filenames map[string]string, classMap map[string]domain.DocumentClassification) ([]byte, error) {
+	docs := make([]domain.Document, 0, len(docMap))
+	for _, d := range docMap {
 		docs = append(docs, stripHeavyFields(d))
 	}
 	sort.Slice(docs, func(i, j int) bool { return docs[i].ID < docs[j].ID })
 	pm := persistedMeta{
-		Sequence:  s.seq,
+		Sequence:  seq,
 		Documents: docs,
-		Filenames: s.filenames,
-		ClassMap:  s.classifications,
+		Filenames: filenames,
+		ClassMap:  classMap,
 	}
 	raw, err := json.Marshal(pm)
 	if err != nil {
-		return domain.WrapError(domain.ErrKindStorage, "marshal documents_meta.json.gz", err)
+		return nil, domain.WrapError(domain.ErrKindStorage, "marshal documents_meta.json.gz", err)
 	}
 	var gzBuf bytes.Buffer
 	gw, err := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed)
 	if err != nil {
-		return domain.WrapError(domain.ErrKindStorage, "create gzip writer", err)
+		return nil, domain.WrapError(domain.ErrKindStorage, "create gzip writer", err)
 	}
 	if _, err := gw.Write(raw); err != nil {
 		_ = gw.Close()
-		return domain.WrapError(domain.ErrKindStorage, "compress documents_meta.json.gz", err)
+		return nil, domain.WrapError(domain.ErrKindStorage, "compress documents_meta.json.gz", err)
 	}
 	if err := gw.Close(); err != nil {
-		return domain.WrapError(domain.ErrKindStorage, "close gzip writer", err)
+		return nil, domain.WrapError(domain.ErrKindStorage, "close gzip writer", err)
 	}
-	if err := AtomicWrite(filepath.Join(s.root, "documents_meta.json.gz"), gzBuf.Bytes()); err != nil {
+	return gzBuf.Bytes(), nil
+}
+
+func (s *Store) saveMetaLocked() error {
+	raw, err := encodeMetaBytes(s.seq, s.docs, s.filenames, s.classifications)
+	if err != nil {
+		return err
+	}
+	if err := AtomicWrite(filepath.Join(s.root, "documents_meta.json.gz"), raw); err != nil {
 		return err
 	}
 	_ = os.Remove(filepath.Join(s.root, "documents.json"))

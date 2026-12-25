@@ -170,7 +170,7 @@ func decodeBodyBlock(compressed []byte) ([]storedBodyEntry, error) {
 	return out, nil
 }
 
-func writeBodyPack(path string, docs []domain.Document) (map[string]bodyRef, []uint32, int64, error) {
+func encodeBodyPack(docs []domain.Document) ([]byte, map[string]bodyRef, []uint32, int64, error) {
 	n := len(docs)
 	blockCount := (n + bodyPackBlockSize - 1) / bodyPackBlockSize
 	index := make(map[string]bodyRef, n)
@@ -244,7 +244,7 @@ func writeBodyPack(path string, docs []domain.Document) (map[string]bodyRef, []u
 		}
 		wg.Wait()
 		if firstErr != nil {
-			return nil, nil, 0, firstErr
+			return nil, nil, nil, 0, firstErr
 		}
 	}
 
@@ -279,7 +279,15 @@ func writeBodyPack(path string, docs []domain.Document) (map[string]bodyRef, []u
 		_, _ = out.Write(cb)
 	}
 
-	if err := AtomicWrite(path, out.Bytes()); err != nil {
+	return out.Bytes(), index, offsets, blocksStart, nil
+}
+
+func writeBodyPack(path string, docs []domain.Document) (map[string]bodyRef, []uint32, int64, error) {
+	raw, index, offsets, blocksStart, err := encodeBodyPack(docs)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	if err := AtomicWrite(path, raw); err != nil {
 		return nil, nil, 0, err
 	}
 	return index, offsets, blocksStart, nil
