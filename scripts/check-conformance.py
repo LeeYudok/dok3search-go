@@ -68,7 +68,8 @@ def wait_ready(base: str, proc: subprocess.Popen, timeout: float = 15.0) -> None
     last_err = None
     while time.monotonic() < deadline:
         if proc.poll() is not None:
-            raise RuntimeError(f"server exited early with code {proc.returncode}")
+            out = proc.stdout.read() if proc.stdout else ""
+            raise RuntimeError(f"server exited early with code {proc.returncode}:\n{out}")
         try:
             status, body = http_json(base, "GET", "/health/ready", timeout=2.0)
             if status == 200 and body.get("status") == "ready":
@@ -125,7 +126,7 @@ def run_suite(binary: Path) -> None:
                 "DOK3_DATA_DIR": str(data_dir),
                 "DOK3_SOURCE_DIR": str(default_dir),
                 "DOK3_ENABLE_ADMIN": "true",
-                "DOK3_AUTH_MODE": "none",
+                "DOK3_AUTH_MODE": "public",
                 "NO_PROXY": "127.0.0.1",
                 "no_proxy": "127.0.0.1",
             }
