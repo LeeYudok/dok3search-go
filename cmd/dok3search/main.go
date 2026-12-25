@@ -27,6 +27,9 @@ func main() {
 	cliMode := "http"
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "--version":
+			fmt.Printf("dok3search %s\n", Version)
+			return
 		case "--compile-kodic":
 			if len(os.Args) != 4 {
 				fmt.Fprintln(os.Stderr, "usage: dok3search --compile-kodic <mecab-ko-dic-src-dir> <out-bin>")
