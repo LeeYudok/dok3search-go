@@ -75,16 +75,72 @@ func editDistanceBounded(a, b []rune, maxDist int) int {
 	return prev[lb]
 }
 
+// decomposeHangulJamo decomposes Hangul syllables (U+AC00..U+D7A3) into
+// compatibility-independent leading/vowel/trailing jamo runes so a single
+// vowel or batchim typo (e.g. "김재" vs "김제", "엔지" vs "엔진") has edit
+// distance 1 instead of replacing the entire syllable.
+func decomposeHangulJamo(s string) []rune {
+	const (
+		hangulBase = 0xAC00
+		hangulEnd  = 0xD7A3
+		choBase    = 0x1100
+		jungBase   = 0x1161
+		jongBase   = 0x11A7
+	)
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		if r >= hangulBase && r <= hangulEnd {
+			idx := r - hangulBase
+			cho := idx / (21 * 28)
+			jung := (idx % (21 * 28)) / 28
+			jong := idx % 28
+			out = append(out, rune(choBase+cho), rune(jungBase+jung))
+			if jong != 0 {
+				out = append(out, rune(jongBase+jong))
+			}
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func hasHangul(s string) bool {
+	for _, r := range s {
+		if r >= 0xAC00 && r <= 0xD7A3 {
+			return true
+		}
+	}
+	return false
+}
+
+// jamoEditDistanceBounded computes bounded Levenshtein distance using Hangul
+// jamo decomposition when either string contains Hangul syllables.
+func jamoEditDistanceBounded(a, b string, maxDist int) int {
+	if hasHangul(a) || hasHangul(b) {
+		return editDistanceBounded(decomposeHangulJamo(a), decomposeHangulJamo(b), maxDist)
+	}
+	return editDistanceBounded([]rune(a), []rune(b), maxDist)
+}
+
 // fuzzyLookupTerms scans the sorted flat dictionary in field for terms within Levenshtein distance <= maxDist.
 func (s *Snapshot) fuzzyLookupTerms(field int, target string, maxDist, maxMatches int) []string {
 	fm := s.fields[field]
 	if fm.dictCount == 0 || len(target) < 4 || maxDist <= 0 || maxMatches <= 0 {
 		return nil
 	}
+	targetIsHangul := hasHangul(target)
 	targetRunes := []rune(target)
 	wantRunes := len(targetRunes)
-	if wantRunes < 4 {
+	if !targetIsHangul && wantRunes < 4 {
 		return nil
+	}
+	if targetIsHangul && wantRunes < 2 {
+		return nil
+	}
+	var targetJamo []rune
+	if targetIsHangul {
+		targetJamo = decomposeHangulJamo(target)
 	}
 
 	data := s.segData
@@ -132,6 +188,12 @@ func (s *Snapshot) fuzzyLookupTerms(field int, target string, maxDist, maxMatche
 		}
 		candStr := string(tBytes)
 		if candStr == target {
+			continue
+		}
+		if targetIsHangul {
+			if editDistanceBounded(targetJamo, decomposeHangulJamo(candStr), maxDist) <= maxDist {
+				matches = append(matches, candStr)
+			}
 			continue
 		}
 		if editDistanceBounded(targetRunes, []rune(candStr), maxDist) <= maxDist {
