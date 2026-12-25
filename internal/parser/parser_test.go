@@ -28,6 +28,17 @@ func TestParseMarkdown(t *testing.T) {
 	}
 }
 
+func TestParseMarkdownSkipsFrontmatterSummary(t *testing.T) {
+	src := "---\ntitle: key_tables\ntags:\n  - keys\n---\n# `key_tables = {}`\n\nSee the main Key Tables docs!\n"
+	doc, err := ParseMarkdown("key_tables.md", []byte(src))
+	if err != nil {
+		t.Fatalf("ParseMarkdown: %v", err)
+	}
+	if doc.Summary != "See the main Key Tables docs!" {
+		t.Errorf("Summary = %q, want %q", doc.Summary, "See the main Key Tables docs!")
+	}
+}
+
 func TestParseHTML(t *testing.T) {
 	src := "<html><head><title>Doc Title</title><style>body{color:red}</style></head><body><h1>Intro</h1><p>Hello &amp; world</p><script>alert(1)</script></body></html>"
 	doc, err := ParseHTML("page.html", []byte(src))

@@ -163,8 +163,24 @@ func fallbackTitle(filename string) string {
 	return name
 }
 
+func stripFrontmatter(text string) string {
+	if !strings.HasPrefix(text, "---\n") {
+		return text
+	}
+	rest := text[len("---\n"):]
+	idx := strings.Index(rest, "\n---")
+	if idx < 0 {
+		return text
+	}
+	after := rest[idx+len("\n---"):]
+	if nl := strings.IndexByte(after, '\n'); nl >= 0 {
+		return after[nl+1:]
+	}
+	return ""
+}
+
 func extractSummary(text, title string) string {
-	for _, line := range strings.Split(text, "\n") {
+	for _, line := range strings.Split(stripFrontmatter(text), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "---") {
 			continue
