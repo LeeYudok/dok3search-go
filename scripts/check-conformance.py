@@ -143,7 +143,9 @@ def run_suite(binary: Path) -> None:
             wait_ready(base, proc)
             print("[1/7] Server ready with default source")
 
-            status, res = http_json(base, "GET", "/api/v1/search?q=DefaultMarkerAlpha")
+            status, res = http_json(
+                base, "POST", "/api/v1/search", {"query": "DefaultMarkerAlpha"}
+            )
             assert_eq(status, 200, "default search status")
             assert_eq(res["total_hits"], 1, "default doc indexed")
 
@@ -203,7 +205,9 @@ def run_suite(binary: Path) -> None:
                 ("CALLS_SVC_ALPHA", "pt jsp after bt reindex"),
                 ("BtAddedGamma", "new bt file after bt reindex"),
             ]:
-                _, sres = http_json(base, "GET", f"/api/v1/search?q={marker}")
+                _, sres = http_json(
+                    base, "POST", "/api/v1/search", {"query": marker}
+                )
                 assert_eq(sres["total_hits"], 1, label)
 
             print("[5/7] POST /api/v1/files contract checks")
@@ -267,19 +271,27 @@ def run_suite(binary: Path) -> None:
             print("[6/7] DELETE /api/v1/sources/pt isolation")
             status, _ = http_json(base, "DELETE", "/api/v1/sources/pt")
             assert_true(status in (200, 204), f"DELETE pt status: {status}")
-            _, pt_after = http_json(base, "GET", "/api/v1/search?q=CALLS_SVC_ALPHA")
+            _, pt_after = http_json(
+                base, "POST", "/api/v1/search", {"query": "CALLS_SVC_ALPHA"}
+            )
             assert_eq(pt_after["total_hits"], 0, "deleted source docs removed")
             for marker, label in [
                 ("DefaultMarkerAlpha", "default kept after pt delete"),
                 ("ApiMarkerBeta", "API doc kept after pt delete"),
                 ("BtAddedGamma", "bt kept after pt delete"),
             ]:
-                _, sres = http_json(base, "GET", f"/api/v1/search?q={marker}")
+                _, sres = http_json(
+                    base, "POST", "/api/v1/search", {"query": marker}
+                )
                 assert_eq(sres["total_hits"], 1, label)
 
             print("[7/7] search_mode=ident finds body identifier call-site")
-            q = urllib.parse.quote("BtAddedGamma")
-            _, ires = http_json(base, "GET", f"/api/v1/search?q={q}&search_mode=ident")
+            _, ires = http_json(
+                base,
+                "POST",
+                "/api/v1/search",
+                {"query": "BtAddedGamma", "search_mode": "ident"},
+            )
             assert_eq(ires["total_hits"], 1, "ident mode matches body identifier")
 
             print("Conformance checks passed")
