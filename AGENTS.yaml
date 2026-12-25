@@ -4,7 +4,7 @@ meta:
   name: dok3search-go
   description: 'Pure Go, zero-dependency air-gapped document and code search backend with full dok3search feature & benchmark parity'
   owner: LeeYudok
-  updated: '2026-12-14'
+  updated: '2026-12-22'
   repo_url: 'https://github.com/LeeYudok/dok3search-go'
   tracker: github
   issue_tracker_url: 'https://github.com/LeeYudok/dok3search-go/issues'
@@ -14,6 +14,7 @@ environments:
     toolchain:
       go: '1.24+'
       cgo: '0'
+      node: '22+ (frontend/ only)'
   ci: 'github-actions (ubuntu-latest, windows-latest)'
 
 nodes:
@@ -32,6 +33,7 @@ nodes:
 - {id: server_cli, type: go-binary, label: 'Single server binary (DOK3_* env, --mcp-stdio, --acp-stdio, --windows-service, --compile-kodic)', path: cmd/dok3search}
 - {id: bench_cli, type: go-binary, label: 'Synthetic parity and real-corpus Rust vs Go benchmark runner', path: cmd/dok3bench}
 - {id: rulecheck, type: go-tool, label: 'AST zero-dependency and layer rule checker with baseline and mutation tests', path: scripts/go/rulecheck}
+- {id: frontend, type: spa, label: 'Web UI from dok3search-rs f5b89cc (React + Vite, npm lock), served from frontend/dist or DOK3_STATIC_DIR', path: frontend}
 - {id: buildcheck, type: go-tool, label: 'Single verification entrypoint for local and CI', path: scripts/go/buildcheck}
 
 env_keys:
@@ -40,6 +42,7 @@ env_keys:
 commands:
   verify: 'go run ./scripts/go/buildcheck'
   rulecheck: 'go run ./scripts/go/rulecheck'
+  frontend: 'npm --prefix frontend ci && npm --prefix frontend run build && npm --prefix frontend test'
   build_windows: 'GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bin/dok3search.exe ./cmd/dok3search'
   bench_synthetic: 'go run ./cmd/dok3bench -mode synthetic'
   bench_compare: 'sh bench/compare.sh'

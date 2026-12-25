@@ -21,7 +21,7 @@
 | 환경 변수 | 의미 |
 |---|---|
 | `DOK3_BIND`, `DOK3_PORT` | 기본 `127.0.0.1`, `8080` |
-| `DOK3_STATIC_DIR` | 웹 화면을 제공할 정적 파일 경로 |
+| `DOK3_STATIC_DIR` | 웹 화면을 제공할 정적 파일 경로. 비우면 작업 폴더의 `frontend/dist`(빌드는 [개발과 검증](development.md))를 쓴다 |
 | `DOK3_ENABLE_ADMIN` | 기본 `false`. 켜면 IPv4 루프백 주소가 필요하다 |
 | `DOK3_ALLOW_NON_LOOPBACK_BIND` | 기본 `false`. 소스 폴더 사용 시 외부 주소 바인딩을 허용한다. 관리자 모드의 제한은 유지된다 |
 | `DOK3_FAST_STARTUP` | 기본 `true`. 색인 복구에 성공하면 백그라운드에서 변경분을 반영한다 |

@@ -1,6 +1,6 @@
 # dok3search-go
 
-Pure Go, zero-dependency (`CGO_ENABLED=0`, empty `go.mod` `require`) air-gapped document and code search backend compatible with [`dok3search-rs`](https://github.com/LeeYudok/dok3search-rs) REST API and SPA frontend.
+Pure Go, zero-dependency (`CGO_ENABLED=0`, empty `go.mod` `require`) air-gapped document and code search backend compatible with the [`dok3search-rs`](https://github.com/LeeYudok/dok3search-rs) REST API. The web UI (SPA) ships in [`frontend/`](frontend/), taken from dok3search-rs `f5b89cc`, so one repository builds both the server and the UI.
 
 **[한국어 매뉴얼](docs/index.md)** · [Quick start](docs/quickstart.md) · [REST API](docs/rest.md) · [MCP / ACP / A2A](docs/agents.md)
 
@@ -32,6 +32,16 @@ deploy\windows\run-console.cmd
 # Unix / macOS
 go run ./scripts/go/buildcheck
 CGO_ENABLED=0 go build -o bin/dok3search ./cmd/dok3search
+```
+
+## Web UI (`frontend/`)
+
+The server serves `frontend/dist` when it exists in the working directory, or the path in `DOK3_STATIC_DIR`. Building the UI needs Node.js 22+ and the npm packages pinned in `frontend/package-lock.json` (in an air-gapped network, point npm at an internal registry mirror). The Go server itself still has zero external dependencies.
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run build   # type check + vite build → frontend/dist
+npm --prefix frontend test
 ```
 
 ## Memory Tuning
