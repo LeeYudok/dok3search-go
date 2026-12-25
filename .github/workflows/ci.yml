@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +24,31 @@ jobs:
           cache: false
       - name: Run buildcheck
         run: go run ./scripts/go/buildcheck
+
+  rocky:
+    runs-on: ubuntu-latest
+    container:
+      image: rockylinux/rockylinux:9.8
+      env:
+        # The image defines no PATH, so setup-go would leave only its own directory in it.
+        PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    timeout-minutes: 15
+    steps:
+      - name: Install tools
+        run: dnf install -y git tar gzip gcc sqlite python3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - name: Run buildcheck
+        run: go run ./scripts/go/buildcheck
+      - name: Run REST conformance suite
+        run: python3 scripts/check-conformance.py
 
   manual:
     runs-on: ubuntu-latest
@@ -40,7 +65,11 @@ jobs:
         run: bash scripts/check-manual.sh
 
   conformance:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +80,7 @@ jobs:
           go-version: '1.24'
           cache: false
       - name: Run REST conformance suite
+        shell: bash
         run: python3 scripts/check-conformance.py
 
   frontend:

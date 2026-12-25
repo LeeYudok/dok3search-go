@@ -34,6 +34,10 @@ go run ./scripts/go/buildcheck
 CGO_ENABLED=0 go build -o bin/dok3search ./cmd/dok3search
 ```
 
+### Supported platforms
+
+Windows, macOS and Linux (Ubuntu and Rocky Linux 9.8). CI runs `buildcheck` and the REST conformance suite on all four, and `buildcheck` cross-compiles the Linux, macOS and Windows binaries.
+
 ## Web UI (`frontend/`)
 
 The server serves `frontend/dist` when it exists in the working directory, or the path in `DOK3_STATIC_DIR`. Building the UI needs Node.js 22+ and the npm packages pinned in `frontend/package-lock.json` (in an air-gapped network, point npm at an internal registry mirror). The Go server itself still has zero external dependencies.

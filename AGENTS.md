@@ -30,10 +30,10 @@ Machine-readable metadata lives in `AGENTS.yaml`. Keep `AGENTS.md` and `AGENTS.y
 
 ## Verification
 
-Single entrypoint (also used by CI on Ubuntu and Windows):
+Single entrypoint (also used by CI on Ubuntu, Windows, macOS and Rocky Linux 9.8):
 
 ```sh
 go run ./scripts/go/buildcheck
 ```
 
-This runs `gofmt` check, `go.mod` zero-require check, `go vet ./...`, `CGO_ENABLED=0 go build ./...`, Windows `amd64` cross-compile, `go test -race ./...`, and `go run ./scripts/go/rulecheck` under `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off`.
+This runs `gofmt` check, `go.mod` zero-require check, `go vet ./...`, `CGO_ENABLED=0 go build ./...`, Linux/macOS/Windows cross-compile, `go test -race ./...`, and `go run ./scripts/go/rulecheck` under `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off`.
