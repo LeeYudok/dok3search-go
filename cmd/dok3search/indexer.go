@@ -1155,6 +1155,7 @@ func (a *adminRuntime) normalizeExtraExtensions(raw []string) ([]string, error) 
 	if len(raw) > maxExtraExtensions {
 		return nil, domain.NewError(domain.ErrKindInvalidInput, fmt.Sprintf("extra_extensions accepts at most %d entries", maxExtraExtensions))
 	}
+	nkBin := resolveNarakBin()
 	out := []string{}
 	seen := make(map[string]bool, len(raw))
 	for _, e := range raw {
@@ -1164,7 +1165,7 @@ func (a *adminRuntime) normalizeExtraExtensions(raw []string) ([]string, error) 
 		}) >= 0 {
 			return nil, domain.NewError(domain.ErrKindInvalidInput, fmt.Sprintf("invalid extra extension %q", e))
 		}
-		if !a.reg.CanParse(ext) {
+		if !a.reg.CanParse(ext) && !(nkBin != "" && narakConvertible(ext)) {
 			return nil, domain.NewError(domain.ErrKindInvalidInput, fmt.Sprintf("no parser for extra extension %q", e))
 		}
 		if a.reg.SupportsExtension(ext) || seen[ext] {

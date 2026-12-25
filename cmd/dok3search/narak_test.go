@@ -110,3 +110,31 @@ func TestParseWithNarakStub(t *testing.T) {
 		t.Fatalf("Body = %q", parsed.NormalizedText)
 	}
 }
+
+func TestNormalizeExtraExtensionsAllowsNarakFormats(t *testing.T) {
+	rt := &adminRuntime{reg: parser.NewRegistry()}
+
+	// With narak disabled, .hwp and .xlsx are rejected.
+	t.Setenv("DOK3_NARAK_BIN", "off")
+	if _, err := rt.normalizeExtraExtensions([]string{"hwp"}); err == nil {
+		t.Fatal("expected .hwp to be rejected when DOK3_NARAK_BIN=off")
+	}
+
+	// With a valid nk binary path, narak-convertible extensions are accepted.
+	fakeNK := filepath.Join(t.TempDir(), "nk")
+	if err := os.WriteFile(fakeNK, []byte("stub"), 0o755); err != nil {
+		t.Fatalf("write fake nk: %v", err)
+	}
+	t.Setenv("DOK3_NARAK_BIN", fakeNK)
+	got, err := rt.normalizeExtraExtensions([]string{".HWP", "xlsx", "exe"})
+	if err == nil {
+		t.Fatalf("expected unknown .exe to be rejected, got %v", got)
+	}
+	got, err = rt.normalizeExtraExtensions([]string{".HWP", "xlsx", "hwp"})
+	if err != nil {
+		t.Fatalf("normalizeExtraExtensions with narak: %v", err)
+	}
+	if strings.Join(got, ",") != "hwp,xlsx" {
+		t.Fatalf("got %v, want [hwp xlsx]", got)
+	}
+}
