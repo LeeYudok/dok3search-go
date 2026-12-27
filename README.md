@@ -1,6 +1,8 @@
 # dok3search-go
 
-Pure Go, zero-dependency (`CGO_ENABLED=0`, empty `go.mod` `require`) air-gapped document and code search backend compatible with [`dok3search-rs`](https://github.com/LeeYudok/dok3search-rs) REST API and SPA frontend.
+Pure Go, zero-dependency (`CGO_ENABLED=0`, empty `go.mod` `require`) air-gapped document and code search backend compatible with the [`dok3search-rs`](https://github.com/LeeYudok/dok3search-rs) REST API. The web UI (SPA) ships in [`frontend/`](frontend/), taken from dok3search-rs `f5b89cc`, so one repository builds both the server and the UI.
+
+**[한국어 매뉴얼](docs/index.md)** · [Quick start](docs/quickstart.md) · [REST API](docs/rest.md) · [MCP / ACP / A2A](docs/agents.md)
 
 ## Why Pure Go + Zero Dependencies?
 
@@ -15,6 +17,7 @@ In air-gapped Windows environments where operators must modify code and rebuild 
 - **Parsers (Pure Go, Zero External Deps)**: Markdown, PlainText, HTML, DOCX, PDF (`FlateDecode`, `Tj`/`TJ`, UTF-16BE, `ToUnicode` CMap), HWPX (`archive/zip` + `encoding/xml`), Code symbols (Rust, Go, Java, JSP, JS/TS/TSX, Python, SQL), and optional [OCR](#ocr-on-prem-vision-model) of scanned PDF pages and PNG/JPEG files through an on-prem vision model.
 - **Agent Protocols**: MCP 7 tools (`--mcp-stdio` & `POST/GET /mcp` with `DOK3_MCP_AUTH_TOKENS` Bearer auth), ACP (`--acp-stdio` & `POST /acp`), A2A (`/.well-known/agent.json`, `POST /a2a`), `/llms.txt`.
 - **Connectors & Operations**: Read-only SQL guard, pure-Go PostgreSQL v3 & MySQL HandshakeV10 wire drivers, SQLite/Oracle adapters, Git/SVN connectors, block-compressed `documents_bodies.pack` + `documents_meta.json.gz`, slim `scan_state.json`, parallel multi-core directory scanning & indexing, durable `sources.json`/`index_jobs.json`/`source_cursors.json`, incremental mtime+size no-op scan, Blue-Green generations/rollback/recovery, offline LLM classifier (`DOK3_CLASSIFIER_ENDPOINT`, loopback/RFC1918 only), default manual & `DOK3_DESIGN_DIR` seed mode.
+- **dok3search-rs REST contract**: `POST /api/v1/sources` indexes the new source before it answers and `DELETE /api/v1/sources/{id}` drops its documents at once; `local_dir` sources accept `extra_extensions` (for example `["xml"]`) to also scan plain-text formats outside the default scan set (`json`, `yaml`, `yml`, `toml`, `xml`, `csv`; `txt` and `log` are scanned by default); `POST /api/v1/index/jobs` honors `source_id` and carries every other document over; `POST /api/v1/files` matches exact `paths` (also accepting `./`, a leading `/` and backslashes), `svcids` (derived from the file name like rs `svcid_of`) and file `names`, filters `source`/`source_id` on the source ID, returns `source`/`name`/`svcid`, returns bodies only with `include_body` (alias `body`), and counts a key as matched only through a returned file (`limit`, explicit `0` returns none).
 - **Air-Gap Windows Operations**: Pure `cmd.exe` scripts (`deploy/windows/*.cmd`) and native Windows SCM service (`--windows-service` via `advapi32.dll`, no NSSM required).
 
 ## Quick Start (Windows `cmd.exe` or Unix)
@@ -29,6 +32,16 @@ deploy\windows\run-console.cmd
 # Unix / macOS
 go run ./scripts/go/buildcheck
 CGO_ENABLED=0 go build -o bin/dok3search ./cmd/dok3search
+```
+
+## Web UI (`frontend/`)
+
+The server serves `frontend/dist` when it exists in the working directory, or the path in `DOK3_STATIC_DIR`. Building the UI needs Node.js 22+ and the pnpm packages pinned in `frontend/pnpm-lock.yaml` (in an air-gapped network, point pnpm at an internal registry mirror). The Go server itself still has zero external dependencies.
+
+```sh
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend run build   # type check + vite build → frontend/dist
+pnpm --dir frontend test
 ```
 
 ## Memory Tuning
@@ -65,7 +78,21 @@ set DOK3_OCR_MODEL=qwen2.5-vl-7b-instruct
 - Only pages without extractable text are sent; digital pages are parsed as before. With OCR on, `.png`, `.jpg` and `.jpeg` files are indexed too.
 - The page image goes to the model as it is stored in the PDF: JPEG (`DCTDecode`) streams unchanged, Flate-compressed gray/RGB/CMYK/1-bit images as PNG. Pages stored as `CCITTFaxDecode`, `JBIG2Decode` or `JPXDecode` images are skipped with a parse warning.
 - Recognized text is cached under `DOK3_DATA_DIR/ocr-cache`, keyed by image content, model and prompt, so a full rebuild never repeats a request. Turning OCR on re-parses PDFs that were indexed without it on the next sync.
-- A page whose request fails is indexed without its text and listed in the document's parse warnings.
+- With `nk` (narak-go) installed, `nk` still converts the PDF and the text recognized on its image-only pages is appended as `Page N (OCR)` sections.
+- A page whose request fails is indexed without its text, and a file with no other text is skipped. Neither is retried until the file changes or a full rebuild runs.
+
+## Supported Platforms
+
+Every CI run verifies `buildcheck` and the REST conformance suite (`scripts/check-conformance.py`) across:
+
+| Platform | Target | CI Jobs |
+| --- | --- | --- |
+| Ubuntu (Linux) | `linux/amd64` | `buildcheck`, `conformance`, `manual`, `frontend` |
+| Rocky Linux 9.8 (container) | `linux/amd64` | `rocky` (both checks) |
+| Windows | `windows/amd64` | `buildcheck`, `conformance` |
+| macOS | `darwin/arm64` | `buildcheck`, `conformance` |
+
+`go run ./scripts/go/buildcheck` also cross-compiles `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64` with `CGO_ENABLED=0`.
 
 ## Documentation
 

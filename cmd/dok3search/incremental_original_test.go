@@ -64,3 +64,78 @@ func TestIncrementalSyncKeepsOriginals(t *testing.T) {
 		}
 	}
 }
+
+func TestIncrementalScanCachesSkippedFilesAndAutoTagsSubdir(t *testing.T) {
+	src := t.TempDir()
+	corpusDir := filepath.Join(src, "nginx-docs")
+	if err := os.MkdirAll(corpusDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	validPath := filepath.Join(corpusDir, "ssl.md")
+	emptyPath := filepath.Join(corpusDir, "empty.md")
+	if err := os.WriteFile(validPath, []byte("# SSL\n\nTLS config guide.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(emptyPath, []byte("   \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := parser.NewRegistry()
+	res1, err := scanDirectory("local-markdown", "Local Documents", src, "guide", "local", reg, nil, nil, false, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res1.Changed {
+		t.Fatal("first scan must report Changed=true")
+	}
+	if len(res1.Docs) != 1 || len(res1.Skipped) != 1 {
+		t.Fatalf("first scan docs=%d skipped=%d, want 1 and 1", len(res1.Docs), len(res1.Skipped))
+	}
+	doc := res1.Docs[0]
+	if doc.Tag != "nginx-docs" {
+		t.Fatalf("doc.Tag = %q, want nginx-docs", doc.Tag)
+	}
+	hasLocal := false
+	hasSub := false
+	for _, tg := range doc.Tags {
+		if tg == "local" {
+			hasLocal = true
+		}
+		if tg == "nginx-docs" {
+			hasSub = true
+		}
+	}
+	if !hasLocal || !hasSub {
+		t.Fatalf("doc.Tags = %v, want both nginx-docs and local", doc.Tags)
+	}
+
+	// Second incremental scan with unchanged empty file must be a fast no-op.
+	lookup := func(id string) (domain.Document, bool) {
+		if id == doc.ID {
+			return doc, true
+		}
+		return domain.Document{}, false
+	}
+	res2, err := scanDirectory("local-markdown", "Local Documents", src, "guide", "local", reg, nil, res1.NextCache, false, nil, lookup, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.Changed {
+		t.Fatalf("second incremental scan with unchanged skipped file must have Changed=false")
+	}
+	if len(res2.Skipped) != 1 {
+		t.Fatalf("second scan skipped=%v, want cached skip reason preserved", res2.Skipped)
+	}
+
+	// Modifying the skipped file must invalidate its cache entry and re-index it.
+	if err := os.WriteFile(emptyPath, []byte("# Now Valid\n\nFilled content.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res3, err := scanDirectory("local-markdown", "Local Documents", src, "guide", "local", reg, nil, res2.NextCache, false, nil, lookup, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res3.Changed || len(res3.Docs) != 2 || len(res3.Skipped) != 0 {
+		t.Fatalf("third scan after fix got changed=%v docs=%d skipped=%v", res3.Changed, len(res3.Docs), res3.Skipped)
+	}
+}

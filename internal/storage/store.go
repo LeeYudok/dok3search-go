@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -212,6 +213,109 @@ func (s *Store) ListDocuments() []domain.Document {
 	return out
 }
 
+// SelectDocuments returns the documents accepted by keep with full bodies and
+// sections, sorted by ID, plus their stored original file names. Unlike
+// ListDocuments it reports a body pack read failure instead of returning
+// documents with empty bodies, and it reads only the pack blocks that hold
+// accepted documents, one block at a time.
+func (s *Store) SelectDocuments(keep func(domain.Document) bool) ([]domain.Document, map[string]string, error) {
+	s.mu.RLock()
+	out := make([]domain.Document, 0)
+	names := make(map[string]string)
+	refs := make(map[string]bodyRef)
+	for id, d := range s.docs {
+		if !keep(d) {
+			continue
+		}
+		out = append(out, d)
+		if n := s.filenames[id]; n != "" {
+			names[id] = n
+		}
+		if ref, ok := s.bodyIndex[id]; ok && d.Body == "" {
+			refs[id] = ref
+		}
+	}
+	root := s.root
+	bodyStart := s.bodyStart
+	bodyOffsets := s.bodyOffsets
+	s.mu.RUnlock()
+
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].ID < out[j].ID
+	})
+	if root == "" || len(refs) == 0 || len(bodyOffsets) < 2 {
+		return out, names, nil
+	}
+	pos := make(map[string]int, len(out))
+	for i := range out {
+		pos[out[i].ID] = i
+	}
+	byBlock := make(map[uint32][]string)
+	for id, ref := range refs {
+		byBlock[ref.blockIdx] = append(byBlock[ref.blockIdx], id)
+	}
+	blocks := make([]uint32, 0, len(byBlock))
+	for b := range byBlock {
+		blocks = append(blocks, b)
+	}
+	sort.Slice(blocks, func(i, j int) bool { return blocks[i] < blocks[j] })
+	packPath := filepath.Join(root, "documents_bodies.pack")
+	for _, b := range blocks {
+		entries, err := readBodyPackBlock(packPath, bodyStart, bodyOffsets, b)
+		if err != nil {
+			return nil, nil, err
+		}
+		found := make(map[string]storedBodyEntry, len(entries))
+		for _, e := range entries {
+			found[e.ID] = e
+		}
+		for _, id := range byBlock[b] {
+			e, ok := found[id]
+			if !ok {
+				return nil, nil, domain.NewError(domain.ErrKindStorage, "body pack is missing document "+id)
+			}
+			d := &out[pos[id]]
+			d.Body = e.Body
+			d.Markdown = e.Markdown
+			d.Sections = e.Sections
+		}
+	}
+	return out, names, nil
+}
+
+// GetDocumentStrict is GetDocument for rebuilds: it reports a body pack read
+// failure or a missing body entry instead of returning the document with an
+// empty body.
+func (s *Store) GetDocumentStrict(id string) (domain.Document, bool, error) {
+	s.mu.RLock()
+	d, ok := s.docs[id]
+	if !ok {
+		s.mu.RUnlock()
+		return domain.Document{}, false, nil
+	}
+	root := s.root
+	ref, hasRef := s.bodyIndex[id]
+	bodyStart := s.bodyStart
+	bodyOffsets := s.bodyOffsets
+	s.mu.RUnlock()
+	if root == "" || !hasRef || d.Body != "" || len(bodyOffsets) < 2 {
+		return d, true, nil
+	}
+	entries, err := readBodyPackBlock(filepath.Join(root, "documents_bodies.pack"), bodyStart, bodyOffsets, ref.blockIdx)
+	if err != nil {
+		return domain.Document{}, true, err
+	}
+	for _, e := range entries {
+		if e.ID == id {
+			d.Body = e.Body
+			d.Markdown = e.Markdown
+			d.Sections = e.Sections
+			return d, true, nil
+		}
+	}
+	return domain.Document{}, true, domain.NewError(domain.ErrKindStorage, "body pack is missing document "+id)
+}
+
 // GetDocument fetches a document by ID without ACL filtering (callers enforce ACL).
 func (s *Store) GetDocument(id string) (domain.Document, bool) {
 	s.mu.RLock()
@@ -305,6 +409,14 @@ func (s *Store) UpsertDocument(doc domain.Document, originalBytes []byte, filena
 
 // ReplaceAllBatch stores a full batch of documents efficiently with parallel original writes and block compression.
 func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]byte, filenames map[string]string) (uint64, error) {
+	return s.ReplaceAllBatchWithHook(docs, originals, filenames, nil)
+}
+
+// ReplaceAllBatchWithHook behaves like ReplaceAllBatch and runs afterCommit
+// after the new pack, metadata, and journal entry are written to disk, before
+// in-memory state is updated. If afterCommit returns an error, the on-disk
+// pack, metadata, and journal are rolled back and in-memory state stays intact.
+func (s *Store) ReplaceAllBatchWithHook(docs []domain.Document, originals map[string][]byte, filenames map[string]string, afterCommit func() error) (uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -412,32 +524,165 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 		}
 	}
 
-	s.seq++
-	s.docs = nextDocs
-	s.filenames = nextNames
-
+	nextSeq := s.seq + 1
 	if s.root != "" {
 		packPath := filepath.Join(s.root, "documents_bodies.pack")
-		idx, offs, start, err := writeBodyPack(packPath, sortedDocs)
+		metaPath := filepath.Join(s.root, "documents_meta.json.gz")
+
+		packBytes, idx, offs, start, err := encodeBodyPack(sortedDocs)
 		if err != nil {
 			return 0, err
 		}
-		s.bodyIndex = idx
-		s.bodyOffsets = offs
-		s.bodyStart = start
+		metaBytes, err := encodeMetaBytes(nextSeq, nextDocs, nextNames, s.classifications)
+		if err != nil {
+			return 0, err
+		}
 
+		packTmp, err := stageTempFile(packPath, packBytes)
+		if err != nil {
+			return 0, err
+		}
+		metaTmp, err := stageTempFile(metaPath, metaBytes)
+		if err != nil {
+			_ = os.Remove(packTmp)
+			return 0, err
+		}
+
+		packBackup := ""
+		if oldPack, err := os.ReadFile(packPath); err == nil {
+			if bak, bErr := stageTempFile(packPath, oldPack); bErr == nil {
+				packBackup = bak
+			} else {
+				_ = os.Remove(packTmp)
+				_ = os.Remove(metaTmp)
+				return 0, bErr
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(packTmp)
+			_ = os.Remove(metaTmp)
+			return 0, domain.WrapError(domain.ErrKindStorage, "backup documents_bodies.pack", err)
+		}
+
+		metaBackup := ""
+		if oldMeta, err := os.ReadFile(metaPath); err == nil {
+			if bak, bErr := stageTempFile(metaPath, oldMeta); bErr == nil {
+				metaBackup = bak
+			} else {
+				_ = os.Remove(packTmp)
+				_ = os.Remove(metaTmp)
+				if packBackup != "" {
+					_ = os.Remove(packBackup)
+				}
+				return 0, bErr
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(packTmp)
+			_ = os.Remove(metaTmp)
+			if packBackup != "" {
+				_ = os.Remove(packBackup)
+			}
+			return 0, domain.WrapError(domain.ErrKindStorage, "backup documents_meta.json.gz", err)
+		}
+
+		journalPath := filepath.Join(s.root, "journal.jsonl")
+		journalExisted := false
+		var origJournalSize int64
+		if fi, err := os.Stat(journalPath); err == nil {
+			journalExisted = true
+			origJournalSize = fi.Size()
+		} else if !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(packTmp)
+			_ = os.Remove(metaTmp)
+			if packBackup != "" {
+				_ = os.Remove(packBackup)
+			}
+			if metaBackup != "" {
+				_ = os.Remove(metaBackup)
+			}
+			return 0, domain.WrapError(domain.ErrKindStorage, "stat journal.jsonl", err)
+		}
+
+		restore := func(restoreMeta, restoreJournal bool) {
+			if packBackup != "" {
+				_ = renameWithRetry(packBackup, packPath)
+			} else {
+				_ = os.Remove(packPath)
+			}
+			if restoreMeta {
+				if metaBackup != "" {
+					_ = renameWithRetry(metaBackup, metaPath)
+				} else {
+					_ = os.Remove(metaPath)
+				}
+			} else if metaBackup != "" {
+				_ = os.Remove(metaBackup)
+			}
+			if restoreJournal {
+				if journalExisted {
+					_ = os.Truncate(journalPath, origJournalSize)
+				} else {
+					_ = os.Remove(journalPath)
+				}
+			}
+		}
+
+		if err := renameWithRetry(packTmp, packPath); err != nil {
+			_ = os.Remove(packTmp)
+			_ = os.Remove(metaTmp)
+			if packBackup != "" {
+				_ = os.Remove(packBackup)
+			}
+			if metaBackup != "" {
+				_ = os.Remove(metaBackup)
+			}
+			return 0, domain.WrapError(domain.ErrKindStorage, "commit documents_bodies.pack", err)
+		}
+		if err := renameWithRetry(metaTmp, metaPath); err != nil {
+			_ = os.Remove(metaTmp)
+			restore(false, false)
+			return 0, domain.WrapError(domain.ErrKindStorage, "commit documents_meta.json.gz", err)
+		}
 		if err := s.appendJournalLocked(JournalEntry{
-			Sequence:    s.seq,
+			Sequence:    nextSeq,
 			Op:          "batch_sync",
 			DocumentID:  fmt.Sprintf("count:%d", len(sortedDocs)),
 			TimestampMs: uint64(time.Now().UnixMilli()),
 		}); err != nil {
+			restore(true, false)
 			return 0, err
 		}
-		if err := s.saveMetaLocked(); err != nil {
+		if afterCommit != nil {
+			if err := afterCommit(); err != nil {
+				restore(true, true)
+				return 0, err
+			}
+		}
+
+		if packBackup != "" {
+			_ = os.Remove(packBackup)
+		}
+		if metaBackup != "" {
+			_ = os.Remove(metaBackup)
+		}
+		_ = os.Remove(filepath.Join(s.root, "documents.json"))
+
+		s.seq = nextSeq
+		s.docs = nextDocs
+		s.filenames = nextNames
+		s.bodyIndex = idx
+		s.bodyOffsets = offs
+		s.bodyStart = start
+		return s.seq, nil
+	}
+
+	if afterCommit != nil {
+		if err := afterCommit(); err != nil {
 			return 0, err
 		}
 	}
+	s.seq = nextSeq
+	s.docs = nextDocs
+	s.filenames = nextNames
 	return s.seq, nil
 }
 
@@ -510,6 +755,52 @@ func (s *Store) GetOriginal(id string) (domain.OriginalPayload, error) {
 		return domain.OriginalPayload{}, domain.NewError(domain.ErrKindStorage, "original blob SHA-256 integrity check failed")
 	}
 	return domain.OriginalPayload{Filename: filename, Bytes: raw}, nil
+}
+
+// GetAsset reads an extracted asset blob for docID and verifies its SHA-256 integrity.
+func (s *Store) GetAsset(docID, assetPath string) (domain.AssetPayload, error) {
+	normalized := strings.ReplaceAll(assetPath, "\\", "/")
+	cleanPath := strings.TrimPrefix(path.Clean("/"+normalized), "/")
+	if cleanPath == "" || cleanPath == "." {
+		return domain.AssetPayload{}, domain.NewError(domain.ErrKindInvalidInput, "asset path must not be empty")
+	}
+
+	s.mu.RLock()
+	doc, ok := s.docs[docID]
+	var hash string
+	var hasAsset bool
+	if ok && doc.Assets != nil {
+		hash, hasAsset = doc.Assets[cleanPath]
+	}
+	root := s.root
+	memBytes := s.originalsMem[hash]
+	s.mu.RUnlock()
+
+	if !ok {
+		return domain.AssetPayload{}, domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("document %q not found", docID))
+	}
+	if !hasAsset || hash == "" {
+		return domain.AssetPayload{}, domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("asset %q not found in document %q", cleanPath, docID))
+	}
+
+	var raw []byte
+	if root != "" {
+		var err error
+		raw, err = os.ReadFile(originalBlobPath(root, hash))
+		if err != nil {
+			return domain.AssetPayload{}, domain.WrapError(domain.ErrKindStorage, "read asset blob", err)
+		}
+	} else {
+		if memBytes == nil {
+			return domain.AssetPayload{}, domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("asset blob %q missing", cleanPath))
+		}
+		raw = append([]byte(nil), memBytes...)
+	}
+
+	if SHA256Hex(raw) != hash {
+		return domain.AssetPayload{}, domain.NewError(domain.ErrKindStorage, "asset blob SHA-256 integrity check failed")
+	}
+	return domain.AssetPayload{Filename: path.Base(cleanPath), Bytes: raw}, nil
 }
 
 // GetClassification returns stored or rule-derived classification for a document.
@@ -740,35 +1031,43 @@ func (s *Store) appendJournalLocked(entry JournalEntry) error {
 	return nil
 }
 
-func (s *Store) saveMetaLocked() error {
-	docs := make([]domain.Document, 0, len(s.docs))
-	for _, d := range s.docs {
+func encodeMetaBytes(seq uint64, docMap map[string]domain.Document, filenames map[string]string, classMap map[string]domain.DocumentClassification) ([]byte, error) {
+	docs := make([]domain.Document, 0, len(docMap))
+	for _, d := range docMap {
 		docs = append(docs, stripHeavyFields(d))
 	}
 	sort.Slice(docs, func(i, j int) bool { return docs[i].ID < docs[j].ID })
 	pm := persistedMeta{
-		Sequence:  s.seq,
+		Sequence:  seq,
 		Documents: docs,
-		Filenames: s.filenames,
-		ClassMap:  s.classifications,
+		Filenames: filenames,
+		ClassMap:  classMap,
 	}
 	raw, err := json.Marshal(pm)
 	if err != nil {
-		return domain.WrapError(domain.ErrKindStorage, "marshal documents_meta.json.gz", err)
+		return nil, domain.WrapError(domain.ErrKindStorage, "marshal documents_meta.json.gz", err)
 	}
 	var gzBuf bytes.Buffer
 	gw, err := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed)
 	if err != nil {
-		return domain.WrapError(domain.ErrKindStorage, "create gzip writer", err)
+		return nil, domain.WrapError(domain.ErrKindStorage, "create gzip writer", err)
 	}
 	if _, err := gw.Write(raw); err != nil {
 		_ = gw.Close()
-		return domain.WrapError(domain.ErrKindStorage, "compress documents_meta.json.gz", err)
+		return nil, domain.WrapError(domain.ErrKindStorage, "compress documents_meta.json.gz", err)
 	}
 	if err := gw.Close(); err != nil {
-		return domain.WrapError(domain.ErrKindStorage, "close gzip writer", err)
+		return nil, domain.WrapError(domain.ErrKindStorage, "close gzip writer", err)
 	}
-	if err := AtomicWrite(filepath.Join(s.root, "documents_meta.json.gz"), gzBuf.Bytes()); err != nil {
+	return gzBuf.Bytes(), nil
+}
+
+func (s *Store) saveMetaLocked() error {
+	raw, err := encodeMetaBytes(s.seq, s.docs, s.filenames, s.classifications)
+	if err != nil {
+		return err
+	}
+	if err := AtomicWrite(filepath.Join(s.root, "documents_meta.json.gz"), raw); err != nil {
 		return err
 	}
 	_ = os.Remove(filepath.Join(s.root, "documents.json"))

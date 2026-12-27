@@ -177,6 +177,7 @@ type RegisteredSource struct {
 	Relational      *RelationalSourceOptions `json:"relational,omitempty"`
 	DefaultCategory string                   `json:"default_category"`
 	DefaultTag      string                   `json:"default_tag"`
+	ExtraExtensions []string                 `json:"extra_extensions,omitempty"`
 	ManagedByEnv    bool                     `json:"managed_by_env"`
 	CreatedAtMs     uint64                   `json:"created_at_ms"`
 	LastSyncedAtMs  *uint64                  `json:"last_synced_at_ms"`
@@ -193,6 +194,9 @@ type CreateSourceRequest struct {
 	Relational      *RelationalSourceOptions `json:"relational,omitempty"`
 	DefaultCategory string                   `json:"default_category,omitempty"`
 	DefaultTag      string                   `json:"default_tag,omitempty"`
+	// ExtraExtensions adds parseable extensions outside the default scan set
+	// (for example "xml") to a local_dir source.
+	ExtraExtensions []string `json:"extra_extensions,omitempty"`
 }
 
 // UpsertDocumentRequest is the payload for PUT /api/v1/documents/{id}.

@@ -19,9 +19,21 @@ var tmpSeq atomic.Uint64
 // AtomicWrite writes bytes to a sibling temp file, fsyncs and closes it BEFORE renaming
 // (Windows-safe), and retries briefly on os.ErrPermission (Windows AV/EDR lock).
 func AtomicWrite(path string, data []byte) error {
+	tmp, err := stageTempFile(path, data)
+	if err != nil {
+		return err
+	}
+	if err := renameWithRetry(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return domain.WrapError(domain.ErrKindStorage, "rename temp file", err)
+	}
+	return nil
+}
+
+func stageTempFile(path string, data []byte) (string, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return domain.WrapError(domain.ErrKindStorage, "create dir", err)
+		return "", domain.WrapError(domain.ErrKindStorage, "create dir", err)
 	}
 	base := filepath.Base(path)
 	seq := tmpSeq.Add(1)
@@ -29,27 +41,30 @@ func AtomicWrite(path string, data []byte) error {
 
 	f, err := os.Create(tmp)
 	if err != nil {
-		return domain.WrapError(domain.ErrKindStorage, "create temp file", err)
+		return "", domain.WrapError(domain.ErrKindStorage, "create temp file", err)
 	}
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmp)
-		return domain.WrapError(domain.ErrKindStorage, "write temp file", err)
+		return "", domain.WrapError(domain.ErrKindStorage, "write temp file", err)
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmp)
-		return domain.WrapError(domain.ErrKindStorage, "sync temp file", err)
+		return "", domain.WrapError(domain.ErrKindStorage, "sync temp file", err)
 	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmp)
-		return domain.WrapError(domain.ErrKindStorage, "close temp file", err)
+		return "", domain.WrapError(domain.ErrKindStorage, "close temp file", err)
 	}
+	return tmp, nil
+}
 
+func renameWithRetry(src, dst string) error {
 	delays := []time.Duration{5 * time.Millisecond, 10 * time.Millisecond, 20 * time.Millisecond, 40 * time.Millisecond}
 	var lastErr error
 	for i := 0; i <= len(delays); i++ {
-		if err := os.Rename(tmp, path); err == nil {
+		if err := os.Rename(src, dst); err == nil {
 			return nil
 		} else {
 			lastErr = err
@@ -59,8 +74,7 @@ func AtomicWrite(path string, data []byte) error {
 			time.Sleep(delays[i])
 		}
 	}
-	_ = os.Remove(tmp)
-	return domain.WrapError(domain.ErrKindStorage, "rename temp file", lastErr)
+	return lastErr
 }
 
 // CleanupStaleTemps removes leftover .*.tmp.* files in dir.

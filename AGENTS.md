@@ -22,12 +22,19 @@ Machine-readable metadata lives in `AGENTS.yaml`. Keep `AGENTS.md` and `AGENTS.y
 - Empty slices in JSON DTOs must serialize as `[]` (never `null`).
 - Windows-safe atomic file replacement: always `Sync()` then `Close()` before `os.Rename()`, with retry on `os.ErrPermission`.
 
+## Frontend (`frontend/`)
+
+- The SPA came from dok3search-rs `f5b89cc` `frontend/` (#31). It talks to the server only through the REST contract, so keep REST changes compatible with it.
+- JavaScript dependencies live only in `frontend/pnpm-lock.yaml`; they never touch `go.mod`. Use `pnpm install --frozen-lockfile` (lock file as-is).
+- The in-browser manual sample reads `docs/index.md` (`frontend/src/local-samples.ts`).
+- Verify with `pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend run build && pnpm --dir frontend test` (CI job `frontend`).
+
 ## Verification
 
-Single entrypoint (also used by CI on Ubuntu and Windows):
+Single entrypoint (also used by CI on Ubuntu, Windows, macOS and Rocky Linux 9.8):
 
 ```sh
 go run ./scripts/go/buildcheck
 ```
 
-This runs `gofmt` check, `go.mod` zero-require check, `go vet ./...`, `CGO_ENABLED=0 go build ./...`, Windows `amd64` cross-compile, `go test -race ./...`, and `go run ./scripts/go/rulecheck` under `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off`.
+This runs `gofmt` check, `go.mod` zero-require check, `go vet ./...`, `CGO_ENABLED=0 go build ./...`, Linux/macOS/Windows cross-compile, `go test -race ./...`, and `go run ./scripts/go/rulecheck` under `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off`.

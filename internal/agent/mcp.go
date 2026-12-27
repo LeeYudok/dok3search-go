@@ -365,6 +365,10 @@ func (s *MCPServer) callSearch(principal domain.Principal, id, rawArgs json.RawM
 	}
 	var parts []string
 	switch preset {
+	case "":
+		if strings.TrimSpace(a.Path) != "" {
+			parts = append(parts, "path:"+strings.TrimSpace(a.Path))
+		}
 	case "api":
 		if strings.TrimSpace(a.Endpoint) != "" {
 			parts = append(parts, strings.TrimSpace(a.Endpoint))

@@ -220,3 +220,38 @@ func TestPhraseAndLevenshteinFuzzySearch(t *testing.T) {
 		}
 	}
 }
+
+func TestAnchoredPathOperator(t *testing.T) {
+	idx := NewInMemory("gen-anchored-path", analyzer.NewBuiltinEngine())
+	idx.UpsertDocument(makeTestDoc("go-main", "Go", "Effective Go guide", "guide", domain.PublicScope(), "go-docs/index.html"))
+	idx.UpsertDocument(makeTestDoc("go-sw", "Go SW", "Effective Go local copy", "guide", domain.PublicScope(), "sw-go-docs/index.html"))
+	idx.Commit(nil)
+
+	anchored := domain.DefaultSearchRequest()
+	anchored.Query = "path:go-docs/ Effective"
+	aResp := idx.Search(domain.AnonymousPublic(), anchored)
+	if aResp.TotalHits != 1 || aResp.Hits[0].DocumentID != "go-main" {
+		t.Fatalf("anchored path:go-docs/ got %+v, want only go-main", aResp.Hits)
+	}
+
+	unanchored := domain.DefaultSearchRequest()
+	unanchored.Query = "path:go-docs Effective"
+	uResp := idx.Search(domain.AnonymousPublic(), unanchored)
+	if uResp.TotalHits != 2 {
+		t.Fatalf("unanchored path:go-docs got %d hits, want 2", uResp.TotalHits)
+	}
+}
+
+func TestCharNgramFallbackDoesNotPolluteUnrelatedDocs(t *testing.T) {
+	idx := NewInMemory("gen-ngram-clean", analyzer.NewBuiltinEngine())
+	idx.UpsertDocument(makeTestDoc("match-doc", "A", "foobarbazqux token", "guide", domain.PublicScope(), "a.md"))
+	idx.UpsertDocument(makeTestDoc("noise-doc", "B", "foxxxxxxxxxxxxxxxxx", "guide", domain.PublicScope(), "b.md"))
+	idx.Commit(nil)
+
+	req := domain.DefaultSearchRequest()
+	req.Query = "foobarbazqux"
+	resp := idx.Search(domain.AnonymousPublic(), req)
+	if resp.TotalHits != 1 || resp.Hits[0].DocumentID != "match-doc" {
+		t.Fatalf("ngram fallback got %+v, want only match-doc", resp.Hits)
+	}
+}
