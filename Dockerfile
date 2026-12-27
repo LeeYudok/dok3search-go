@@ -2,11 +2,12 @@
 
 FROM node:22-bookworm-slim AS frontend
 WORKDIR /build/frontend
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+COPY frontend/package.json frontend/pnpm-lock.yaml ./
+# corepack takes the pnpm version from packageManager in package.json.
+RUN corepack enable && pnpm install --frozen-lockfile
 COPY frontend/ ./
 COPY docs/index.md /build/docs/index.md
-RUN npm run build
+RUN pnpm run build
 
 FROM golang:1.26-bookworm AS backend
 WORKDIR /build
