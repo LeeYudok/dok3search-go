@@ -1,0 +1,40 @@
+# Build the Go server and SPA for Kubernetes.
+
+FROM node:22-bookworm-slim AS frontend
+WORKDIR /build/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+COPY docs/index.md /build/docs/index.md
+RUN npm run build
+
+FROM golang:1.26-bookworm AS backend
+WORKDIR /build
+COPY go.mod ./
+COPY . .
+RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
+    go build -trimpath -ldflags='-s -w' -o /out/dok3search ./cmd/dok3search
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 dok3 \
+    && useradd --uid 10001 --gid 10001 --home-dir /app --no-create-home --shell /usr/sbin/nologin dok3 \
+    && install -d -o dok3 -g dok3 /data
+WORKDIR /app
+COPY --from=backend /out/dok3search /usr/local/bin/dok3search
+COPY --chown=dok3:dok3 --from=frontend /build/frontend/dist /app/frontend/dist
+COPY --chown=dok3:dok3 frontend/src/samples /app/knowledge/samples
+COPY --chown=dok3:dok3 docs /app/knowledge/manual
+RUN chmod -R a+rX /app/knowledge /app/frontend/dist
+ENV DOK3_BIND=0.0.0.0 \
+    DOK3_PORT=8080 \
+    DOK3_STATIC_DIR=/app/frontend/dist \
+    DOK3_DESIGN_DIR=/app/knowledge/samples/design \
+    DOK3_SOURCE_DIR=/app/knowledge \
+    DOK3_DATA_DIR=/data/go \
+    DOK3_ALLOW_NON_LOOPBACK_BIND=true
+USER dok3:dok3
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/dok3search"]

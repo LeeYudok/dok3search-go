@@ -1,0 +1,8 @@
+.git
+.jj
+bin
+frontend/node_modules
+frontend/dist
+**/target
+**/*.test
+**/*.out
