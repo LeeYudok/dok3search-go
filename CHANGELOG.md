@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `DOK3_OCR_ENDPOINT` 를 정하면 글자가 없는 스캔 PDF 쪽과 PNG·JPEG 파일을 사내 비전 모델로 읽어 색인합니다. `nk` 로 변환한 PDF 에도 적용됩니다 (#22).
+
 ## [0.2.0] - 2026-12-27
 
 - `narak-go` 의 `nk` 가 있으면 HWP·HWPX·XLSX 같은 문서를 Markdown 으로 바꿔 색인합니다. 이 형식들을 `extra_extensions` 에도 넣을 수 있습니다 (#33).

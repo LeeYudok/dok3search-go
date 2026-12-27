@@ -29,6 +29,9 @@
 | `DOK3_ANALYZER_PROFILE` | `builtin`, `lindera`, `nori-mixed`, `nori-discard` 중 선택한다. 프로필을 생략하면 기본은 `builtin`이며 사전 경로를 지정한 경우 `nori-mixed`를 사용한다 |
 | `DOK3_DICT_PATH`, `DOK3_USER_DICT_PATH`, `DOK3_SYNONYMS_PATH` | 사전, 사용자 사전, 동의어 파일 경로 |
 | `DOK3_CLASSIFIER_ENDPOINT`, `DOK3_CLASSIFIER_MODEL` | 선택한 분류 서버와 모델. [분류기](../internal/classifier/)는 루프백 또는 RFC 1918 사설 주소의 HTTP만 허용한다 |
+| `DOK3_OCR_ENDPOINT` | 글자가 없는 PDF 쪽과 PNG·JPEG 파일을 읽을 비전 모델 서버. 비우면 OCR을 끈다. 루프백 또는 RFC 1918 사설 주소의 HTTP만 허용한다. 자세한 동작은 [README](../README.md#ocr-on-prem-vision-model)를 참조한다 |
+| `DOK3_OCR_MODEL`, `DOK3_OCR_API_KEY`, `DOK3_OCR_PROMPT` | 모델 이름, Bearer 키, 그림과 함께 보낼 지시문. `DOK3_OCR_ENDPOINT` 없이 정하면 시작하지 않는다 |
+| `DOK3_OCR_CONCURRENCY`, `DOK3_OCR_TIMEOUT_SECS`, `DOK3_OCR_MAX_PAGES` | 동시 요청 수(기본 2), 쪽마다 기다릴 초(기본 120), PDF 하나에서 읽을 최대 쪽수(기본 50) |
 
 ## REST 인증
 

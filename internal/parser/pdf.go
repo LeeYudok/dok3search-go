@@ -49,79 +49,14 @@ func ParsePDF(filename string, raw []byte) (domain.ParsedDocument, error) {
 // parsePDF is ParsePDF with optional OCR: when engine is set, pages without
 // extractable text have their page image recognized, up to ocrMaxPages.
 func parsePDF(filename string, raw []byte, engine OCREngine, ocrMaxPages int) (domain.ParsedDocument, error) {
-	if !bytes.Contains(raw[:min(len(raw), 1024)], []byte("%PDF-")) {
-		return domain.ParsedDocument{}, domain.NewError(domain.ErrKindParse, filename+": invalid pdf header")
-	}
-
-	objs := parsePDFObjects(raw)
-	if len(objs) == 0 {
-		return domain.ParsedDocument{}, domain.NewError(domain.ErrKindParse, filename+": pdf has no objects")
-	}
-
-	// Collect ToUnicode CMap mappings from all decoded streams.
-	cmap := make(map[uint32]string)
-	decodedStreams := make(map[int][]byte)
-	for id, obj := range objs {
-		if !obj.hasStream {
-			continue
-		}
-		dec := decodePDFStream(obj)
-		if len(dec) == 0 {
-			continue
-		}
-		decodedStreams[id] = dec
-		if bytes.Contains(dec, []byte("beginbfchar")) || bytes.Contains(dec, []byte("beginbfrange")) {
-			parseToUnicodeCMap(string(dec), cmap)
-		}
-	}
-
-	// Order pages deterministically by object ID.
-	var pageObjIDs []int
-	for id, obj := range objs {
-		if obj.isPage && len(obj.contentIDs) > 0 {
-			pageObjIDs = append(pageObjIDs, id)
-		}
-	}
-	sort.Ints(pageObjIDs)
-
-	var pageTexts []string
-	if len(pageObjIDs) > 0 {
-		for _, pid := range pageObjIDs {
-			var pageBuf strings.Builder
-			for _, cid := range objs[pid].contentIDs {
-				if stream := decodedStreams[cid]; len(stream) > 0 {
-					t := extractPDFContentText(stream, cmap)
-					if t != "" {
-						if pageBuf.Len() > 0 {
-							pageBuf.WriteByte('\n')
-						}
-						pageBuf.WriteString(t)
-					}
-				}
-			}
-			pageTexts = append(pageTexts, strings.TrimSpace(pageBuf.String()))
-		}
-	} else {
-		// Without a page tree there is no page image to recognize.
-		engine = nil
-		// Fallback: scan all decoded streams containing BT/ET text blocks in object ID order.
-		var streamIDs []int
-		for id := range decodedStreams {
-			streamIDs = append(streamIDs, id)
-		}
-		sort.Ints(streamIDs)
-		for _, id := range streamIDs {
-			dec := decodedStreams[id]
-			if bytes.Contains(dec, []byte("BT")) && (bytes.Contains(dec, []byte("Tj")) || bytes.Contains(dec, []byte("TJ"))) {
-				if t := strings.TrimSpace(extractPDFContentText(dec, cmap)); t != "" {
-					pageTexts = append(pageTexts, t)
-				}
-			}
-		}
+	objs, pageObjIDs, pageTexts, err := extractPDFPages(filename, raw)
+	if err != nil {
+		return domain.ParsedDocument{}, err
 	}
 
 	warnings := []string{"PDF layout, tables, and embedded images are flattened to plain text"}
-	if engine != nil {
+	// Without a page tree there is no page image to recognize.
+	if engine != nil && len(pageObjIDs) > 0 {
 		warnings = append(warnings, ocrPDFPages(objs, pageObjIDs, pageTexts, engine, ocrMaxPages)...)
 	}
 	var sections []domain.DocumentSection
@@ -169,6 +104,82 @@ func parsePDF(filename string, raw []byte, engine OCREngine, ocrMaxPages int) (d
 		NormalizedText: norm,
 		ParseWarnings:  warnings,
 	}, nil
+}
+
+// extractPDFPages returns the PDF's objects, its page object IDs and the text of
+// each page ("" when a page has none). Without a page tree the IDs are empty and
+// the texts come from every content stream in object ID order.
+func extractPDFPages(filename string, raw []byte) (map[int]*pdfObject, []int, []string, error) {
+	if !bytes.Contains(raw[:min(len(raw), 1024)], []byte("%PDF-")) {
+		return nil, nil, nil, domain.NewError(domain.ErrKindParse, filename+": invalid pdf header")
+	}
+
+	objs := parsePDFObjects(raw)
+	if len(objs) == 0 {
+		return nil, nil, nil, domain.NewError(domain.ErrKindParse, filename+": pdf has no objects")
+	}
+
+	// Collect ToUnicode CMap mappings from all decoded streams.
+	cmap := make(map[uint32]string)
+	decodedStreams := make(map[int][]byte)
+	for id, obj := range objs {
+		if !obj.hasStream {
+			continue
+		}
+		dec := decodePDFStream(obj)
+		if len(dec) == 0 {
+			continue
+		}
+		decodedStreams[id] = dec
+		if bytes.Contains(dec, []byte("beginbfchar")) || bytes.Contains(dec, []byte("beginbfrange")) {
+			parseToUnicodeCMap(string(dec), cmap)
+		}
+	}
+
+	// Order pages deterministically by object ID.
+	var pageObjIDs []int
+	for id, obj := range objs {
+		if obj.isPage && len(obj.contentIDs) > 0 {
+			pageObjIDs = append(pageObjIDs, id)
+		}
+	}
+	sort.Ints(pageObjIDs)
+
+	var pageTexts []string
+	if len(pageObjIDs) > 0 {
+		for _, pid := range pageObjIDs {
+			var pageBuf strings.Builder
+			for _, cid := range objs[pid].contentIDs {
+				if stream := decodedStreams[cid]; len(stream) > 0 {
+					t := extractPDFContentText(stream, cmap)
+					if t != "" {
+						if pageBuf.Len() > 0 {
+							pageBuf.WriteByte('\n')
+						}
+						pageBuf.WriteString(t)
+					}
+				}
+			}
+			pageTexts = append(pageTexts, strings.TrimSpace(pageBuf.String()))
+		}
+	} else {
+		// Fallback: scan all decoded streams containing BT/ET text blocks in object ID order.
+		var streamIDs []int
+		for id := range decodedStreams {
+			streamIDs = append(streamIDs, id)
+		}
+		sort.Ints(streamIDs)
+		for _, id := range streamIDs {
+			dec := decodedStreams[id]
+			if bytes.Contains(dec, []byte("BT")) && (bytes.Contains(dec, []byte("Tj")) || bytes.Contains(dec, []byte("TJ"))) {
+				if t := strings.TrimSpace(extractPDFContentText(dec, cmap)); t != "" {
+					pageTexts = append(pageTexts, t)
+				}
+			}
+		}
+	}
+
+	return objs, pageObjIDs, pageTexts, nil
 }
 
 func parsePDFObjects(raw []byte) map[int]*pdfObject {

@@ -518,6 +518,37 @@ func ocrPDFPages(objs map[int]*pdfObject, pageIDs []int, pageTexts []string, eng
 	return warnings
 }
 
+// OCRPage is the text recognized on one image-only PDF page.
+type OCRPage struct {
+	Number int // 1-based
+	Text   string
+}
+
+// OCRScannedPDFPages recognizes the pages of a PDF that have no extractable
+// text, for callers that convert the rest of the document with another tool.
+// It returns nothing when OCR is off or the PDF cannot be read.
+func (r *Registry) OCRScannedPDFPages(filename string, raw []byte) ([]OCRPage, []string) {
+	if r.ocr == nil {
+		return nil, nil
+	}
+	objs, pageIDs, texts, err := extractPDFPages(filename, raw)
+	if err != nil || len(pageIDs) == 0 {
+		return nil, nil
+	}
+	hadText := make([]bool, len(texts))
+	for i, t := range texts {
+		hadText[i] = t != ""
+	}
+	warnings := ocrPDFPages(objs, pageIDs, texts, r.ocr, r.ocrMaxPages)
+	var pages []OCRPage
+	for i, t := range texts {
+		if t != "" && !hadText[i] {
+			pages = append(pages, OCRPage{Number: i + 1, Text: t})
+		}
+	}
+	return pages, warnings
+}
+
 // imageMIME sniffs PNG and JPEG signatures.
 func imageMIME(raw []byte) string {
 	switch {

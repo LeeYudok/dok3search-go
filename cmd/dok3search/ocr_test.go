@@ -101,6 +101,7 @@ func mixedPDF(t *testing.T) []byte {
 // already-indexed PDFs (scan-cache hits) and new image files on the next
 // incremental sync, and that a later sync does not repeat the OCR requests.
 func TestIncrementalSyncOCRsAfterEnabling(t *testing.T) {
+	t.Setenv("DOK3_NARAK_BIN", "off")
 	src := t.TempDir()
 	dataDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "contract.pdf"), mixedPDF(t), 0o644); err != nil {
@@ -163,5 +164,73 @@ func TestIncrementalSyncOCRsAfterEnabling(t *testing.T) {
 	res, err := svc.Search(domain.AnonymousPublic(), domain.SearchRequest{Query: "계약 조항"})
 	if err != nil || len(res.Hits) == 0 {
 		t.Fatalf("search for OCR text: %v hits=%d", err, len(res.Hits))
+	}
+}
+
+// scannedPDF has a single JPEG-only page, so it is skipped without OCR.
+func scannedPDF(t *testing.T) []byte {
+	t.Helper()
+	raw := mixedPDF(t)
+	start := bytes.Index(raw, []byte("1 0 obj"))
+	end := bytes.Index(raw, []byte("3 0 obj"))
+	return append(append([]byte{}, raw[:start]...), raw[end:]...)
+}
+
+// TestScanDirectoryOCRsCachedSkippedPDF checks that a PDF cached as skipped for
+// having no text is parsed again once OCR is on, and then only once.
+func TestScanDirectoryOCRsCachedSkippedPDF(t *testing.T) {
+	t.Setenv("DOK3_NARAK_BIN", "off")
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "scan.pdf"), scannedPDF(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scan := func(reg *parser.Registry, prev map[string]cachedFileEntry) scanResult {
+		t.Helper()
+		res, err := scanDirectory("s", "s", src, "", "", reg, nil, prev, false, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	off := scan(parser.NewRegistry(), nil)
+	if len(off.Docs) != 0 || !off.NextCache["scan.pdf"].Skipped {
+		t.Fatalf("without OCR: docs=%d cache=%+v", len(off.Docs), off.NextCache)
+	}
+	eng := &countingOCR{text: "스캔된 계약 조항"}
+	reg := parser.NewRegistryWithOCR(eng, 0)
+	on := scan(reg, off.NextCache)
+	if len(on.Docs) != 1 || !strings.Contains(on.Docs[0].Body, "스캔된 계약 조항") {
+		t.Fatalf("with OCR: docs=%+v skipped=%v", on.Docs, on.Skipped)
+	}
+	if again := scan(reg, on.NextCache); again.Changed || eng.calls.Load() != 1 {
+		t.Fatalf("second scan: changed=%v calls=%d", again.Changed, eng.calls.Load())
+	}
+	if back := scan(parser.NewRegistry(), on.NextCache); !back.Changed || len(back.Docs) != 0 {
+		t.Fatalf("OCR off again: changed=%v docs=%d", back.Changed, len(back.Docs))
+	}
+}
+
+// TestNarakPDFGetsOCRPages checks that a PDF converted by nk keeps nk's Markdown
+// and gains the text of its image-only page.
+func TestNarakPDFGetsOCRPages(t *testing.T) {
+	nk := writeNKStub(t)
+	raw := mixedPDF(t)
+	eng := &countingOCR{text: "스캔된 계약 조항"}
+	doc, err := parseDocumentWithNarak(parser.NewRegistryWithOCR(eng, 0), nk, "contract.pdf", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.Title != "Narak Title" || !strings.Contains(doc.NormalizedText, "Converted from narak-go body.") {
+		t.Fatalf("nk text lost: %+v", doc)
+	}
+	if !strings.Contains(doc.NormalizedText, "스캔된 계약 조항") || !strings.Contains(doc.Markdown, "## Page 2 (OCR)") {
+		t.Fatalf("OCR text missing: %q", doc.Markdown)
+	}
+	if n := eng.calls.Load(); n != 1 {
+		t.Fatalf("OCR calls = %d, want 1 (only the scanned page)", n)
+	}
+	plain, err := parseDocumentWithNarak(parser.NewRegistry(), nk, "contract.pdf", raw)
+	if err != nil || strings.Contains(plain.Markdown, "(OCR)") {
+		t.Fatalf("without OCR: err=%v md=%q", err, plain.Markdown)
 	}
 }
