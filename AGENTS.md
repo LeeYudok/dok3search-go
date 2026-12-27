@@ -24,9 +24,9 @@ Machine-readable metadata lives in `AGENTS.yaml`. Keep `AGENTS.md` and `AGENTS.y
 ## Frontend (`frontend/`)
 
 - The SPA came from dok3search-rs `f5b89cc` `frontend/` (#31). It talks to the server only through the REST contract, so keep REST changes compatible with it.
-- npm dependencies live only in `frontend/package-lock.json`; they never touch `go.mod`. Use `npm ci` (lock file as-is).
+- JavaScript dependencies live only in `frontend/pnpm-lock.yaml`; they never touch `go.mod`. Use `pnpm install --frozen-lockfile` (lock file as-is).
 - The in-browser manual sample reads `docs/index.md` (`frontend/src/local-samples.ts`).
-- Verify with `npm --prefix frontend ci && npm --prefix frontend run build && npm --prefix frontend test` (CI job `frontend`).
+- Verify with `pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend run build && pnpm --dir frontend test` (CI job `frontend`).
 
 ## Verification
 

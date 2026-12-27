@@ -50,9 +50,9 @@
 | `DocumentSection` | `section_id string`, `heading string`, `anchor string`, `order int`, `line_start int`, `line_end int`, `body string` |
 | `SectionSummary` | `section_id string`, `heading string`, `anchor string`, `order int`, `line_start int`, `line_end int` |
 | `DocumentFormatLinks` | `markdown_id string`, `yaml_id string` |
-| `Document` | `id string`, `revision_id string`, `source_id string`, `source string`, `title string`, `summary string`, `category string`, `topic? *string`, `tag string`, `tags []string`, `keywords []string`, `language string`, `version string`, `date *string`, `source_uri string`, `sample_path *string`, `acl_scope AclScope`, `content_hash string`, `body string`, `markdown *string`, `sections []DocumentSection` |
+| `Document` | `id string`, `revision_id string`, `source_id string`, `source string`, `title string`, `summary string`, `category string`, `topic? *string`, `tag string`, `tags []string`, `keywords []string`, `language string`, `version string`, `date *string`, `source_uri string`, `sample_path *string`, `acl_scope AclScope`, `content_hash string`, `body string`, `markdown *string`, `sections []DocumentSection`, `assets? map[string]string` |
 | `DocumentDetail` | `id string`, `revision_id string`, `source_id string`, `source string`, `title string`, `summary string`, `category string`, `topic? *string`, `tag string`, `tags []string`, `keywords []string`, `language string`, `version string`, `date *string`, `source_uri string`, `sample_path *string`, `acl_scope AclScope`, `body string`, `markdown *string`, `sections []SectionSummary`, `formats *DocumentFormatLinks` |
-| `ParsedDocument` | `title string`, `summary string`, `sections []DocumentSection`, `normalized_text string`, `symbols? []string`, `parse_warnings []string` |
+| `ParsedDocument` | `title string`, `summary string`, `sections []DocumentSection`, `normalized_text string`, `markdown? string`, `symbols? []string`, `parse_warnings []string` |
 | `SectionReadRequest` | `document_id string`, `section_id string`, `cursor? *int`, `max_chars int` |
 | `SectionCitation` | `source_uri string`, `section string`, `line_start? *int`, `line_end? *int` |
 | `SectionReadResponse` | `source_revision string`, `heading_path []string`, `citation SectionCitation`, `text string`, `next_cursor *int`, `truncated bool` |

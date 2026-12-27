@@ -24,7 +24,8 @@
 | GET | `/api/v1/search/recommendations` | 쿼리 매개변수 `q`, `category`, `limit` |
 | GET | `/api/v1/documents/{id}` | 본문과 섹션 목록 |
 | GET | `/api/v1/documents/{id}/sections/{sid}` | `cursor`, `max_chars`로 구간 지정 |
-| GET | `/api/v1/documents/{id}/original` | 원본 파일 바이트 |
+| GET | `/api/v1/documents/{id}/original` | 원본 파일 바이트 (`?inline=1`로 PDF 인라인 보기 지원) |
+| GET | `/api/v1/documents/{id}/assets/{path...}` | 문서에 포함된 이미지 에셋 바이트 |
 | GET | `/api/v1/documents/{id}/classification` | 요약, 분류, 태그, 잠금 상태 |
 
 분석 요청의 `text`는 공백을 제외한 내용이 있어야 하며 원문은 최대 65,536바이트다. `split_identifiers`와 `char_ngrams`는 기본값이 모두 `true`다. 결과의 `normalized_query_terms`와 `terms`를 비교해 검색어가 어떻게 분리됐는지 확인한다.

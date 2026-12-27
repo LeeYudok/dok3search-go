@@ -69,6 +69,7 @@ type Document struct {
 	Body        string            `json:"body"`
 	Markdown    *string           `json:"markdown"`
 	Sections    []DocumentSection `json:"sections"`
+	Assets      map[string]string `json:"assets,omitempty"`
 }
 
 // DocumentDetail is returned by GET /api/v1/documents/{id}.
@@ -133,6 +134,8 @@ type ParsedDocument struct {
 	Summary        string            `json:"summary"`
 	Sections       []DocumentSection `json:"sections"`
 	NormalizedText string            `json:"normalized_text"`
+	Markdown       string            `json:"markdown,omitempty"`
+	Assets         map[string][]byte `json:"-"`
 	Symbols        []string          `json:"symbols,omitempty"`
 	ParseWarnings  []string          `json:"parse_warnings"`
 }
@@ -176,6 +179,12 @@ type SectionReadResponse struct {
 
 // OriginalPayload holds the verified raw bytes and download filename for a document.
 type OriginalPayload struct {
+	Filename string
+	Bytes    []byte
+}
+
+// AssetPayload holds the verified raw bytes and filename for an extracted document asset.
+type AssetPayload struct {
 	Filename string
 	Bytes    []byte
 }

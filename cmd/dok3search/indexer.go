@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -28,8 +31,108 @@ type cachedFileEntry struct {
 	Size        int64  `json:"size"`
 	DocID       string `json:"doc_id"`
 	Filename    string `json:"filename"`
+	ParserVer   int    `json:"parser_ver,omitempty"`
 	Skipped     bool   `json:"skipped,omitempty"`
 	SkipReason  string `json:"skip_reason,omitempty"`
+}
+
+var reMarkdownImage = regexp.MustCompile(`!\[[^\]]*\]\(([^)\r\n]+)\)`)
+
+func isMarkdownExt(ext string) bool {
+	switch ext {
+	case "md", "mdx", "markdown", "mdown", "mkd":
+		return true
+	default:
+		return false
+	}
+}
+
+func scanCacheVersionForExt(ext, nkBin string) int {
+	if nkBin != "" && narakConvertible(ext) {
+		return 3
+	}
+	if isMarkdownExt(ext) {
+		return 2
+	}
+	return 0
+}
+
+func collectLocalMarkdownAssets(absRoot, docAbsPath, mdText string) map[string][]byte {
+	docDir := filepath.Dir(docAbsPath)
+	matches := reMarkdownImage.FindAllStringSubmatch(mdText, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	var assets map[string][]byte
+	var totalBytes int64
+	for _, m := range matches {
+		target := strings.TrimSpace(m[1])
+		if target == "" {
+			continue
+		}
+		if strings.HasPrefix(target, "<") {
+			if end := strings.IndexByte(target, '>'); end > 1 {
+				target = target[1:end]
+			}
+		} else if idx := strings.IndexAny(target, " \t"); idx >= 0 {
+			target = target[:idx]
+		}
+		lower := strings.ToLower(target)
+		if target == "" || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
+			strings.HasPrefix(lower, "data:") || strings.HasPrefix(target, "#") {
+			continue
+		}
+		if hashIdx := strings.IndexByte(target, '#'); hashIdx >= 0 {
+			target = target[:hashIdx]
+		}
+		if qIdx := strings.IndexByte(target, '?'); qIdx >= 0 {
+			target = target[:qIdx]
+		}
+		if unescaped, err := url.PathUnescape(target); err == nil {
+			target = unescaped
+		}
+		target = strings.TrimSpace(target)
+		if target == "" || !isAllowedImageExt(target) {
+			continue
+		}
+		var targetAbs string
+		if filepath.IsAbs(target) || strings.HasPrefix(target, "/") {
+			targetAbs = filepath.Join(absRoot, filepath.FromSlash(strings.TrimLeft(target, "/")))
+		} else {
+			targetAbs = filepath.Join(docDir, filepath.FromSlash(target))
+		}
+		targetAbs = filepath.Clean(targetAbs)
+		relToRoot, err := filepath.Rel(absRoot, targetAbs)
+		if err != nil || relToRoot == ".." || strings.HasPrefix(relToRoot, ".."+string(filepath.Separator)) || filepath.IsAbs(relToRoot) {
+			continue
+		}
+		cleanKey := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(target, "\\", "/")), "/")
+		if cleanKey == "" || cleanKey == "." {
+			continue
+		}
+		if assets != nil {
+			if _, exists := assets[cleanKey]; exists {
+				continue
+			}
+		}
+		info, err := os.Stat(targetAbs)
+		if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxAssetFileBytes {
+			continue
+		}
+		if totalBytes+info.Size() > maxAssetTotalBytes {
+			continue
+		}
+		data, err := os.ReadFile(targetAbs)
+		if err != nil || int64(len(data)) > maxAssetFileBytes || totalBytes+int64(len(data)) > maxAssetTotalBytes {
+			continue
+		}
+		if assets == nil {
+			assets = make(map[string][]byte)
+		}
+		assets[cleanKey] = data
+		totalBytes += int64(len(data))
+	}
+	return assets
 }
 
 type scanResult struct {
@@ -103,6 +206,8 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 		}
 		relSlash := filepath.ToSlash(rel)
 		docID := sourceID + ":" + relSlash
+		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(relSlash), "."))
+		wantVer := scanCacheVersionForExt(ext, nkBin)
 		fm := fileMeta{
 			absPath:  absPath,
 			relSlash: relSlash,
@@ -113,7 +218,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 			fm.modTimeNano = info.ModTime().UnixNano()
 			fm.size = info.Size()
 			if !full && prevCache != nil {
-				if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == fm.modTimeNano && cached.Size == fm.size {
+				if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == fm.modTimeNano && cached.Size == fm.size && cached.ParserVer == wantVer {
 					fm.cacheHit = true
 					fm.cachedName = cached.Filename
 					fm.cachedSkipped = cached.Skipped
@@ -136,11 +241,13 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 	// Fast no-op path: every file matches mtime+size and count is identical.
 	if !anyChanged && !full && prevCache != nil {
 		for _, fm := range metas {
+			ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(fm.relSlash), "."))
 			res.NextCache[fm.relSlash] = cachedFileEntry{
 				ModTimeNano: fm.modTimeNano,
 				Size:        fm.size,
 				DocID:       fm.docID,
 				Filename:    fm.cachedName,
+				ParserVer:   scanCacheVersionForExt(ext, nkBin),
 				Skipped:     fm.cachedSkipped,
 				SkipReason:  fm.cachedSkipReason,
 			}
@@ -192,6 +299,8 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 			defer wg.Done()
 			for idx := range jobs {
 				fm := metas[idx]
+				fmExt := strings.ToLower(strings.TrimPrefix(filepath.Ext(fm.relSlash), "."))
+				wantVer := scanCacheVersionForExt(fmExt, nkBin)
 				if fm.cacheHit && fm.cachedSkipped {
 					reason := fm.cachedSkipReason
 					if reason == "" {
@@ -204,6 +313,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 							ModTimeNano: fm.modTimeNano,
 							Size:        fm.size,
 							DocID:       fm.docID,
+							ParserVer:   wantVer,
 							Skipped:     true,
 							SkipReason:  reason,
 						},
@@ -222,6 +332,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 								Size:        fm.size,
 								DocID:       fm.docID,
 								Filename:    fm.cachedName,
+								ParserVer:   wantVer,
 							},
 						}
 						continue
@@ -238,6 +349,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 							ModTimeNano: fm.modTimeNano,
 							Size:        fm.size,
 							DocID:       fm.docID,
+							ParserVer:   wantVer,
 							Skipped:     true,
 							SkipReason:  reason,
 						},
@@ -254,6 +366,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 							ModTimeNano: fm.modTimeNano,
 							Size:        fm.size,
 							DocID:       fm.docID,
+							ParserVer:   wantVer,
 							Skipped:     true,
 							SkipReason:  reason,
 						},
@@ -294,9 +407,46 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 				}
 				sp := fm.relSlash
 				var mdPtr *string
-				if ext == "md" || ext == "mdx" || ext == "markdown" || ext == "mdown" || ext == "mkd" {
+				rawAssets := parsed.Assets
+				if isMarkdownExt(ext) {
 					s := string(raw)
 					mdPtr = &s
+					if localAssets := collectLocalMarkdownAssets(absRoot, fm.absPath, s); len(localAssets) > 0 {
+						if rawAssets == nil {
+							rawAssets = localAssets
+						} else {
+							for k, v := range localAssets {
+								rawAssets[k] = v
+							}
+						}
+					}
+				} else if parsed.Markdown != "" {
+					s := parsed.Markdown
+					mdPtr = &s
+				}
+
+				var assetsMap map[string]string
+				if len(rawAssets) > 0 {
+					assetsMap = make(map[string]string, len(rawAssets))
+					var assetErr error
+					for relPath, imgBytes := range rawAssets {
+						var assetHash string
+						if putOriginal != nil {
+							h, err := putOriginal(imgBytes)
+							if err != nil {
+								assetErr = fmt.Errorf("store asset %s (%s): %w", fm.relSlash, relPath, err)
+								break
+							}
+							assetHash = h
+						} else {
+							assetHash = storage.SHA256Hex(imgBytes)
+						}
+						assetsMap[relPath] = assetHash
+					}
+					if assetErr != nil {
+						slots[idx] = parseSlot{failed: assetErr}
+						continue
+					}
 				}
 
 				doc := domain.Document{
@@ -320,6 +470,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 					Body:        parsed.NormalizedText,
 					Markdown:    mdPtr,
 					Sections:    parsed.Sections,
+					Assets:      assetsMap,
 				}
 				if llm != nil {
 					if clsRes, clsErr := llm.Classify(doc); clsErr == nil {
@@ -353,6 +504,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 						Size:        fm.size,
 						DocID:       fm.docID,
 						Filename:    fname,
+						ParserVer:   wantVer,
 					},
 				}
 			}

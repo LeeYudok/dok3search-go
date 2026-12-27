@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -24,7 +26,36 @@ var narakExtensions = map[string]bool{
 	"pdf": true, "rtf": true,
 }
 
-const narakConvertTimeout = 60 * time.Second
+const (
+	narakConvertTimeout = 60 * time.Second
+	maxAssetFileBytes   = 16 << 20 // 16 MiB per extracted image
+	maxAssetTotalBytes  = 64 << 20 // 64 MiB total images per document
+)
+
+var allowedImageExtensions = map[string]bool{
+	".png":  true,
+	".jpg":  true,
+	".jpeg": true,
+	".gif":  true,
+	".webp": true,
+	".svg":  true,
+	".bmp":  true,
+	".avif": true,
+}
+
+func isAllowedImageExt(p string) bool {
+	return allowedImageExtensions[strings.ToLower(filepath.Ext(p))]
+}
+
+func encodeMarkdownImagePath(p string) string {
+	r := strings.NewReplacer(
+		" ", "%20",
+		"\t", "%09",
+		"(", "%28",
+		")", "%29",
+	)
+	return r.Replace(p)
+}
 
 func narakConvertible(ext string) bool {
 	clean := strings.ToLower(strings.TrimPrefix(ext, "."))
@@ -93,7 +124,14 @@ func parseWithNarak(nkBin, filename string, raw []byte) (domain.ParsedDocument, 
 	if base == "" || base == "." || base == "/" {
 		base = "document.bin"
 	}
-	inPath := filepath.Join(tmpDir, base)
+	// Windows rejects directory names ending with spaces or dots, which breaks
+	// nk's asset directory creation for stems like "Report .xlsx".
+	ext := filepath.Ext(base)
+	stem := strings.TrimRight(strings.TrimSuffix(base, ext), " .")
+	if stem == "" {
+		stem = "document"
+	}
+	inPath := filepath.Join(tmpDir, stem+ext)
 	if err := os.WriteFile(inPath, raw, 0o600); err != nil {
 		return domain.ParsedDocument{}, domain.WrapError(domain.ErrKindParse, "write narak temp input", err)
 	}
@@ -104,7 +142,7 @@ func parseWithNarak(nkBin, filename string, raw []byte) (domain.ParsedDocument, 
 
 	ctx, cancel := context.WithTimeout(context.Background(), narakConvertTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, nkBin, "convert", "-o", outDir, inPath)
+	cmd := exec.CommandContext(ctx, nkBin, "convert", "-o", outDir, "-images", inPath)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -136,5 +174,55 @@ func parseWithNarak(nkBin, filename string, raw []byte) (domain.ParsedDocument, 
 	if len(bytes.TrimSpace(mdBytes)) == 0 {
 		return domain.ParsedDocument{}, domain.NewError(domain.ErrKindParse, "nk convert produced empty markdown for "+base)
 	}
-	return parser.ParseMarkdown(filename, mdBytes)
+
+	mdDir := filepath.Dir(mdPath)
+	assets := make(map[string][]byte)
+	var totalBytes int64
+	_ = filepath.WalkDir(mdDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
+			return nil
+		}
+		if !isAllowedImageExt(d.Name()) {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil || info.Size() <= 0 || info.Size() > maxAssetFileBytes {
+			return nil
+		}
+		if totalBytes+info.Size() > maxAssetTotalBytes {
+			return nil
+		}
+		rel, err := filepath.Rel(mdDir, p)
+		if err != nil {
+			return nil
+		}
+		cleanRel := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(rel)), "/")
+		if cleanRel == "" || cleanRel == "." {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil || int64(len(data)) > maxAssetFileBytes || totalBytes+int64(len(data)) > maxAssetTotalBytes {
+			return nil
+		}
+		assets[cleanRel] = data
+		totalBytes += int64(len(data))
+		return nil
+	})
+
+	mdStr := string(mdBytes)
+	for relPath := range assets {
+		if strings.ContainsAny(relPath, " \t()") {
+			mdStr = strings.ReplaceAll(mdStr, "]("+relPath+")", "]("+encodeMarkdownImagePath(relPath)+")")
+		}
+	}
+
+	parsed, err := parser.ParseMarkdown(filename, []byte(mdStr))
+	if err != nil {
+		return domain.ParsedDocument{}, err
+	}
+	parsed.Markdown = mdStr
+	if len(assets) > 0 {
+		parsed.Assets = assets
+	}
+	return parsed, nil
 }

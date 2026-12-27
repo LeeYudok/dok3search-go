@@ -117,13 +117,14 @@ function sectionIdForHash(
   })?.id
 }
 
-function MarkdownBody({ markdown, sections, samplePath, corpus, corpora, designDocs = [] }: {
+function MarkdownBody({ markdown, sections, samplePath, corpus, corpora, designDocs = [], documentId }: {
   markdown: string
   sections: DocumentSection[]
   samplePath?: string
   corpus?: ReferenceCorpus
   corpora?: readonly ReferenceCorpus[]
   designDocs?: readonly Document[]
+  documentId?: string
 }) {
   function headingId(line?: number) {
     return sections.find((entry) => entry.line === line)?.id
@@ -136,7 +137,7 @@ function MarkdownBody({ markdown, sections, samplePath, corpus, corpora, designD
       <Markdown
         remarkPlugins={[remarkGfm]}
         skipHtml
-        disallowedElements={corpus ? [] : ['img']}
+        disallowedElements={corpus || documentId ? [] : ['img']}
         components={{
           h2: ({ children, node }) => <h2 id={headingId(node?.position?.start.line)}>{children}</h2>,
           h3: ({ children, node }) => <h3 id={headingId(node?.position?.start.line)}>{children}</h3>,
@@ -162,6 +163,16 @@ function MarkdownBody({ markdown, sections, samplePath, corpus, corpora, designD
           if (safeUrl.startsWith('#')) {
             const sectionId = sectionIdForHash(sections, safeUrl, corpus, blockAnchors.ids)
             return sectionId ? '#' + encodeURIComponent(sectionId) : ''
+          }
+          if (key === 'src' && !corpus && documentId) {
+            try {
+              const resolved = new URL(safeUrl, 'https://doc.local/')
+              const assetPath = resolved.pathname.replace(/^\/+/, '')
+              if (!assetPath) return ''
+              return '/api/v1/documents/' + encodeURIComponent(documentId) + '/assets/' + assetPath
+            } catch {
+              return ''
+            }
           }
           if (!samplePath) return ''
 
@@ -234,6 +245,7 @@ export function DocumentPage({ id, corpora }: { id: string; corpora?: readonly R
   const [clsError, setClsError] = useState<string | null>(null)
   const [clsNotice, setClsNotice] = useState<string | null>(null)
   const [designDocs, setDesignDocs] = useState<readonly Document[]>([])
+  const [pdfView, setPdfView] = useState<'pdf' | 'markdown'>(() => (window.location.hash ? 'markdown' : 'pdf'))
 
   useEffect(() => {
     if (corpora?.length) return
@@ -267,6 +279,7 @@ export function DocumentPage({ id, corpora }: { id: string; corpora?: readonly R
     setEditingClassification(false)
     setClsError(null)
     setClsNotice(null)
+    setPdfView(window.location.hash ? 'markdown' : 'pdf')
 
     void fetchDocument(id, controller.signal).then(
       ({ doc, mode }) => {
@@ -437,6 +450,7 @@ export function DocumentPage({ id, corpora }: { id: string; corpora?: readonly R
   }, [doc])
 
   const isCodeDoc = !corpus && Boolean(doc && isSourceCodePath(doc.samplePath) && doc.body.trim())
+  const isPdfDoc = !corpus && Boolean(doc && /\.pdf$/i.test(doc.samplePath ?? doc.id))
   const codeOutline = useMemo(() => {
     if (!isCodeDoc || !doc?.sections?.length) return []
     return doc.sections
@@ -464,6 +478,13 @@ export function DocumentPage({ id, corpora }: { id: string; corpora?: readonly R
   const page = Number(params.get('page'))
   const backToResults = searchUrl(params.get('q') ?? '', category, Number.isSafeInteger(page) ? page : 1, topic, params.get('mode') === 'ident')
 
+  const mainClass = isCodeDoc
+    ? 'shell reader reader-code'
+    : isPdfDoc && pdfView === 'pdf'
+      ? 'shell reader reader-pdf'
+      : 'shell reader'
+  const inlinePdfUrl = doc ? '/api/v1/documents/' + encodeURIComponent(doc.id) + '/original?inline=1' : ''
+
   return (
     <>
       <a className="skip" href="#content">본문으로 이동</a>
@@ -474,7 +495,7 @@ export function DocumentPage({ id, corpora }: { id: string; corpora?: readonly R
         </div>
         {doc && <div className="read-progress" aria-hidden="true"><div ref={progress} /></div>}
       </header>
-      <main id="content" className={isCodeDoc ? 'shell reader reader-code' : 'shell reader'} ref={reader}>
+      <main id="content" className={mainClass} ref={reader}>
         {readerState.status === 'loading' && (
           <p className="empty" role="status">문서를 불러오는 중입니다.</p>
         )}
@@ -627,7 +648,32 @@ export function DocumentPage({ id, corpora }: { id: string; corpora?: readonly R
                   ))}
                 </nav>
               )}
+              {isPdfDoc && (
+                <div className="pdf-view-bar" role="group" aria-label="PDF 보기 방식">
+                  <div className="code-view-toggle">
+                    <button type="button" aria-pressed={pdfView === 'pdf'} onClick={() => setPdfView('pdf')}>원본 PDF</button>
+                    <button type="button" aria-pressed={pdfView === 'markdown'} onClick={() => setPdfView('markdown')}>추출 문서</button>
+                  </div>
+                  <a className="pdf-open-link" href={inlinePdfUrl} target="_blank" rel="noopener noreferrer">새 탭에서 열기</a>
+                </div>
+              )}
             </header>
+            {isPdfDoc && pdfView === 'pdf' ? (
+              <section className="pdf-viewer" aria-label="원본 PDF 미리보기">
+                <iframe className="pdf-viewer-frame" src={inlinePdfUrl} title={doc.title + ' PDF'} />
+                <div className="article-terms">
+                  {(doc.tags?.length ? doc.tags : [doc.tag]).map((tag) => (
+                    <a className="article-tag" key={'tag-' + tag} href={searchUrl(tag)}>
+                      <Tag size={12} aria-hidden="true" />
+                      {tag}
+                    </a>
+                  ))}
+                  {(doc.keywords ?? []).map((kw) => (
+                    <a className="article-keyword" key={'kw-' + kw} href={searchUrl(kw)}>{kw}</a>
+                  ))}
+                </div>
+              </section>
+            ) : (
             <div className="article-layout">
               <article className="article-copy">
                 {readerSummary && <section aria-labelledby="overview">
@@ -642,7 +688,7 @@ export function DocumentPage({ id, corpora }: { id: string; corpora?: readonly R
                     activeAnchor={activeSection}
                     markdownFallbackRender={() =>
                       doc.markdown ? (
-                        <MarkdownBody markdown={doc.markdown} sections={sections} samplePath={doc.samplePath} corpus={corpus} corpora={corpora} designDocs={designDocs} />
+                        <MarkdownBody markdown={doc.markdown} sections={sections} samplePath={doc.samplePath} corpus={corpus} corpora={corpora} designDocs={designDocs} documentId={corpus ? undefined : doc.id} />
                       ) : (
                         <pre><code>{doc.body}</code></pre>
                       )
@@ -651,7 +697,7 @@ export function DocumentPage({ id, corpora }: { id: string; corpora?: readonly R
                 ) : doc.markdown ? (
                   <section>
                     {fallbackBody && <h2 id="body">본문</h2>}
-                    <MarkdownBody markdown={doc.markdown} sections={sections} samplePath={doc.samplePath} corpus={corpus} corpora={corpora} designDocs={designDocs} />
+                    <MarkdownBody markdown={doc.markdown} sections={sections} samplePath={doc.samplePath} corpus={corpus} corpora={corpora} designDocs={designDocs} documentId={corpus ? undefined : doc.id} />
                   </section>
                 ) : (
                   <section aria-labelledby="body">
@@ -691,6 +737,7 @@ export function DocumentPage({ id, corpora }: { id: string; corpora?: readonly R
                     ))}
               </nav>
             </div>
+            )}
           </>
         )}
       </main>
