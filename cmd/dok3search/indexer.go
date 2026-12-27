@@ -757,19 +757,38 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 	}
 	store := a.svc.Store()
 	if !anyChanged {
-		// A source deleted since the last generation still has documents in
-		// the store; dropping them needs a rebuild even when nothing changed.
-		for _, d := range store.ListDocumentMetas() {
-			if !keep(d) {
-				anyChanged = true
-				break
+		if len(dropIDs) > 0 {
+			anyChanged = true
+		} else {
+			// Skip scanning all document metas on periodic no-op refreshes
+			// unless a source was removed since the previous sync.
+			hasDeletedSource := false
+			a.mu.Lock()
+			knownCount := 0
+			for _, src := range a.sources {
+				if registered[src.SourceID] {
+					knownCount++
+				}
+			}
+			totalSources := len(a.sources)
+			a.mu.Unlock()
+			if knownCount != totalSources || len(registered) == 0 {
+				hasDeletedSource = true
+			}
+			if hasDeletedSource || trigger != "periodic" {
+				for _, d := range store.ListDocumentMetas() {
+					if !keep(d) {
+						anyChanged = true
+						break
+					}
+				}
 			}
 		}
 	}
 
 	// commit records scan caches, sync times and per-source document counts
 	// once the job has succeeded.
-	commit := func(counts map[string]int) error {
+	commit := func(counts map[string]int, persist bool) error {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		for id, at := range syncedAt {
@@ -792,7 +811,12 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 				}
 			}
 		}
-		a.setDocumentCountsLocked(counts)
+		if persist {
+			a.setDocumentCountsLocked(counts)
+		}
+		if !persist {
+			return nil
+		}
 		// Cursors and caches first, the source list last: if a later write
 		// fails, a restart sees the old source list with fresh (or no) state
 		// for its sources, and a source that comes back without documents is
@@ -807,7 +831,8 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 	}
 
 	if !anyChanged {
-		if err := commit(nil); err != nil {
+		persistNoOp := trigger != "periodic"
+		if err := commit(nil, persistNoOp); err != nil {
 			return fail(stateNotSaved(err))
 		}
 		nowMs := uint64(time.Now().UnixMilli())
@@ -819,7 +844,9 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		rec.Rebuilt = false
 		rec.State = domain.IndexJobSucceeded
 		rec.FinishedAtMs = &nowMs
-		a.appendJob(rec)
+		if persistNoOp {
+			a.appendJob(rec)
+		}
 		return rec, nil
 	}
 
@@ -889,7 +916,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		rec.Rebuilt = true
 	}
 
-	if err := commit(nil); err != nil {
+	if err := commit(nil, true); err != nil {
 		// The new generation is served and the in-memory registry matches
 		// it; only the registry files are behind.
 		return fail(stateNotSaved(err))

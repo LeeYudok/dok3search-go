@@ -3,6 +3,7 @@ package search
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
@@ -13,15 +14,30 @@ import (
 
 const maxQueryChars = 512
 
+type cachedCorpora struct {
+	total   int
+	corpora []domain.CorpusCatalogEntry
+}
+
 // Service coordinates search, document/section reading, corpora catalog, and mutations.
 type Service struct {
 	idx   *index.Index
 	store *storage.Store
+
+	cacheMu    sync.RWMutex
+	cacheGenID string
+	corporaBy  map[string]cachedCorpora
+	recsByKey  map[string][]domain.RecommendedTerm
 }
 
 // NewService creates a SearchService over idx and store.
 func NewService(idx *index.Index, store *storage.Store) *Service {
-	return &Service{idx: idx, store: store}
+	return &Service{
+		idx:       idx,
+		store:     store,
+		corporaBy: make(map[string]cachedCorpora),
+		recsByKey: make(map[string][]domain.RecommendedTerm),
+	}
 }
 
 // Engine returns the active analyzer engine.
@@ -156,27 +172,117 @@ func (s *Service) GetSection(principal domain.Principal, req domain.SectionReadR
 	}, nil
 }
 
-// ListCorpora returns the ACL-scoped corpus catalog.
+func principalScopeKey(p domain.Principal) string {
+	if p.IsAdmin {
+		return "admin:" + p.Subject
+	}
+	parts := make([]string, len(p.AllowedScopes))
+	for i, sc := range p.AllowedScopes {
+		parts[i] = sc.String()
+	}
+	return strings.Join(parts, ",")
+}
+
+func (s *Service) syncCacheGen(genID string) {
+	if s.cacheGenID != genID {
+		s.cacheGenID = genID
+		clear(s.corporaBy)
+		clear(s.recsByKey)
+	}
+}
+
+// ListCorpora returns the ACL-scoped corpus catalog, cached per snapshot generation.
 func (s *Service) ListCorpora(principal domain.Principal, mode string) domain.CorpusCatalogResponse {
+	meta := s.idx.SnapshotMeta()
+	scopeKey := principalScopeKey(principal)
+
+	s.cacheMu.RLock()
+	if s.cacheGenID == meta.GenerationID {
+		if hit, ok := s.corporaBy[scopeKey]; ok {
+			s.cacheMu.RUnlock()
+			out := make([]domain.CorpusCatalogEntry, len(hit.corpora))
+			copy(out, hit.corpora)
+			return domain.CorpusCatalogResponse{
+				Mode:           mode,
+				TotalDocuments: hit.total,
+				Corpora:        out,
+				Snapshot:       meta,
+			}
+		}
+	}
+	s.cacheMu.RUnlock()
+
 	docs := s.store.ListDocumentMetas()
 	total, corpora := domain.BuildCorpusCatalog(docs, principal)
+	if corpora == nil {
+		corpora = []domain.CorpusCatalogEntry{}
+	}
+
+	s.cacheMu.Lock()
+	s.syncCacheGen(meta.GenerationID)
+	stored := make([]domain.CorpusCatalogEntry, len(corpora))
+	copy(stored, corpora)
+	s.corporaBy[scopeKey] = cachedCorpora{total: total, corpora: stored}
+	s.cacheMu.Unlock()
+
 	return domain.CorpusCatalogResponse{
 		Mode:           mode,
 		TotalDocuments: total,
 		Corpora:        corpora,
-		Snapshot:       s.idx.SnapshotMeta(),
+		Snapshot:       meta,
 	}
 }
 
 // RecommendTerms returns ACL-scoped recommended search terms.
+// Empty-query recommendations are cached per snapshot generation.
 func (s *Service) RecommendTerms(principal domain.Principal, query string, category *string, limit int) domain.SearchRecommendationsResponse {
+	meta := s.idx.SnapshotMeta()
+	trimmedQ := strings.TrimSpace(query)
+	catVal := ""
+	if category != nil {
+		catVal = strings.ToLower(strings.TrimSpace(*category))
+	}
+	cacheable := trimmedQ == ""
+	cacheKey := fmt.Sprintf("%s|%s|%d", principalScopeKey(principal), catVal, limit)
+
+	if cacheable {
+		s.cacheMu.RLock()
+		if s.cacheGenID == meta.GenerationID {
+			if hit, ok := s.recsByKey[cacheKey]; ok {
+				s.cacheMu.RUnlock()
+				out := make([]domain.RecommendedTerm, len(hit))
+				copy(out, hit)
+				return domain.SearchRecommendationsResponse{
+					Query:           query,
+					Category:        category,
+					Recommendations: out,
+					Snapshot:        meta,
+				}
+			}
+		}
+		s.cacheMu.RUnlock()
+	}
+
 	docs := s.store.ListDocumentMetas()
 	recs := domain.BuildRecommendedTerms(docs, principal, query, category, limit)
+	if recs == nil {
+		recs = []domain.RecommendedTerm{}
+	}
+
+	if cacheable {
+		s.cacheMu.Lock()
+		s.syncCacheGen(meta.GenerationID)
+		stored := make([]domain.RecommendedTerm, len(recs))
+		copy(stored, recs)
+		s.recsByKey[cacheKey] = stored
+		s.cacheMu.Unlock()
+	}
+
 	return domain.SearchRecommendationsResponse{
 		Query:           query,
 		Category:        category,
 		Recommendations: recs,
-		Snapshot:        s.idx.SnapshotMeta(),
+		Snapshot:        meta,
 	}
 }
 

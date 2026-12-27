@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
@@ -98,8 +99,42 @@ func NewHandler(cfg Config) http.Handler {
 }
 
 type server struct {
-	cfg     Config
-	metrics *httpMetrics
+	cfg      Config
+	metrics  *httpMetrics
+	gzipPool sync.Pool
+}
+
+func (s *server) getGzipWriter(w io.Writer) *gzip.Writer {
+	if v := s.gzipPool.Get(); v != nil {
+		if gz, ok := v.(*gzip.Writer); ok {
+			gz.Reset(w)
+			return gz
+		}
+	}
+	gz, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	if err != nil {
+		return gzip.NewWriter(w)
+	}
+	return gz
+}
+
+func (s *server) putGzipWriter(gz *gzip.Writer) {
+	_ = gz.Close()
+	gz.Reset(io.Discard)
+	s.gzipPool.Put(gz)
+}
+
+func shouldSkipGzip(path string) bool {
+	if strings.HasSuffix(path, "/original") {
+		return true
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".woff2", ".woff", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".gz", ".br", ".zip", ".pdf":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *server) wrapMiddleware(next http.Handler) http.Handler {
@@ -112,9 +147,9 @@ func (s *server) wrapMiddleware(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", cspPolicy)
 
 		rw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && !strings.HasSuffix(r.URL.Path, "/original") {
-			gz := gzip.NewWriter(rw)
-			defer gz.Close()
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && !shouldSkipGzip(r.URL.Path) {
+			gz := s.getGzipWriter(rw)
+			defer s.putGzipWriter(gz)
 			rw.Header().Set("Content-Encoding", "gzip")
 			rw.Header().Add("Vary", "Accept-Encoding")
 			next.ServeHTTP(&gzipResponseWriter{ResponseWriter: rw, w: gz}, r)
@@ -713,6 +748,9 @@ func (s *server) handleSPAFallback(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			defer root.Close()
 			if st, statErr := root.Stat(cleanPath); statErr == nil && !st.IsDir() {
+				if strings.HasPrefix(cleanPath, "assets/") || strings.HasPrefix(cleanPath, "fonts/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
 				http.ServeFileFS(w, r, root.FS(), cleanPath)
 				return
 			}

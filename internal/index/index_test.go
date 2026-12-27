@@ -241,3 +241,17 @@ func TestAnchoredPathOperator(t *testing.T) {
 		t.Fatalf("unanchored path:go-docs got %d hits, want 2", uResp.TotalHits)
 	}
 }
+
+func TestCharNgramFallbackDoesNotPolluteUnrelatedDocs(t *testing.T) {
+	idx := NewInMemory("gen-ngram-clean", analyzer.NewBuiltinEngine())
+	idx.UpsertDocument(makeTestDoc("match-doc", "A", "foobarbazqux token", "guide", domain.PublicScope(), "a.md"))
+	idx.UpsertDocument(makeTestDoc("noise-doc", "B", "foxxxxxxxxxxxxxxxxx", "guide", domain.PublicScope(), "b.md"))
+	idx.Commit(nil)
+
+	req := domain.DefaultSearchRequest()
+	req.Query = "foobarbazqux"
+	resp := idx.Search(domain.AnonymousPublic(), req)
+	if resp.TotalHits != 1 || resp.Hits[0].DocumentID != "match-doc" {
+		t.Fatalf("ngram fallback got %+v, want only match-doc", resp.Hits)
+	}
+}

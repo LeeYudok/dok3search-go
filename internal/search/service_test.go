@@ -66,4 +66,25 @@ func TestSearchServiceEndToEndAndSectionPagination(t *testing.T) {
 	if _, err := svc.Search(domain.AnonymousPublic(), domain.SearchRequest{Query: strings.Repeat("a", 513)}); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput for >512 char query, got %v", err)
 	}
+
+	// Cached corpora & empty-query recommendations do not share mutable slices.
+	c1 := svc.ListCorpora(domain.AnonymousPublic(), "test")
+	if c1.TotalDocuments != 1 || len(c1.Corpora) != 1 {
+		t.Fatalf("ListCorpora c1 = %+v", c1)
+	}
+	c1.Corpora[0].Label = "mutated"
+	c2 := svc.ListCorpora(domain.AnonymousPublic(), "test")
+	if c2.Corpora[0].Label == "mutated" {
+		t.Fatal("cached ListCorpora slice leaked mutation")
+	}
+
+	r1 := svc.RecommendTerms(domain.AnonymousPublic(), "", nil, 8)
+	if len(r1.Recommendations) == 0 {
+		t.Fatalf("expected recommendations, got %+v", r1)
+	}
+	r1.Recommendations[0].Term = "mutated"
+	r2 := svc.RecommendTerms(domain.AnonymousPublic(), "", nil, 8)
+	if r2.Recommendations[0].Term == "mutated" {
+		t.Fatal("cached RecommendTerms slice leaked mutation")
+	}
 }

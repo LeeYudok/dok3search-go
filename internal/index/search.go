@@ -215,28 +215,33 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 	}
 
 	// Sort filtered hits deterministically.
-	sort.Slice(filtered, func(i, j int) bool {
-		a, b := &s.Docs[filtered[i].docID], &s.Docs[filtered[j].docID]
-		switch norm.Sort {
-		case domain.SortDateDesc:
-			if a.Date != b.Date {
-				return a.Date > b.Date
+	// When freeQuery is empty with default relevance sort, all scores are 1.0 and
+	// s.Docs is already ordered ascending by ID in BuildSnapshot.
+	alreadySortedByID := freeQuery == "" && norm.Sort == domain.SortRelevance
+	if !alreadySortedByID {
+		sort.Slice(filtered, func(i, j int) bool {
+			a, b := &s.Docs[filtered[i].docID], &s.Docs[filtered[j].docID]
+			switch norm.Sort {
+			case domain.SortDateDesc:
+				if a.Date != b.Date {
+					return a.Date > b.Date
+				}
+			case domain.SortDateAsc:
+				if a.Date != b.Date {
+					return a.Date < b.Date
+				}
+			case domain.SortTitleAsc:
+				al, bl := strings.ToLower(a.Title), strings.ToLower(b.Title)
+				if al != bl {
+					return al < bl
+				}
 			}
-		case domain.SortDateAsc:
-			if a.Date != b.Date {
-				return a.Date < b.Date
+			if filtered[i].score != filtered[j].score {
+				return filtered[i].score > filtered[j].score
 			}
-		case domain.SortTitleAsc:
-			al, bl := strings.ToLower(a.Title), strings.ToLower(b.Title)
-			if al != bl {
-				return al < bl
-			}
-		}
-		if filtered[i].score != filtered[j].score {
-			return filtered[i].score > filtered[j].score
-		}
-		return a.ID < b.ID
-	})
+			return a.ID < b.ID
+		})
+	}
 
 	totalHits := len(filtered)
 	totalPages := 0
@@ -276,7 +281,10 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 		var matchedSecID *string
 		var matchedSecHeading *string
 		var matchedLineStart *int
-		if doc.HasSections {
+		if freeQuery == "" && doc.HasDefaultSec {
+			v := doc.DefaultSectionID
+			matchedSecID = &v
+		} else if doc.HasSections {
 			secs := s.loadDocSections(c.docID)
 			if len(secs) > 0 {
 				cands := make([]analyzer.SectionCandidate, len(secs))
@@ -673,7 +681,6 @@ func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, f
 		}
 		for docID, cnt := range gramHits {
 			if cnt >= minRequired {
-				addPostingToScratch(fieldBodyNgram, uniqueGrams[0], 1.0)
 				addScratch(docID, float64(cnt)*fieldWeights[fieldBodyNgram])
 			}
 		}

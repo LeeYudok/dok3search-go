@@ -158,3 +158,40 @@ func TestAPIEndpointsSecurityHeadersAndACL(t *testing.T) {
 		t.Fatalf("/metrics status=%d body=%s", metResp.StatusCode, buf.String())
 	}
 }
+
+func TestStaticCacheHeadersAndGzipSkip(t *testing.T) {
+	staticDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(staticDir, "fonts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<html>ok</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staticDir, "fonts", "test.woff2"), []byte("wOF2fake"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st := storage.NewInMemoryStore(nil)
+	idx := index.NewInMemory("gen-static", analyzer.NewBuiltinEngine())
+	svc := search.NewService(idx, st)
+	h := NewHandler(Config{Search: svc, Mode: "test", StaticDir: staticDir})
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/fonts/test.woff2", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+		t.Fatalf("Cache-Control = %q", cc)
+	}
+	if ce := resp.Header.Get("Content-Encoding"); ce != "" {
+		t.Fatalf("expected no gzip for .woff2, got Content-Encoding=%q", ce)
+	}
+}
