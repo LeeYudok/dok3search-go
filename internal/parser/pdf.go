@@ -43,13 +43,80 @@ type pdfObject struct {
 // Supports uncompressed and FlateDecode streams, BT/ET text operators (Tj, TJ, ', ", Td, TD, Tm, T*),
 // literal strings with escapes/octal, UTF-16BE hex strings, and embedded ToUnicode CMaps.
 func ParsePDF(filename string, raw []byte) (domain.ParsedDocument, error) {
+	return parsePDF(filename, raw, nil, 0)
+}
+
+// parsePDF is ParsePDF with optional OCR: when engine is set, pages without
+// extractable text have their page image recognized, up to ocrMaxPages.
+func parsePDF(filename string, raw []byte, engine OCREngine, ocrMaxPages int) (domain.ParsedDocument, error) {
+	objs, pageObjIDs, pageTexts, err := extractPDFPages(filename, raw)
+	if err != nil {
+		return domain.ParsedDocument{}, err
+	}
+
+	warnings := []string{"PDF layout, tables, and embedded images are flattened to plain text"}
+	// Without a page tree there is no page image to recognize.
+	if engine != nil && len(pageObjIDs) > 0 {
+		warnings = append(warnings, ocrPDFPages(objs, pageObjIDs, pageTexts, engine, ocrMaxPages)...)
+	}
+	var sections []domain.DocumentSection
+	var allLines []string
+	emptyPages := 0
+
+	for i, text := range pageTexts {
+		pageNum := i + 1
+		if text == "" {
+			emptyPages++
+			continue
+		}
+		heading := fmt.Sprintf("Page %d", pageNum)
+		start := len(allLines) + 1
+		allLines = append(allLines, "## "+heading)
+		for _, line := range strings.Split(text, "\n") {
+			allLines = append(allLines, strings.TrimRight(line, " \t"))
+		}
+		end := len(allLines)
+		anchor := fmt.Sprintf("page-%d", pageNum)
+		sections = append(sections, domain.DocumentSection{
+			SectionID: anchor,
+			Heading:   heading,
+			Anchor:    anchor,
+			Order:     len(sections),
+			LineStart: start,
+			LineEnd:   end,
+			Body:      text,
+		})
+	}
+
+	if emptyPages > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d page(s) yielded no extractable text (possibly scanned images)", emptyPages))
+	}
+	if len(sections) == 0 {
+		return domain.ParsedDocument{}, domain.NewError(domain.ErrKindParse, filename+": pdf contains no extractable text")
+	}
+
+	title := fallbackTitle(filename)
+	norm := strings.Join(allLines, "\n")
+	return domain.ParsedDocument{
+		Title:          title,
+		Summary:        extractSummary(norm, title),
+		Sections:       sections,
+		NormalizedText: norm,
+		ParseWarnings:  warnings,
+	}, nil
+}
+
+// extractPDFPages returns the PDF's objects, its page object IDs and the text of
+// each page ("" when a page has none). Without a page tree the IDs are empty and
+// the texts come from every content stream in object ID order.
+func extractPDFPages(filename string, raw []byte) (map[int]*pdfObject, []int, []string, error) {
 	if !bytes.Contains(raw[:min(len(raw), 1024)], []byte("%PDF-")) {
-		return domain.ParsedDocument{}, domain.NewError(domain.ErrKindParse, filename+": invalid pdf header")
+		return nil, nil, nil, domain.NewError(domain.ErrKindParse, filename+": invalid pdf header")
 	}
 
 	objs := parsePDFObjects(raw)
 	if len(objs) == 0 {
-		return domain.ParsedDocument{}, domain.NewError(domain.ErrKindParse, filename+": pdf has no objects")
+		return nil, nil, nil, domain.NewError(domain.ErrKindParse, filename+": pdf has no objects")
 	}
 
 	// Collect ToUnicode CMap mappings from all decoded streams.
@@ -112,52 +179,7 @@ func ParsePDF(filename string, raw []byte) (domain.ParsedDocument, error) {
 		}
 	}
 
-	warnings := []string{"PDF layout, tables, and embedded images are flattened to plain text"}
-	var sections []domain.DocumentSection
-	var allLines []string
-	emptyPages := 0
-
-	for i, text := range pageTexts {
-		pageNum := i + 1
-		if text == "" {
-			emptyPages++
-			continue
-		}
-		heading := fmt.Sprintf("Page %d", pageNum)
-		start := len(allLines) + 1
-		allLines = append(allLines, "## "+heading)
-		for _, line := range strings.Split(text, "\n") {
-			allLines = append(allLines, strings.TrimRight(line, " \t"))
-		}
-		end := len(allLines)
-		anchor := fmt.Sprintf("page-%d", pageNum)
-		sections = append(sections, domain.DocumentSection{
-			SectionID: anchor,
-			Heading:   heading,
-			Anchor:    anchor,
-			Order:     len(sections),
-			LineStart: start,
-			LineEnd:   end,
-			Body:      text,
-		})
-	}
-
-	if emptyPages > 0 {
-		warnings = append(warnings, fmt.Sprintf("%d page(s) yielded no extractable text (possibly scanned images)", emptyPages))
-	}
-	if len(sections) == 0 {
-		return domain.ParsedDocument{}, domain.NewError(domain.ErrKindParse, filename+": pdf contains no extractable text")
-	}
-
-	title := fallbackTitle(filename)
-	norm := strings.Join(allLines, "\n")
-	return domain.ParsedDocument{
-		Title:          title,
-		Summary:        extractSummary(norm, title),
-		Sections:       sections,
-		NormalizedText: norm,
-		ParseWarnings:  warnings,
-	}, nil
+	return objs, pageObjIDs, pageTexts, nil
 }
 
 func parsePDFObjects(raw []byte) map[int]*pdfObject {

@@ -103,6 +103,9 @@ func parseDocumentWithNarak(reg *parser.Registry, nkBin, filename string, raw []
 	if nkBin != "" && narakConvertible(ext) {
 		parsed, err := parseWithNarak(nkBin, filename, raw)
 		if err == nil {
+			if ext == "pdf" && reg.OCREnabled() {
+				return appendOCRPages(reg, filename, raw, parsed)
+			}
 			return parsed, nil
 		}
 		if !reg.CanParse(ext) {
@@ -111,6 +114,30 @@ func parseDocumentWithNarak(reg *parser.Registry, nkBin, filename string, raw []
 		// Fall back to the built-in pure-Go parser for formats it handles.
 	}
 	return reg.Parse(filename, raw)
+}
+
+// appendOCRPages adds the text of image-only pages to a PDF converted by nk,
+// which keeps such pages only as image links.
+func appendOCRPages(reg *parser.Registry, filename string, raw []byte, parsed domain.ParsedDocument) (domain.ParsedDocument, error) {
+	pages, warnings := reg.OCRScannedPDFPages(filename, raw)
+	if len(pages) == 0 {
+		parsed.ParseWarnings = append(parsed.ParseWarnings, warnings...)
+		return parsed, nil
+	}
+	var md strings.Builder
+	md.WriteString(strings.TrimRight(parsed.Markdown, "\n"))
+	for _, p := range pages {
+		fmt.Fprintf(&md, "\n\n## Page %d (OCR)\n\n%s", p.Number, p.Text)
+	}
+	md.WriteByte('\n')
+	out, err := parser.ParseMarkdown(filename, []byte(md.String()))
+	if err != nil {
+		return domain.ParsedDocument{}, err
+	}
+	out.Markdown = md.String()
+	out.Assets = parsed.Assets
+	out.ParseWarnings = append(out.ParseWarnings, warnings...)
+	return out, nil
 }
 
 func parseWithNarak(nkBin, filename string, raw []byte) (domain.ParsedDocument, error) {

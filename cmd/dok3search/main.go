@@ -18,7 +18,6 @@ import (
 	"github.com/LeeYudok/dok3search-go/internal/domain"
 	"github.com/LeeYudok/dok3search-go/internal/index"
 	"github.com/LeeYudok/dok3search-go/internal/indexmgr"
-	"github.com/LeeYudok/dok3search-go/internal/parser"
 	"github.com/LeeYudok/dok3search-go/internal/search"
 	"github.com/LeeYudok/dok3search-go/internal/storage"
 )
@@ -97,7 +96,10 @@ func runStdioAgent(cliMode string, cfg ServerConfig) error {
 	if err != nil {
 		return err
 	}
-	reg := parser.NewRegistry()
+	reg, err := buildParserRegistry(cfg)
+	if err != nil {
+		return err
+	}
 	var st *storage.Store
 	var idx *index.Index
 	var mgr *indexmgr.Manager
@@ -197,7 +199,10 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 	if err != nil {
 		return err
 	}
-	reg := parser.NewRegistry()
+	reg, err := buildParserRegistry(cfg)
+	if err != nil {
+		return err
+	}
 
 	var st *storage.Store
 	var idx *index.Index

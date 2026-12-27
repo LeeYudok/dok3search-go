@@ -47,14 +47,22 @@ func isMarkdownExt(ext string) bool {
 	}
 }
 
-func scanCacheVersionForExt(ext, nkBin string) int {
-	if nkBin != "" && narakConvertible(ext) {
-		return 3
+// ocrCacheVersionOffset marks PDFs parsed with OCR on, so turning OCR on or off
+// re-parses them, including PDFs cached as skipped for having no text.
+const ocrCacheVersionOffset = 100
+
+func scanCacheVersionForExt(ext, nkBin string, ocrOn bool) int {
+	ver := 0
+	switch {
+	case nkBin != "" && narakConvertible(ext):
+		ver = 3
+	case isMarkdownExt(ext):
+		ver = 2
 	}
-	if isMarkdownExt(ext) {
-		return 2
+	if ocrOn && ext == "pdf" {
+		ver += ocrCacheVersionOffset
 	}
-	return 0
+	return ver
 }
 
 func collectLocalMarkdownAssets(absRoot, docAbsPath, mdText string) map[string][]byte {
@@ -207,7 +215,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 		relSlash := filepath.ToSlash(rel)
 		docID := sourceID + ":" + relSlash
 		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(relSlash), "."))
-		wantVer := scanCacheVersionForExt(ext, nkBin)
+		wantVer := scanCacheVersionForExt(ext, nkBin, reg.OCREnabled())
 		fm := fileMeta{
 			absPath:  absPath,
 			relSlash: relSlash,
@@ -247,7 +255,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 				Size:        fm.size,
 				DocID:       fm.docID,
 				Filename:    fm.cachedName,
-				ParserVer:   scanCacheVersionForExt(ext, nkBin),
+				ParserVer:   scanCacheVersionForExt(ext, nkBin, reg.OCREnabled()),
 				Skipped:     fm.cachedSkipped,
 				SkipReason:  fm.cachedSkipReason,
 			}
@@ -300,7 +308,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 			for idx := range jobs {
 				fm := metas[idx]
 				fmExt := strings.ToLower(strings.TrimPrefix(filepath.Ext(fm.relSlash), "."))
-				wantVer := scanCacheVersionForExt(fmExt, nkBin)
+				wantVer := scanCacheVersionForExt(fmExt, nkBin, reg.OCREnabled())
 				if fm.cacheHit && fm.cachedSkipped {
 					reason := fm.cachedSkipReason
 					if reason == "" {

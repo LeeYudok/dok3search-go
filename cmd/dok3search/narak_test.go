@@ -58,12 +58,19 @@ func TestParseDocumentWithNarakFallbackOnFailure(t *testing.T) {
 	}
 }
 
-func TestParseWithNarakStub(t *testing.T) {
+// writeNKStub creates a stand-in for nk that converts anything to a fixed page.
+func writeNKStub(t *testing.T) string {
+	t.Helper()
+	name := "nk"
+	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"convert\" ] && [ \"$2\" = \"-o\" ]; then\n" +
+		"  printf '# Narak Title\\n\\nConverted from narak-go body.\\n' > \"$3/out.md\"\n" +
+		"  exit 0\n" +
+		"fi\n" +
+		"exit 1\n"
 	if runtime.GOOS == "windows" {
-		// Create a tiny Windows batch stub for deterministic offline testing.
-		stubDir := t.TempDir()
-		stub := filepath.Join(stubDir, "nk.cmd")
-		script := "@echo off\r\n" +
+		name = "nk.cmd"
+		script = "@echo off\r\n" +
 			"setlocal\r\n" +
 			"if \"%1\"==\"convert\" if \"%2\"==\"-o\" (\r\n" +
 			"  echo # Narak Title> \"%~3\\out.md\"\r\n" +
@@ -72,33 +79,16 @@ func TestParseWithNarakStub(t *testing.T) {
 			"  exit /b 0\r\n" +
 			")\r\n" +
 			"exit /b 1\r\n"
-		if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
-			t.Fatalf("write stub: %v", err)
-		}
-		parsed, err := parseWithNarak(stub, "sample.hwp", []byte("fake hwp"))
-		if err != nil {
-			t.Fatalf("parseWithNarak: %v", err)
-		}
-		if parsed.Title != "Narak Title" {
-			t.Fatalf("Title = %q, want %q", parsed.Title, "Narak Title")
-		}
-		if !strings.Contains(parsed.NormalizedText, "Converted from narak-go body.") {
-			t.Fatalf("Body = %q", parsed.NormalizedText)
-		}
-		return
 	}
-
-	stubDir := t.TempDir()
-	stub := filepath.Join(stubDir, "nk")
-	script := "#!/bin/sh\n" +
-		"if [ \"$1\" = \"convert\" ] && [ \"$2\" = \"-o\" ]; then\n" +
-		"  printf '# Narak Title\\n\\nConverted from narak-go body.\\n' > \"$3/out.md\"\n" +
-		"  exit 0\n" +
-		"fi\n" +
-		"exit 1\n"
+	stub := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
 		t.Fatalf("write stub: %v", err)
 	}
+	return stub
+}
+
+func TestParseWithNarakStub(t *testing.T) {
+	stub := writeNKStub(t)
 	parsed, err := parseWithNarak(stub, "sample.hwp", []byte("fake hwp"))
 	if err != nil {
 		t.Fatalf("parseWithNarak: %v", err)

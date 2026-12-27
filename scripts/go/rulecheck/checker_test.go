@@ -45,6 +45,27 @@ func TestCheckFileSourceRules(t *testing.T) {
 			wantCnt:  0,
 		},
 		{
+			name:     "ocr adapter allows net/http",
+			rel:      "internal/ocr/a.go",
+			src:      "package ocr\nimport _ \"net/http\"\n",
+			wantRule: "",
+			wantCnt:  0,
+		},
+		{
+			name:     "ocr adapter forbids archive/zip",
+			rel:      "internal/ocr/a.go",
+			src:      "package ocr\nimport _ \"archive/zip\"\n",
+			wantRule: "layer_imports",
+			wantCnt:  1,
+		},
+		{
+			name:     "parser still forbids net/http",
+			rel:      "internal/parser/a.go",
+			src:      "package parser\nimport _ \"net/http\"\n",
+			wantRule: "layer_imports",
+			wantCnt:  1,
+		},
+		{
 			name:     "internal forbids panic",
 			rel:      "internal/index/a.go",
 			src:      "package index\nfunc f() { panic(\"boom\") }\n",
