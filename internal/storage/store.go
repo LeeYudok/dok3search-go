@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -754,6 +755,52 @@ func (s *Store) GetOriginal(id string) (domain.OriginalPayload, error) {
 		return domain.OriginalPayload{}, domain.NewError(domain.ErrKindStorage, "original blob SHA-256 integrity check failed")
 	}
 	return domain.OriginalPayload{Filename: filename, Bytes: raw}, nil
+}
+
+// GetAsset reads an extracted asset blob for docID and verifies its SHA-256 integrity.
+func (s *Store) GetAsset(docID, assetPath string) (domain.AssetPayload, error) {
+	normalized := strings.ReplaceAll(assetPath, "\\", "/")
+	cleanPath := strings.TrimPrefix(path.Clean("/"+normalized), "/")
+	if cleanPath == "" || cleanPath == "." {
+		return domain.AssetPayload{}, domain.NewError(domain.ErrKindInvalidInput, "asset path must not be empty")
+	}
+
+	s.mu.RLock()
+	doc, ok := s.docs[docID]
+	var hash string
+	var hasAsset bool
+	if ok && doc.Assets != nil {
+		hash, hasAsset = doc.Assets[cleanPath]
+	}
+	root := s.root
+	memBytes := s.originalsMem[hash]
+	s.mu.RUnlock()
+
+	if !ok {
+		return domain.AssetPayload{}, domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("document %q not found", docID))
+	}
+	if !hasAsset || hash == "" {
+		return domain.AssetPayload{}, domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("asset %q not found in document %q", cleanPath, docID))
+	}
+
+	var raw []byte
+	if root != "" {
+		var err error
+		raw, err = os.ReadFile(originalBlobPath(root, hash))
+		if err != nil {
+			return domain.AssetPayload{}, domain.WrapError(domain.ErrKindStorage, "read asset blob", err)
+		}
+	} else {
+		if memBytes == nil {
+			return domain.AssetPayload{}, domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("asset blob %q missing", cleanPath))
+		}
+		raw = append([]byte(nil), memBytes...)
+	}
+
+	if SHA256Hex(raw) != hash {
+		return domain.AssetPayload{}, domain.NewError(domain.ErrKindStorage, "asset blob SHA-256 integrity check failed")
+	}
+	return domain.AssetPayload{Filename: path.Base(cleanPath), Bytes: raw}, nil
 }
 
 // GetClassification returns stored or rule-derived classification for a document.

@@ -138,3 +138,95 @@ func TestNormalizeExtraExtensionsAllowsNarakFormats(t *testing.T) {
 		t.Fatalf("got %v, want [hwp xlsx]", got)
 	}
 }
+
+func TestParseWithNarakExtractsAssetsAndEncodesSpaces(t *testing.T) {
+	stubDir := t.TempDir()
+	var stub string
+	if runtime.GOOS == "windows" {
+		stub = filepath.Join(stubDir, "nk.cmd")
+		script := "@echo off\r\n" +
+			"setlocal\r\n" +
+			"if not \"%1\"==\"convert\" exit /b 1\r\n" +
+			"if not \"%2\"==\"-o\" exit /b 1\r\n" +
+			"mkdir \"%~3\\assets\\my doc\" 2>nul\r\n" +
+			"echo fakeimg> \"%~3\\assets\\my doc\\img 1.bmp\"\r\n" +
+			"echo fakejpg> \"%~3\\sample_img_1.jpg\"\r\n" +
+			"echo # Doc Title> \"%~3\\sample.md\"\r\n" +
+			"echo.>> \"%~3\\sample.md\"\r\n" +
+			"echo ![one](assets/my doc/img 1.bmp)>> \"%~3\\sample.md\"\r\n" +
+			"echo ![two](sample_img_1.jpg)>> \"%~3\\sample.md\"\r\n" +
+			"exit /b 0\r\n"
+		if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+			t.Fatalf("write stub: %v", err)
+		}
+	} else {
+		stub = filepath.Join(stubDir, "nk")
+		script := "#!/bin/sh\n" +
+			"if [ \"$1\" = \"convert\" ] && [ \"$2\" = \"-o\" ]; then\n" +
+			"  mkdir -p \"$3/assets/my doc\"\n" +
+			"  printf 'fakeimg' > \"$3/assets/my doc/img 1.bmp\"\n" +
+			"  printf 'fakejpg' > \"$3/sample_img_1.jpg\"\n" +
+			"  printf '# Doc Title\\n\\n![one](assets/my doc/img 1.bmp)\\n![two](sample_img_1.jpg)\\n' > \"$3/sample.md\"\n" +
+			"  exit 0\n" +
+			"fi\n" +
+			"exit 1\n"
+		if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+			t.Fatalf("write stub: %v", err)
+		}
+	}
+
+	parsed, err := parseWithNarak(stub, "sample.hwp", []byte("fake hwp"))
+	if err != nil {
+		t.Fatalf("parseWithNarak: %v", err)
+	}
+	if _, ok := parsed.Assets["assets/my doc/img 1.bmp"]; !ok {
+		t.Fatalf("expected spaced asset in parsed.Assets, got keys: %v", parsed.Assets)
+	}
+	if _, ok := parsed.Assets["sample_img_1.jpg"]; !ok {
+		t.Fatalf("expected root asset in parsed.Assets, got keys: %v", parsed.Assets)
+	}
+	if !strings.Contains(parsed.Markdown, "![one](assets/my%20doc/img%201.bmp)") {
+		t.Fatalf("expected encoded image link in markdown, got:\n%s", parsed.Markdown)
+	}
+	if !strings.Contains(parsed.Markdown, "![two](sample_img_1.jpg)") {
+		t.Fatalf("expected root image link in markdown, got:\n%s", parsed.Markdown)
+	}
+}
+
+func TestParseWithNarakTrimsTrailingSpaceInStem(t *testing.T) {
+	stubDir := t.TempDir()
+	var stub string
+	if runtime.GOOS == "windows" {
+		stub = filepath.Join(stubDir, "nk.cmd")
+		script := "@echo off\r\n" +
+			"setlocal\r\n" +
+			"if not \"%1\"==\"convert\" exit /b 1\r\n" +
+			"if not \"%2\"==\"-o\" exit /b 1\r\n" +
+			"echo # %~n5> \"%~3\\out.md\"\r\n" +
+			"echo.>> \"%~3\\out.md\"\r\n" +
+			"echo stem=[%~n5]>> \"%~3\\out.md\"\r\n" +
+			"exit /b 0\r\n"
+		if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+			t.Fatalf("write stub: %v", err)
+		}
+	} else {
+		stub = filepath.Join(stubDir, "nk")
+		script := "#!/bin/sh\n" +
+			"if [ \"$1\" = \"convert\" ] && [ \"$2\" = \"-o\" ]; then\n" +
+			"  name=$(basename \"$5\" .xlsx)\n" +
+			"  printf '# %s\\n\\nstem=[%s]\\n' \"$name\" \"$name\" > \"$3/out.md\"\n" +
+			"  exit 0\n" +
+			"fi\n" +
+			"exit 1\n"
+		if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+			t.Fatalf("write stub: %v", err)
+		}
+	}
+	parsed, err := parseWithNarak(stub, "Report .xlsx", []byte("fake xlsx"))
+	if err != nil {
+		t.Fatalf("parseWithNarak: %v", err)
+	}
+	if !strings.Contains(parsed.Markdown, "stem=[Report]") {
+		t.Fatalf("expected trimmed stem in temp filename, got:\n%s", parsed.Markdown)
+	}
+}

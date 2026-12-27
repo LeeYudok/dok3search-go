@@ -103,6 +103,21 @@ func (s *Service) GetOriginal(principal domain.Principal, id string) (domain.Ori
 	return s.store.GetOriginal(id)
 }
 
+// GetAsset returns the verified raw bytes of an extracted document asset if authorized.
+func (s *Service) GetAsset(principal domain.Principal, docID, assetPath string) (domain.AssetPayload, error) {
+	if strings.TrimSpace(docID) == "" || strings.TrimSpace(assetPath) == "" {
+		return domain.AssetPayload{}, domain.NewError(domain.ErrKindInvalidInput, "document_id and asset path must not be empty")
+	}
+	doc, ok := s.store.GetDocument(docID)
+	if !ok {
+		return domain.AssetPayload{}, domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("document %q not found", docID))
+	}
+	if !principal.Allows(doc.AclScope) {
+		return domain.AssetPayload{}, domain.NewError(domain.ErrKindForbidden, fmt.Sprintf("access denied to document %q", docID))
+	}
+	return s.store.GetAsset(docID, assetPath)
+}
+
 // GetSection returns a bounded, cursor-paginated slice of a single document section.
 func (s *Service) GetSection(principal domain.Principal, req domain.SectionReadRequest) (domain.SectionReadResponse, error) {
 	if strings.TrimSpace(req.DocumentID) == "" || strings.TrimSpace(req.SectionID) == "" {

@@ -243,4 +243,69 @@ describe('DocumentPage', () => {
     expect(screen.getByText('외부 참고')).toBeInTheDocument()
     expect(screen.getByText('외부')).toBeInTheDocument()
   })
+
+  it('renders relative images from document assets API and blocks external images', async () => {
+    vi.spyOn(api, 'fetchDocument').mockResolvedValue({
+      mode: 'api',
+      doc: {
+        id: 'local-markdown:docs/sample.md',
+        title: '이미지 문서',
+        summary: '이미지 테스트',
+        source: 'docs',
+        tag: 'guide',
+        category: 'guide',
+        samplePath: 'docs/sample.md',
+        body: '본문',
+        markdown: '![로컬 이미지](assets/sub/img%201.png)\n\n![외부 이미지](https://example.com/x.png)',
+      },
+    })
+    vi.spyOn(api, 'fetchClassification').mockResolvedValue(null)
+
+    render(<DocumentPage id="local-markdown:docs/sample.md" />)
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: '이미지 문서' })).toBeInTheDocument()
+    })
+    const localImg = screen.getByRole('img', { name: '로컬 이미지' })
+    expect(localImg).toHaveAttribute(
+      'src',
+      '/api/v1/documents/local-markdown%3Adocs%2Fsample.md/assets/assets/sub/img%201.png',
+    )
+    expect(screen.queryByRole('img', { name: '외부 이미지' })).not.toBeInTheDocument()
+  })
+
+  it('renders inline PDF iframe by default and toggles to extracted markdown view', async () => {
+    window.history.replaceState({}, '', '/docs/local-markdown%3ASM7B_guide_ko-KR.pdf')
+    vi.spyOn(api, 'fetchDocument').mockResolvedValue({
+      mode: 'api',
+      doc: {
+        id: 'local-markdown:SM7B_guide_ko-KR.pdf',
+        title: 'SM7B_guide_ko-KR',
+        summary: 'SM7B 가이드',
+        source: 'Local Documents',
+        tag: 'local',
+        category: 'guide',
+        samplePath: 'SM7B_guide_ko-KR.pdf',
+        body: '본문',
+        markdown: '## 일반 설명\n\n![이미지 1](SM7B_guide_ko-KR_img_1.jpg)',
+      },
+    })
+    vi.spyOn(api, 'fetchClassification').mockResolvedValue(null)
+
+    render(<DocumentPage id="local-markdown:SM7B_guide_ko-KR.pdf" />)
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'SM7B_guide_ko-KR' })).toBeInTheDocument()
+    })
+    const iframe = screen.getByTitle('SM7B_guide_ko-KR PDF')
+    expect(iframe).toHaveAttribute(
+      'src',
+      '/api/v1/documents/local-markdown%3ASM7B_guide_ko-KR.pdf/original?inline=1',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '추출 문서' }))
+    const img = await screen.findByRole('img', { name: '이미지 1' })
+    expect(img).toHaveAttribute(
+      'src',
+      '/api/v1/documents/local-markdown%3ASM7B_guide_ko-KR.pdf/assets/SM7B_guide_ko-KR_img_1.jpg',
+    )
+  })
 })

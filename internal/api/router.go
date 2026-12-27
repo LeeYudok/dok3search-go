@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,7 @@ import (
 	"github.com/LeeYudok/dok3search-go/internal/search"
 )
 
-const cspPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'"
+const cspPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'none'"
 
 // AdminPorts optionally enables durable admin mutations, jobs, and source management.
 type AdminPorts interface {
@@ -73,6 +74,7 @@ func NewHandler(cfg Config) http.Handler {
 	mux.HandleFunc("GET /api/v1/search/recommendations", s.handleRecommendations)
 
 	mux.HandleFunc("GET /api/v1/documents/{id}/original", s.handleGetOriginal)
+	mux.HandleFunc("GET /api/v1/documents/{id}/assets/{path...}", s.handleGetAsset)
 	mux.HandleFunc("GET /api/v1/documents/{id}/sections/{sid}", s.handleGetSection)
 	mux.HandleFunc("GET /api/v1/documents/{id}/classification", s.handleGetClassification)
 	mux.HandleFunc("PATCH /api/v1/documents/{id}/classification", s.requireAdmin(true, s.handleUpdateClassification))
@@ -130,7 +132,7 @@ func shouldSkipGzip(path string) bool {
 	}
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
-	case ".woff2", ".woff", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".gz", ".br", ".zip", ".pdf":
+	case ".woff2", ".woff", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif", ".gz", ".br", ".zip", ".pdf":
 		return true
 	default:
 		return false
@@ -527,8 +529,67 @@ func (s *server) handleGetOriginal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fname := safeAttachmentFilename(payload.Filename)
+	if r.URL.Query().Get("inline") == "1" &&
+		strings.EqualFold(filepath.Ext(payload.Filename), ".pdf") &&
+		bytes.HasPrefix(payload.Bytes, []byte("%PDF-")) {
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, fname))
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'self'; frame-ancestors 'self'")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload.Bytes)
+		return
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fname))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload.Bytes)
+}
+
+func assetContentType(filename string) (string, bool) {
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".png":
+		return "image/png", true
+	case ".jpg", ".jpeg":
+		return "image/jpeg", true
+	case ".gif":
+		return "image/gif", true
+	case ".webp":
+		return "image/webp", true
+	case ".svg":
+		return "image/svg+xml", true
+	case ".bmp":
+		return "image/bmp", true
+	case ".avif":
+		return "image/avif", true
+	default:
+		return "", false
+	}
+}
+
+func (s *server) handleGetAsset(w http.ResponseWriter, r *http.Request) {
+	p, err := s.resolvePrincipal(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	assetPath := r.PathValue("path")
+	payload, err := s.cfg.Search.GetAsset(p, r.PathValue("id"), assetPath)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	ct, ok := assetContentType(payload.Filename)
+	if !ok {
+		writeError(w, domain.NewError(domain.ErrKindNotFound, "unsupported asset type"))
+		return
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if ct == "image/svg+xml" {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(payload.Bytes)
 }
