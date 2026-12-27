@@ -826,7 +826,11 @@ func (s *Snapshot) matchesOperators(docID uint32, doc *StoredDoc, ops domain.Par
 	if len(ops.PathTerms) > 0 {
 		pl := strings.ToLower(doc.PathExact)
 		for _, pt := range ops.PathTerms {
-			if !strings.Contains(pl, pt) {
+			if strings.HasSuffix(pt, "/") {
+				if !strings.HasPrefix(pl, pt) && !strings.Contains(pl, "/"+pt) {
+					return false
+				}
+			} else if !strings.Contains(pl, pt) {
 				return false
 			}
 		}

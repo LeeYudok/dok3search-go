@@ -106,4 +106,84 @@ func TestParseCodeAndRegistry(t *testing.T) {
 	if _, err := reg.Parse("empty.md", []byte("   \n")); !errors.Is(err, domain.ErrParse) {
 		t.Errorf("expected ErrParse for empty md, got %v", err)
 	}
+
+	mdxDoc, err := reg.Parse("guide.mdx", []byte("import { Box } from './box'\n\nexport const title = \"Custom MDX\"\n\nActual MDX guide prose.\n"))
+	if err != nil {
+		t.Fatalf("Parse mdx: %v", err)
+	}
+	if mdxDoc.Title != "Custom MDX" {
+		t.Errorf("mdx Title = %q, want Custom MDX", mdxDoc.Title)
+	}
+	if mdxDoc.Summary != "Actual MDX guide prose." {
+		t.Errorf("mdx Summary = %q, want Actual MDX guide prose.", mdxDoc.Summary)
+	}
+	if LanguageForExtension("mdx") != "markdown" {
+		t.Errorf("LanguageForExtension(mdx) = %q, want markdown", LanguageForExtension("mdx"))
+	}
+}
+
+func TestParseMarkdownFrontmatterCommentAndLineNumbers(t *testing.T) {
+	src := strings.Join([]string{
+		"---",
+		"title: Advanced Types",
+		"layout: docs",
+		"# prettier-ignore",
+		"description: Advanced type manipulation.",
+		"---",
+		"",
+		"Intro paragraph explaining mapped types.",
+		"",
+		"## Mapped types",
+		"Details here.",
+	}, "\n")
+	doc, err := ParseMarkdown("advanced.md", []byte(src))
+	if err != nil {
+		t.Fatalf("ParseMarkdown: %v", err)
+	}
+	if doc.Title != "Advanced Types" {
+		t.Fatalf("Title = %q, want Advanced Types", doc.Title)
+	}
+	if doc.Summary != "Intro paragraph explaining mapped types." {
+		t.Fatalf("Summary = %q", doc.Summary)
+	}
+	if len(doc.Sections) != 2 {
+		t.Fatalf("Sections = %+v, want 2", doc.Sections)
+	}
+	if doc.Sections[1].LineStart != 10 {
+		t.Fatalf("Mapped types LineStart = %d, want 10", doc.Sections[1].LineStart)
+	}
+	if strings.Contains(doc.NormalizedText, "prettier-ignore") {
+		t.Fatalf("frontmatter leaked into NormalizedText: %q", doc.NormalizedText)
+	}
+}
+
+func TestParseHTMLStripsChromeAndFallsBack(t *testing.T) {
+	src := `<html><head><title>14.1. Using EXPLAIN</title></head><body>
+<div class="navheader"><div>Prev</div><div>Next</div></div>
+<div id="banner">Join us on December 16th for a Live AMA session!</div>
+<nav id="sidebar-wrapper"><div class="inner">FFmpeg Menu Link</div></nav>
+<main><h1>14.1. Using EXPLAIN</h1><p>PostgreSQL devises a query plan for each query.</p></main>
+<footer>Copyright footer</footer>
+</body></html>`
+	doc, err := ParseHTML("using-explain.html", []byte(src))
+	if err != nil {
+		t.Fatalf("ParseHTML: %v", err)
+	}
+	for _, noise := range []string{"Prev", "Live AMA", "Menu Link", "Copyright footer"} {
+		if strings.Contains(doc.NormalizedText, noise) {
+			t.Fatalf("chrome noise %q leaked into NormalizedText: %q", noise, doc.NormalizedText)
+		}
+	}
+	if doc.Summary != "PostgreSQL devises a query plan for each query." {
+		t.Fatalf("Summary = %q", doc.Summary)
+	}
+
+	minimal := `<html><body><header>Only Header Text</header></body></html>`
+	fallbackDoc, err := ParseHTML("minimal.html", []byte(minimal))
+	if err != nil {
+		t.Fatalf("minimal ParseHTML fallback failed: %v", err)
+	}
+	if !strings.Contains(fallbackDoc.NormalizedText, "Only Header Text") {
+		t.Fatalf("fallback text = %q", fallbackDoc.NormalizedText)
+	}
 }

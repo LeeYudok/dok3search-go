@@ -220,3 +220,24 @@ func TestPhraseAndLevenshteinFuzzySearch(t *testing.T) {
 		}
 	}
 }
+
+func TestAnchoredPathOperator(t *testing.T) {
+	idx := NewInMemory("gen-anchored-path", analyzer.NewBuiltinEngine())
+	idx.UpsertDocument(makeTestDoc("go-main", "Go", "Effective Go guide", "guide", domain.PublicScope(), "go-docs/index.html"))
+	idx.UpsertDocument(makeTestDoc("go-sw", "Go SW", "Effective Go local copy", "guide", domain.PublicScope(), "sw-go-docs/index.html"))
+	idx.Commit(nil)
+
+	anchored := domain.DefaultSearchRequest()
+	anchored.Query = "path:go-docs/ Effective"
+	aResp := idx.Search(domain.AnonymousPublic(), anchored)
+	if aResp.TotalHits != 1 || aResp.Hits[0].DocumentID != "go-main" {
+		t.Fatalf("anchored path:go-docs/ got %+v, want only go-main", aResp.Hits)
+	}
+
+	unanchored := domain.DefaultSearchRequest()
+	unanchored.Query = "path:go-docs Effective"
+	uResp := idx.Search(domain.AnonymousPublic(), unanchored)
+	if uResp.TotalHits != 2 {
+		t.Fatalf("unanchored path:go-docs got %d hits, want 2", uResp.TotalHits)
+	}
+}

@@ -17,7 +17,15 @@ func ParseHTML(filename string, raw []byte) (domain.ParsedDocument, error) {
 	if strings.TrimSpace(src) == "" {
 		return domain.ParsedDocument{}, domain.NewError(domain.ErrKindParse, "html document is empty")
 	}
+	doc, err := parseHTMLWithOptions(filename, src, true)
+	if err == nil {
+		return doc, nil
+	}
+	// Fallback when a minimal page places all visible text inside <header>/<aside>/<nav>.
+	return parseHTMLWithOptions(filename, src, false)
+}
 
+func parseHTMLWithOptions(filename, src string, stripChrome bool) (domain.ParsedDocument, error) {
 	var title string
 	var sections []domain.DocumentSection
 	usedSlugs := make(map[string]int)
@@ -48,7 +56,7 @@ func ParseHTML(filename string, raw []byte) (domain.ParsedDocument, error) {
 		curBody.Reset()
 	}
 
-	skipTag := ""
+	var skipStack []string
 	inTitle := false
 	inHeading := false
 	var tagBuf strings.Builder
@@ -57,32 +65,54 @@ func ParseHTML(filename string, raw []byte) (domain.ParsedDocument, error) {
 	i := 0
 	for i < n {
 		if src[i] == '<' {
+			if strings.HasPrefix(src[i:], "<!--") {
+				end := strings.Index(src[i+4:], "-->")
+				if end < 0 {
+					break
+				}
+				i += 4 + end + 3
+				continue
+			}
 			closeIdx := strings.IndexByte(src[i:], '>')
 			if closeIdx < 0 {
 				break
 			}
-			rawTag := strings.TrimSpace(src[i+1 : i+closeIdx])
+			rawInner := strings.TrimSpace(src[i+1 : i+closeIdx])
 			i += closeIdx + 1
-			if strings.HasPrefix(rawTag, "!--") {
+			if rawInner == "" || strings.HasPrefix(rawInner, "!") || strings.HasPrefix(rawInner, "?") {
 				continue
 			}
-			closing := strings.HasPrefix(rawTag, "/")
+			closing := strings.HasPrefix(rawInner, "/")
 			if closing {
-				rawTag = strings.TrimSpace(rawTag[1:])
+				rawInner = strings.TrimSpace(rawInner[1:])
 			}
-			tagName, _, _ := strings.Cut(rawTag, " ")
-			tagName, _, _ = strings.Cut(tagName, "\t")
-			tagName, _, _ = strings.Cut(tagName, "\n")
-			tagName = strings.ToLower(strings.TrimRight(tagName, "/"))
+			selfClosing := strings.HasSuffix(rawInner, "/")
+			if selfClosing {
+				rawInner = strings.TrimSpace(rawInner[:len(rawInner)-1])
+			}
+			tagName, attrs := splitHTMLTagAndAttrs(rawInner)
+			if tagName == "" {
+				continue
+			}
+			isVoid := selfClosing || isHTMLVoidTag(tagName)
 
-			if skipTag != "" {
-				if closing && tagName == skipTag {
-					skipTag = ""
+			if len(skipStack) > 0 {
+				if isVoid {
+					continue
+				}
+				top := skipStack[len(skipStack)-1]
+				if closing {
+					if idx := lastIndexString(skipStack, tagName); idx >= 0 {
+						skipStack = skipStack[:idx]
+					}
+				} else if tagName == top {
+					skipStack = append(skipStack, tagName)
 				}
 				continue
 			}
-			if !closing && (tagName == "script" || tagName == "style" || tagName == "noscript") {
-				skipTag = tagName
+
+			if !closing && !isVoid && shouldSkipHTMLTag(tagName, attrs, stripChrome) {
+				skipStack = append(skipStack, tagName)
 				continue
 			}
 			if tagName == "title" {
@@ -134,7 +164,7 @@ func ParseHTML(filename string, raw []byte) (domain.ParsedDocument, error) {
 			chunk = src[i : i+nextTag]
 			i += nextTag
 		}
-		if skipTag != "" {
+		if len(skipStack) > 0 {
 			continue
 		}
 		if inTitle || inHeading {
@@ -164,6 +194,132 @@ func ParseHTML(filename string, raw []byte) (domain.ParsedDocument, error) {
 		NormalizedText: norm,
 		ParseWarnings:  []string{},
 	}, nil
+}
+
+func splitHTMLTagAndAttrs(raw string) (string, string) {
+	cut := strings.IndexAny(raw, " \t\r\n")
+	if cut < 0 {
+		return strings.ToLower(raw), ""
+	}
+	return strings.ToLower(raw[:cut]), raw[cut+1:]
+}
+
+func lastIndexString(items []string, target string) int {
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i] == target {
+			return i
+		}
+	}
+	return -1
+}
+
+func shouldSkipHTMLTag(tagName, attrs string, stripChrome bool) bool {
+	switch tagName {
+	case "script", "style", "noscript", "svg", "template":
+		return true
+	}
+	if !stripChrome {
+		return false
+	}
+	switch tagName {
+	case "nav", "header", "footer", "aside":
+		return true
+	case "div", "section", "ul", "p", "table":
+		return hasChromeAttr(attrs)
+	default:
+		return false
+	}
+}
+
+func hasChromeAttr(attrs string) bool {
+	if attrs == "" {
+		return false
+	}
+	for _, attr := range []string{"id", "class"} {
+		val := extractHTMLAttr(attrs, attr)
+		if val == "" {
+			continue
+		}
+		for _, tok := range strings.Fields(strings.ToLower(val)) {
+			if isHTMLChromeToken(tok) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isHTMLChromeToken(tok string) bool {
+	switch tok {
+	case "navheader", "navfooter", "navbar", "banner", "sidebar", "sidebar-wrapper",
+		"menu", "toc", "table-of-contents", "breadcrumbs", "breadcrumb",
+		"site-header", "site-footer", "page-nav", "doc-nav":
+		return true
+	default:
+		return false
+	}
+}
+
+func extractHTMLAttr(attrs, target string) string {
+	lower := strings.ToLower(attrs)
+	n := len(attrs)
+	i := 0
+	for i < n {
+		for i < n && (attrs[i] == ' ' || attrs[i] == '\t' || attrs[i] == '\r' || attrs[i] == '\n') {
+			i++
+		}
+		nameStart := i
+		for i < n && attrs[i] != '=' && attrs[i] != ' ' && attrs[i] != '\t' && attrs[i] != '\r' && attrs[i] != '\n' {
+			i++
+		}
+		name := lower[nameStart:i]
+		for i < n && (attrs[i] == ' ' || attrs[i] == '\t' || attrs[i] == '\r' || attrs[i] == '\n') {
+			i++
+		}
+		if i >= n || attrs[i] != '=' {
+			continue
+		}
+		i++
+		for i < n && (attrs[i] == ' ' || attrs[i] == '\t' || attrs[i] == '\r' || attrs[i] == '\n') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		var val string
+		if attrs[i] == '"' || attrs[i] == '\'' {
+			quote := attrs[i]
+			i++
+			valStart := i
+			for i < n && attrs[i] != quote {
+				i++
+			}
+			val = attrs[valStart:i]
+			if i < n {
+				i++
+			}
+		} else {
+			valStart := i
+			for i < n && attrs[i] != ' ' && attrs[i] != '\t' && attrs[i] != '\r' && attrs[i] != '\n' {
+				i++
+			}
+			val = attrs[valStart:i]
+		}
+		if name == target {
+			return val
+		}
+	}
+	return ""
+}
+
+func isHTMLVoidTag(tag string) bool {
+	switch tag {
+	case "area", "base", "br", "col", "embed", "hr", "img", "input",
+		"link", "meta", "param", "source", "track", "wbr":
+		return true
+	default:
+		return false
+	}
 }
 
 func isHTMLHeading(tag string) bool {

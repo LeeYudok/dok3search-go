@@ -123,7 +123,7 @@ func ToolDefinitions() []ToolDefinition {
 		{
 			Name:        "kb_search",
 			Description: "Air-gapped web_search replacement. Search authorized docs and source code with filters and inline operators (path:<dir>, ext:<ext>, sym:<name>).",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"category":{"type":"string"},"language":{"type":"string"},"source_id":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"page":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100},"include_snippets":{"type":"boolean"},"requested_scope":{"type":"string"}},"required":[],"additionalProperties":false}`),
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string"},"category":{"type":"string"},"language":{"type":"string"},"source_id":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"page":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100},"include_snippets":{"type":"boolean"},"requested_scope":{"type":"string"}},"required":[],"additionalProperties":false}`),
 		},
 		{
 			Name:        "kb_get_document",

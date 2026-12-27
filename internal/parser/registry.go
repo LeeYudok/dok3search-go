@@ -9,7 +9,7 @@ import (
 
 // DefaultDocumentExtensions lists file extensions supported by the local directory scanner.
 var DefaultDocumentExtensions = map[string]bool{
-	"md": true, "markdown": true, "mdown": true, "mkd": true,
+	"md": true, "mdx": true, "markdown": true, "mdown": true, "mkd": true,
 	"html": true, "htm": true,
 	"pdf": true, "docx": true, "hwpx": true,
 	"rs": true, "java": true, "go": true, "sql": true, "jsp": true,
@@ -74,7 +74,7 @@ func detachLightFields(doc *domain.ParsedDocument) {
 func (r *Registry) parseByExtension(filename string, raw []byte) (domain.ParsedDocument, error) {
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 	switch ext {
-	case "md", "markdown", "mdown", "mkd":
+	case "md", "mdx", "markdown", "mdown", "mkd":
 		return ParseMarkdown(filename, raw)
 	case "html", "htm":
 		return ParseHTML(filename, raw)
@@ -96,7 +96,7 @@ func (r *Registry) parseByExtension(filename string, raw []byte) (domain.ParsedD
 // LanguageForExtension maps a file extension to a canonical language label.
 func LanguageForExtension(ext string) string {
 	switch strings.ToLower(strings.TrimPrefix(ext, ".")) {
-	case "md", "markdown", "mdown", "mkd":
+	case "md", "mdx", "markdown", "mdown", "mkd":
 		return "markdown"
 	case "html", "htm":
 		return "html"

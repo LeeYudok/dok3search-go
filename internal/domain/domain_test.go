@@ -53,7 +53,7 @@ func TestParseQueryOperators(t *testing.T) {
 	if got.FreeQuery != "extra term" {
 		t.Errorf("FreeQuery = %q, want %q", got.FreeQuery, "extra term")
 	}
-	if len(got.PathTerms) != 1 || got.PathTerms[0] != "src/auth" {
+	if len(got.PathTerms) != 1 || got.PathTerms[0] != "src/auth/" {
 		t.Errorf("PathTerms = %v", got.PathTerms)
 	}
 	if len(got.ExtTerms) != 1 || got.ExtTerms[0] != "rs" {
@@ -67,7 +67,7 @@ func TestParseQueryOperators(t *testing.T) {
 	if len(gotPhrase.Phrases) != 1 || gotPhrase.Phrases[0] != "세대 전환" {
 		t.Errorf("Phrases = %v, want [세대 전환]", gotPhrase.Phrases)
 	}
-	if len(gotPhrase.PathTerms) != 1 || gotPhrase.PathTerms[0] != "docs" {
+	if len(gotPhrase.PathTerms) != 1 || gotPhrase.PathTerms[0] != "docs/" {
 		t.Errorf("PathTerms = %v", gotPhrase.PathTerms)
 	}
 }
@@ -110,6 +110,20 @@ func TestBuildCatalogAndRecommendationsRespectACL(t *testing.T) {
 	total, corpora := BuildCorpusCatalog(docs, AnonymousPublic())
 	if total != 1 || len(corpora) != 1 || corpora[0].CorpusID != "rust-book" {
 		t.Fatalf("unexpected catalog: total=%d corpora=%+v", total, corpora)
+	}
+
+	nginxPath := "nginx-docs/http/ssl.html"
+	nginxDoc := []Document{
+		{
+			ID: "ng1", SourceID: "local-markdown", Source: "Local Documents",
+			Title: "SSL", Summary: "SSL config", Category: "guide",
+			Tag: "nginx-docs", Tags: []string{"nginx-docs", "local"},
+			SamplePath: &nginxPath, AclScope: PublicScope(),
+		},
+	}
+	_, ngCorpora := BuildCorpusCatalog(nginxDoc, AnonymousPublic())
+	if len(ngCorpora) != 1 || ngCorpora[0].CorpusID != "nginx-docs" {
+		t.Fatalf("expected subdir corpus nginx-docs, got %+v", ngCorpora)
 	}
 
 	recs := BuildRecommendedTerms(docs, AnonymousPublic(), "", nil, 8)

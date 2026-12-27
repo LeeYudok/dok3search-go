@@ -28,6 +28,8 @@ type cachedFileEntry struct {
 	Size        int64  `json:"size"`
 	DocID       string `json:"doc_id"`
 	Filename    string `json:"filename"`
+	Skipped     bool   `json:"skipped,omitempty"`
+	SkipReason  string `json:"skip_reason,omitempty"`
 }
 
 type scanResult struct {
@@ -79,14 +81,16 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 	sort.Strings(paths)
 
 	type fileMeta struct {
-		absPath     string
-		relSlash    string
-		docID       string
-		modTimeNano int64
-		size        int64
-		hasStat     bool
-		cacheHit    bool
-		cachedName  string
+		absPath          string
+		relSlash         string
+		docID            string
+		modTimeNano      int64
+		size             int64
+		hasStat          bool
+		cacheHit         bool
+		cachedName       string
+		cachedSkipped    bool
+		cachedSkipReason string
 	}
 
 	metas := make([]fileMeta, 0, len(paths))
@@ -112,6 +116,8 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 				if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == fm.modTimeNano && cached.Size == fm.size {
 					fm.cacheHit = true
 					fm.cachedName = cached.Filename
+					fm.cachedSkipped = cached.Skipped
+					fm.cachedSkipReason = cached.SkipReason
 				} else {
 					anyChanged = true
 				}
@@ -135,6 +141,11 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 				Size:        fm.size,
 				DocID:       fm.docID,
 				Filename:    fm.cachedName,
+				Skipped:     fm.cachedSkipped,
+				SkipReason:  fm.cachedSkipReason,
+			}
+			if fm.cachedSkipped && fm.cachedSkipReason != "" {
+				res.Skipped = append(res.Skipped, fm.cachedSkipReason)
 			}
 		}
 		res.Changed = false
@@ -181,6 +192,24 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 			defer wg.Done()
 			for idx := range jobs {
 				fm := metas[idx]
+				if fm.cacheHit && fm.cachedSkipped {
+					reason := fm.cachedSkipReason
+					if reason == "" {
+						reason = fmt.Sprintf("%s: skipped (cached)", fm.relSlash)
+					}
+					slots[idx] = parseSlot{
+						skipped:  reason,
+						hasCache: fm.hasStat,
+						cache: cachedFileEntry{
+							ModTimeNano: fm.modTimeNano,
+							Size:        fm.size,
+							DocID:       fm.docID,
+							Skipped:     true,
+							SkipReason:  reason,
+						},
+					}
+					continue
+				}
 				if fm.cacheHit && existingDoc != nil {
 					if doc, ok := existingDoc(fm.docID); ok {
 						slots[idx] = parseSlot{
@@ -201,24 +230,55 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 
 				raw, err := os.ReadFile(fm.absPath)
 				if err != nil {
-					slots[idx] = parseSlot{skipped: fmt.Sprintf("%s: %v", fm.relSlash, err)}
+					reason := fmt.Sprintf("%s: %v", fm.relSlash, err)
+					slots[idx] = parseSlot{
+						skipped:  reason,
+						hasCache: fm.hasStat,
+						cache: cachedFileEntry{
+							ModTimeNano: fm.modTimeNano,
+							Size:        fm.size,
+							DocID:       fm.docID,
+							Skipped:     true,
+							SkipReason:  reason,
+						},
+					}
 					continue
 				}
 				parsed, err := parseDocumentWithNarak(reg, nkBin, fm.relSlash, raw)
 				if err != nil {
-					slots[idx] = parseSlot{skipped: fmt.Sprintf("%s: %v", fm.relSlash, err)}
+					reason := fmt.Sprintf("%s: %v", fm.relSlash, err)
+					slots[idx] = parseSlot{
+						skipped:  reason,
+						hasCache: fm.hasStat,
+						cache: cachedFileEntry{
+							ModTimeNano: fm.modTimeNano,
+							Size:        fm.size,
+							DocID:       fm.docID,
+							Skipped:     true,
+							SkipReason:  reason,
+						},
+					}
 					continue
 				}
 
 				ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(fm.relSlash), "."))
 				cat, topic := classifyByPath(fm.relSlash, ext, defaultCategory)
+				subTag := inferSubdirTag(fm.relSlash)
 				tag := defaultTag
-				if tag == "" {
+				if (tag == "" || tag == "local") && subTag != "" {
+					tag = subTag
+				} else if tag == "" {
 					tag = inferTagFromPath(fm.relSlash, cat)
 				}
-				tags := []string{tag}
-				if topic != nil && *topic != "" && *topic != tag {
-					tags = append(tags, *topic)
+				tags := appendUniqueTag(nil, tag)
+				if defaultTag != "" {
+					tags = appendUniqueTag(tags, defaultTag)
+				}
+				if subTag != "" {
+					tags = appendUniqueTag(tags, subTag)
+				}
+				if topic != nil && *topic != "" {
+					tags = appendUniqueTag(tags, *topic)
 				}
 
 				var hash string
@@ -234,7 +294,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 				}
 				sp := fm.relSlash
 				var mdPtr *string
-				if ext == "md" || ext == "markdown" || ext == "mdown" || ext == "mkd" {
+				if ext == "md" || ext == "mdx" || ext == "markdown" || ext == "mdown" || ext == "mkd" {
 					s := string(raw)
 					mdPtr = &s
 				}
@@ -308,6 +368,9 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 		}
 		if sl.skipped != "" {
 			res.Skipped = append(res.Skipped, sl.skipped)
+			if sl.hasCache {
+				res.NextCache[metas[i].relSlash] = sl.cache
+			}
 			continue
 		}
 		if !sl.ok {
@@ -372,12 +435,31 @@ func classifyByPath(relSlash, ext, fallback string) (string, *string) {
 }
 
 func inferTagFromPath(relSlash, cat string) string {
+	if sub := inferSubdirTag(relSlash); sub != "" {
+		return sub
+	}
+	return cat
+}
+
+func inferSubdirTag(relSlash string) string {
 	trimmed := strings.TrimPrefix(relSlash, "samples/")
 	seg, _, ok := strings.Cut(trimmed, "/")
 	if ok && seg != "" {
 		return seg
 	}
-	return cat
+	return ""
+}
+
+func appendUniqueTag(tags []string, candidate string) []string {
+	if candidate == "" {
+		return tags
+	}
+	for _, existing := range tags {
+		if strings.EqualFold(existing, candidate) {
+			return tags
+		}
+	}
+	return append(tags, candidate)
 }
 
 // adminRuntime implements api.AdminPorts for persistent mode with durable sources/jobs/cursors.

@@ -412,7 +412,8 @@ func ParseQueryOperators(raw string) ParsedQueryOperators {
 	for _, token := range strings.Fields(unquoted.String()) {
 		lower := strings.ToLower(token)
 		if val, ok := strings.CutPrefix(lower, "path:"); ok {
-			clean := strings.Trim(val, "/\\")
+			norm := strings.ReplaceAll(val, "\\", "/")
+			clean := strings.TrimLeft(norm, "/")
 			if clean != "" {
 				out.PathTerms = append(out.PathTerms, clean)
 				continue
@@ -851,7 +852,7 @@ func classifyCorpus(doc *Document) (string, string) {
 	trimmed = strings.TrimPrefix(trimmed, "design://")
 	trimmed = strings.TrimLeft(trimmed, "/")
 	trimmed = strings.TrimPrefix(trimmed, "samples/")
-	slug, _, _ := strings.Cut(trimmed, "/")
+	slug, _, hasSlash := strings.Cut(trimmed, "/")
 
 	if doc.SourceID == "dok3search-manual" || strings.HasSuffix(path, "dok3search-manual.md") {
 		return "dok3search-manual", "dok3search Product & Operations Manual"
@@ -883,6 +884,9 @@ func classifyCorpus(doc *Document) (string, string) {
 	case "polyglot-samples":
 		return "polyglot-samples", "Polyglot Sample Pack"
 	default:
+		if hasSlash && slug != "" {
+			return slug, slug
+		}
 		if doc.SourceID != "" {
 			return doc.SourceID, doc.Source
 		}
