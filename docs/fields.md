@@ -57,6 +57,13 @@
 | `SectionCitation` | `source_uri string`, `section string`, `line_start? *int`, `line_end? *int` |
 | `SectionReadResponse` | `source_revision string`, `heading_path []string`, `citation SectionCitation`, `text string`, `next_cursor *int`, `truncated bool` |
 
+## [문서 가져오기](../internal/domain/fetch.go)
+
+| 객체 | 필드와 자료형 |
+|---|---|
+| `FetchRequest` | `url string`, `start_index int`, `max_chars int` |
+| `FetchResponse` | `document_id string`, `revision_id string`, `title string`, `source_uri string`, `sample_path *string`, `language string`, `format string`, `content string`, `start_index int`, `returned_chars int`, `total_chars int`, `next_start_index *int`, `truncated bool`, `sections []SectionSummary` |
+
 ## [관리](../internal/domain/admin.go)
 
 | 객체 | 필드와 자료형 |
@@ -103,8 +110,8 @@
 
 | 객체 | 필드와 자료형 |
 |---|---|
-| `ACPRequest` | `action string`, `query? string`, `limit? int`, `document_id? string`, `toc_only? bool`, `max_chars? *int`, `section_id? string` |
-| `ACPResponse` | `kind string`, `search? *domain.SearchResponse`, `document? *domain.DocumentDetail`, `section? *domain.SectionReadResponse` |
+| `ACPRequest` | `action string`, `query? string`, `limit? int`, `document_id? string`, `toc_only? bool`, `max_chars? *int`, `section_id? string`, `url? string`, `start_index? int` |
+| `ACPResponse` | `kind string`, `search? *domain.SearchResponse`, `document? *domain.DocumentDetail`, `section? *domain.SectionReadResponse`, `fetch? *domain.FetchResponse` |
 | `acpErrorBody` | `code string`, `message string` |
 | `acpStdioEnvelope` | `ok bool`, `data? *ACPResponse`, `error? *acpErrorBody` |
 

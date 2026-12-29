@@ -21,6 +21,8 @@ type ACPRequest struct {
 	TocOnly    bool   `json:"toc_only,omitempty"`
 	MaxChars   *int   `json:"max_chars,omitempty"`
 	SectionID  string `json:"section_id,omitempty"`
+	URL        string `json:"url,omitempty"`
+	StartIndex int    `json:"start_index,omitempty"`
 }
 
 // ACPResponse is the kind-tagged ACP output.
@@ -29,6 +31,7 @@ type ACPResponse struct {
 	Search   *domain.SearchResponse      `json:"search,omitempty"`
 	Document *domain.DocumentDetail      `json:"document,omitempty"`
 	Section  *domain.SectionReadResponse `json:"section,omitempty"`
+	Fetch    *domain.FetchResponse       `json:"fetch,omitempty"`
 }
 
 // ACPAdapter delegates ACP actions to search.Service under caller ACL.
@@ -95,6 +98,16 @@ func (a *ACPAdapter) Handle(principal domain.Principal, req ACPRequest) (ACPResp
 			return ACPResponse{}, err
 		}
 		return ACPResponse{Kind: "section", Section: &sec}, nil
+	case "fetch":
+		fr := domain.FetchRequest{URL: req.URL, StartIndex: req.StartIndex}
+		if req.MaxChars != nil {
+			fr.MaxChars = *req.MaxChars
+		}
+		resp, err := a.search.Fetch(principal, fr)
+		if err != nil {
+			return ACPResponse{}, err
+		}
+		return ACPResponse{Kind: "fetch", Fetch: &resp}, nil
 	default:
 		return ACPResponse{}, domain.NewError(domain.ErrKindInvalidInput, "unsupported ACP action: "+req.Action)
 	}

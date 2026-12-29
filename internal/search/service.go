@@ -28,6 +28,9 @@ type Service struct {
 	cacheGenID string
 	corporaBy  map[string]cachedCorpora
 	recsByKey  map[string][]domain.RecommendedTerm
+
+	uriMu sync.RWMutex
+	uris  uriIndex
 }
 
 // NewService creates a SearchService over idx and store.

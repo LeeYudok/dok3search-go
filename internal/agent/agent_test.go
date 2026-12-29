@@ -146,3 +146,58 @@ func TestAgentHTTPRoutesAuthACPA2AAndLLMsTxt(t *testing.T) {
 		t.Fatalf("/llms.txt status=%d body=%s", llmsResp.StatusCode, lbuf.String())
 	}
 }
+
+func TestKBFetchToolAndACPAction(t *testing.T) {
+	svc := testSearchService(t)
+	srv := NewMCPServer(svc, domain.AnonymousPublic())
+
+	list, _ := srv.HandleMessage(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	if !strings.Contains(string(list.Result), `"kb_fetch"`) || len(ToolDefinitions()) != 8 {
+		t.Fatalf("tools/list = %s", list.Result)
+	}
+
+	type fetchCall struct {
+		StructuredContent domain.FetchResponse `json:"structuredContent"`
+		IsError           bool                 `json:"isError"`
+		Content           []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	call := func(args string) fetchCall {
+		t.Helper()
+		resp, _ := srv.HandleMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kb_fetch","arguments":` + args + `}}`)
+		if resp.Error != nil {
+			t.Fatalf("kb_fetch %s: rpc error %+v", args, resp.Error)
+		}
+		var out fetchCall
+		if err := json.Unmarshal(resp.Result, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	first := call(`{"url":"file:///src/auth.go","max_chars":10}`)
+	fr := first.StructuredContent
+	if first.IsError || fr.DocumentID != "pub-1" || fr.Content != "ORA-00904 " || fr.NextStartIndex == nil || *fr.NextStartIndex != 10 || len(fr.Sections) != 1 {
+		t.Fatalf("first page = %+v", first)
+	}
+	rest := call(`{"url":"src/auth.go","start_index":10}`).StructuredContent
+	if fr.Content+rest.Content != "ORA-00904 and E0382 verifyUser guide" || rest.NextStartIndex != nil {
+		t.Fatalf("second page = %+v", rest)
+	}
+	if hidden := call(`{"url":"file:///secret.md"}`); !hidden.IsError || !strings.Contains(hidden.Content[0].Text, "no document found") {
+		t.Fatalf("private doc by uri = %+v", hidden)
+	}
+	if bad, _ := srv.HandleMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kb_fetch","arguments":{}}}`); bad.Error == nil || bad.Error.Code != JSONRPCInvalidParams {
+		t.Fatalf("missing url = %+v", bad)
+	}
+
+	maxChars := 5
+	acp, err := NewACPAdapter(svc).Handle(domain.AnonymousPublic(), ACPRequest{Action: "fetch", URL: "pub-1", StartIndex: 4, MaxChars: &maxChars})
+	if err != nil || acp.Kind != "fetch" || acp.Fetch == nil || acp.Fetch.Content != "00904" {
+		t.Fatalf("ACP fetch = %+v, %v", acp, err)
+	}
+	if !strings.Contains(RenderLLMsTxt(1, "test"), "kb_fetch") {
+		t.Fatal("llms.txt does not mention kb_fetch")
+	}
+}

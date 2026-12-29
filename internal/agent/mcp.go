@@ -351,6 +351,8 @@ func (s *MCPServer) handleToolsCall(principal domain.Principal, id, params json.
 		return s.callGetDocument(principal, id, args)
 	case "kb_get_section":
 		return s.callGetSection(principal, id, args)
+	case "kb_fetch":
+		return s.callFetch(principal, id, args)
 	case "kb_list_categories":
 		return s.callListCategories(principal, id, args)
 	default:
@@ -472,6 +474,18 @@ func (s *MCPServer) callGetSection(principal domain.Principal, id, rawArgs json.
 		Cursor:     a.Cursor,
 		MaxChars:   a.MaxChars,
 	})
+	if err != nil {
+		return mcpToolError(id, err)
+	}
+	return mcpToolSuccess(id, resp)
+}
+
+func (s *MCPServer) callFetch(principal domain.Principal, id, rawArgs json.RawMessage) JSONRPCResponse {
+	var a domain.FetchRequest
+	if err := json.Unmarshal(rawArgs, &a); err != nil || strings.TrimSpace(a.URL) == "" {
+		return jsonRPCErr(id, JSONRPCInvalidParams, "url is required", nil)
+	}
+	resp, err := s.search.Fetch(principal, a)
 	if err != nil {
 		return mcpToolError(id, err)
 	}
