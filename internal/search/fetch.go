@@ -2,20 +2,74 @@ package search
 
 import (
 	"fmt"
-	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/LeeYudok/dok3search-go/internal/domain"
 )
 
-// uriIndex maps a document's source_uri and sample path to document IDs. It
-// is rebuilt when the store's mutation sequence moves.
-type uriIndex struct {
-	seq    uint64
-	built  bool
-	byURI  map[string][]string
-	byPath map[string][]string
+const (
+	// fetchCacheEntries and fetchCacheBytes bound the documents kept between
+	// kb_fetch pages. Paging a long document then decompresses it once and
+	// resumes from the previous page's byte offset instead of rescanning.
+	fetchCacheEntries = 4
+	fetchCacheBytes   = 32 << 20
+)
+
+// fetchEntry is the readable content of one document at one store sequence,
+// with the rune/byte position where its last page ended.
+type fetchEntry struct {
+	docID    string
+	seq      uint64
+	content  string
+	format   string
+	total    int
+	sections []domain.SectionSummary
+	// lastRune/lastByte mark where the previous page ended.
+	lastRune int
+	lastByte int
+}
+
+// fetchCache is a small most-recently-used list; its size is bounded by
+// fetchCacheEntries and fetchCacheBytes, so memory stays flat however many
+// documents are fetched.
+type fetchCache struct {
+	mu      sync.Mutex
+	entries []fetchEntry
+}
+
+func (c *fetchCache) get(docID string, seq uint64) (fetchEntry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, e := range c.entries {
+		if e.docID == docID && e.seq == seq {
+			// Move to front.
+			copy(c.entries[1:i+1], c.entries[:i])
+			c.entries[0] = e
+			return e, true
+		}
+	}
+	return fetchEntry{}, false
+}
+
+func (c *fetchCache) put(e fetchEntry) {
+	if len(e.content) > fetchCacheBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	size := len(e.content)
+	next := make([]fetchEntry, 0, fetchCacheEntries)
+	next = append(next, e)
+	for _, old := range c.entries {
+		if old.docID == e.docID || len(next) >= fetchCacheEntries || size+len(old.content) > fetchCacheBytes {
+			continue
+		}
+		size += len(old.content)
+		next = append(next, old)
+	}
+	c.entries = next
 }
 
 // Fetch reads one page of an authorized document addressed by document ID,
@@ -39,143 +93,112 @@ func (s *Service) Fetch(principal domain.Principal, req domain.FetchRequest) (do
 	if err != nil {
 		return domain.FetchResponse{}, err
 	}
-	doc, ok := s.store.GetDocument(id)
+	meta, seq, ok := s.store.GetDocumentMeta(id)
 	if !ok {
 		return domain.FetchResponse{}, domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("no document found for url %q", url))
 	}
-	if !principal.Allows(doc.AclScope) {
+	if !principal.Allows(meta.AclScope) {
 		return domain.FetchResponse{}, domain.NewError(domain.ErrKindForbidden, fmt.Sprintf("access denied to document %q", id))
 	}
 
-	content, format := doc.Body, "text"
-	if doc.Markdown != nil && strings.TrimSpace(*doc.Markdown) != "" {
-		content, format = *doc.Markdown, "markdown"
+	entry, ok := s.fetches.get(id, seq)
+	if !ok {
+		doc, found := s.store.GetDocument(id)
+		if !found {
+			return domain.FetchResponse{}, domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("no document found for url %q", url))
+		}
+		entry = fetchEntry{docID: id, seq: seq, content: doc.Body, format: "text"}
+		if doc.Markdown != nil && strings.TrimSpace(*doc.Markdown) != "" {
+			entry.content, entry.format = *doc.Markdown, "markdown"
+		}
+		entry.total = utf8.RuneCountInString(entry.content)
+		entry.sections = make([]domain.SectionSummary, len(doc.Sections))
+		for i, sec := range doc.Sections {
+			entry.sections[i] = sec.ToSummary()
+		}
 	}
-	total := utf8.RuneCountInString(content)
-	if req.StartIndex > total {
-		return domain.FetchResponse{}, domain.NewError(domain.ErrKindInvalidInput, fmt.Sprintf("start_index %d is past the end of the document (%d characters)", req.StartIndex, total))
+	if req.StartIndex > entry.total {
+		return domain.FetchResponse{}, domain.NewError(domain.ErrKindInvalidInput, fmt.Sprintf("start_index %d is past the end of the document (%d characters)", req.StartIndex, entry.total))
 	}
-	page := runeSlice(content, req.StartIndex, maxChars)
+
+	// Find the page's first byte, resuming from the previous page when the
+	// request continues it, so sequential paging is linear overall.
+	from, fromRune := 0, 0
+	if entry.lastRune > 0 && entry.lastRune <= req.StartIndex {
+		from, fromRune = entry.lastByte, entry.lastRune
+	}
+	begin := advanceRunes(entry.content, from, req.StartIndex-fromRune)
+	end := advanceRunes(entry.content, begin, maxChars)
+	page := entry.content[begin:end]
 	returned := utf8.RuneCountInString(page)
 	var next *int
-	if end := req.StartIndex + returned; end < total {
-		next = &end
+	if stop := req.StartIndex + returned; stop < entry.total {
+		next = &stop
 	}
+	entry.lastRune, entry.lastByte = req.StartIndex+returned, end
+	s.fetches.put(entry)
 
 	sections := []domain.SectionSummary{}
 	if req.StartIndex == 0 {
-		sections = make([]domain.SectionSummary, len(doc.Sections))
-		for i, sec := range doc.Sections {
-			sections[i] = sec.ToSummary()
-		}
+		sections = entry.sections
 	}
 	return domain.FetchResponse{
-		DocumentID:     doc.ID,
-		RevisionID:     doc.RevisionID,
-		Title:          doc.Title,
-		SourceURI:      doc.SourceURI,
-		SamplePath:     doc.SamplePath,
-		Language:       doc.Language,
-		Format:         format,
+		DocumentID:     meta.ID,
+		RevisionID:     meta.RevisionID,
+		Title:          meta.Title,
+		SourceURI:      meta.SourceURI,
+		SamplePath:     meta.SamplePath,
+		Language:       meta.Language,
+		Format:         entry.format,
 		Content:        page,
 		StartIndex:     req.StartIndex,
 		ReturnedChars:  returned,
-		TotalChars:     total,
+		TotalChars:     entry.total,
 		NextStartIndex: next,
 		Truncated:      next != nil,
 		Sections:       sections,
 	}, nil
 }
 
-// runeSlice returns at most n runes of s starting at rune offset start,
-// without converting the whole string to runes.
-func runeSlice(s string, start, n int) string {
-	i := 0
-	for r := 0; r < start && i < len(s); r++ {
+// advanceRunes returns the byte offset n runes after byte offset i in s.
+func advanceRunes(s string, i, n int) int {
+	for ; n > 0 && i < len(s); n-- {
 		_, size := utf8.DecodeRuneInString(s[i:])
 		i += size
 	}
-	j := i
-	for r := 0; r < n && j < len(s); r++ {
-		_, size := utf8.DecodeRuneInString(s[j:])
-		j += size
-	}
-	return s[i:j]
+	return i
 }
 
-// resolveFetchURL maps url to one document ID the caller may read. It tries,
-// in order: an exact document ID, an exact source_uri, then a relative path
-// (with or without a file:// prefix or leading slash).
+// resolveFetchURL maps url to one document ID. It tries, in order: an exact
+// document ID, an api:// URI (whose path is the document ID), then a relative
+// path from the index's path map (with or without file:// and leading
+// slashes). Every step is a map lookup; nothing scans the corpus.
 func (s *Service) resolveFetchURL(principal domain.Principal, url string) (string, error) {
-	if _, ok := s.store.GetDocument(url); ok {
+	if _, _, ok := s.store.GetDocumentMeta(url); ok {
 		return url, nil
 	}
-	byURI, byPath := s.currentURIIndex()
-	if id, done, err := s.pickVisible(principal, url, byURI[url]); done {
-		return id, err
+	if rest, ok := strings.CutPrefix(url, "api://"); ok && rest != "" {
+		if _, _, ok := s.store.GetDocumentMeta(rest); ok {
+			return rest, nil
+		}
 	}
 	path := url
-	if strings.HasPrefix(strings.ToLower(path), "file:") {
+	if len(path) >= len("file:") && strings.EqualFold(path[:len("file:")], "file:") {
 		path = path[len("file:"):]
 	}
 	path = strings.TrimLeft(path, "/")
 	if path != "" {
-		if id, done, err := s.pickVisible(principal, url, byPath[path]); done {
-			return id, err
-		}
-		if id, done, err := s.pickVisible(principal, url, byURI["file:///"+path]); done {
-			return id, err
+		ids := s.idx.FetchPathCandidates(principal, path)
+		switch len(ids) {
+		case 0:
+		case 1:
+			return ids[0], nil
+		default:
+			shown := ids[:min(len(ids), domain.MaxFetchAmbiguousCandidates)]
+			return "", domain.NewError(domain.ErrKindInvalidInput, fmt.Sprintf(
+				"url %q matches %d documents; fetch one by document_id: %s",
+				url, len(ids), strings.Join(shown, ", ")))
 		}
 	}
 	return "", domain.NewError(domain.ErrKindNotFound, fmt.Sprintf("no document found for url %q", url))
-}
-
-// pickVisible narrows candidate IDs to those the caller may read. done is
-// false when none remain, so the caller tries the next way of resolving.
-func (s *Service) pickVisible(principal domain.Principal, url string, ids []string) (string, bool, error) {
-	var visible []string
-	for _, id := range ids {
-		if doc, ok := s.store.GetDocument(id); ok && principal.Allows(doc.AclScope) {
-			visible = append(visible, id)
-		}
-	}
-	switch len(visible) {
-	case 0:
-		return "", false, nil
-	case 1:
-		return visible[0], true, nil
-	}
-	sort.Strings(visible)
-	shown := visible[:min(len(visible), domain.MaxFetchAmbiguousCandidates)]
-	return "", true, domain.NewError(domain.ErrKindInvalidInput, fmt.Sprintf(
-		"url %q matches %d documents; fetch one by document_id: %s",
-		url, len(visible), strings.Join(shown, ", ")))
-}
-
-func (s *Service) currentURIIndex() (map[string][]string, map[string][]string) {
-	seq := s.store.CurrentSequence()
-	s.uriMu.RLock()
-	if s.uris.built && s.uris.seq == seq {
-		byURI, byPath := s.uris.byURI, s.uris.byPath
-		s.uriMu.RUnlock()
-		return byURI, byPath
-	}
-	s.uriMu.RUnlock()
-
-	docs := s.store.ListDocumentMetas()
-	byURI := make(map[string][]string, len(docs))
-	byPath := make(map[string][]string, len(docs))
-	for _, d := range docs {
-		if d.SourceURI != "" {
-			byURI[d.SourceURI] = append(byURI[d.SourceURI], d.ID)
-		}
-		if d.SamplePath != nil && *d.SamplePath != "" {
-			p := strings.TrimLeft(*d.SamplePath, "/")
-			byPath[p] = append(byPath[p], d.ID)
-		}
-	}
-	s.uriMu.Lock()
-	s.uris = uriIndex{seq: seq, built: true, byURI: byURI, byPath: byPath}
-	s.uriMu.Unlock()
-	return byURI, byPath
 }

@@ -29,8 +29,7 @@ type Service struct {
 	corporaBy  map[string]cachedCorpora
 	recsByKey  map[string][]domain.RecommendedTerm
 
-	uriMu sync.RWMutex
-	uris  uriIndex
+	fetches fetchCache
 }
 
 // NewService creates a SearchService over idx and store.

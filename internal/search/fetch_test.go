@@ -2,6 +2,7 @@ package search
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -38,6 +39,10 @@ func fetchTestService(t *testing.T) (*Service, *storage.Store, domain.AclScope) 
 	}
 	st := storage.NewInMemoryStore(docs)
 	idx := index.NewInMemory("gen-fetch", analyzer.NewBuiltinEngine())
+	for _, d := range st.ListDocuments() {
+		idx.UpsertDocument(d)
+	}
+	idx.Commit(nil)
 	return NewService(idx, st), st, ops
 }
 
@@ -57,7 +62,7 @@ func TestFetchResolvesIDsURIsAndPaths(t *testing.T) {
 			t.Fatalf("Fetch(%q) = %q, %v", url, got.DocumentID, err)
 		}
 	}
-	got, err := svc.Fetch(pub, domain.FetchRequest{URL: "api://runbook-7"})
+	got, err := svc.Fetch(pub, domain.FetchRequest{URL: "api://api:runbook-7"})
 	if err != nil || got.Format != "text" || got.Content != "plain runbook body" || got.NextStartIndex != nil || got.Truncated {
 		t.Fatalf("api doc = %+v, %v", got, err)
 	}
@@ -158,10 +163,86 @@ func TestFetchSeesNewDocumentsAfterMutation(t *testing.T) {
 	if _, err := svc.Fetch(pub, domain.FetchRequest{URL: "file:///new.md"}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("before upsert err = %v", err)
 	}
-	if _, err := st.UpsertDocument(domain.Document{ID: "local-markdown:new.md", SourceURI: "file:///new.md", AclScope: domain.PublicScope(), Body: "fresh"}, nil, ""); err != nil {
+	fresh := domain.Document{ID: "local-markdown:new.md", SourceURI: "file:///new.md", AclScope: domain.PublicScope(), Body: "fresh"}
+	if _, err := st.UpsertDocument(fresh, nil, ""); err != nil {
 		t.Fatal(err)
 	}
+	svc.Index().UpsertDocument(fresh)
+	svc.Index().Commit(nil)
 	if got, err := svc.Fetch(pub, domain.FetchRequest{URL: "new.md"}); err != nil || got.Content != "fresh" {
 		t.Fatalf("after upsert: %+v, %v", got, err)
+	}
+	// A cached document is re-read once the store changes.
+	fresh.Body = "fresher"
+	if _, err := st.UpsertDocument(fresh, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.Fetch(pub, domain.FetchRequest{URL: "local-markdown:new.md"}); err != nil || got.Content != "fresher" {
+		t.Fatalf("after update: %+v, %v", got, err)
+	}
+}
+
+func TestFetchCacheStaysBounded(t *testing.T) {
+	var c fetchCache
+	for i := 0; i < 10; i++ {
+		c.put(fetchEntry{docID: fmt.Sprint(i), content: "x"})
+	}
+	if len(c.entries) != fetchCacheEntries || c.entries[0].docID != "9" {
+		t.Fatalf("entries = %d, front %q", len(c.entries), c.entries[0].docID)
+	}
+	if _, ok := c.get("6", 0); !ok {
+		t.Fatal("recent entry evicted")
+	}
+	if _, ok := c.get("5", 0); ok {
+		t.Fatal("old entry kept")
+	}
+	big := strings.Repeat("a", fetchCacheBytes/2+1)
+	c.put(fetchEntry{docID: "big1", content: big})
+	c.put(fetchEntry{docID: "big2", content: big})
+	total := 0
+	for _, e := range c.entries {
+		total += len(e.content)
+	}
+	if total > fetchCacheBytes {
+		t.Fatalf("cache holds %d bytes, cap %d", total, fetchCacheBytes)
+	}
+	c.put(fetchEntry{docID: "huge", content: strings.Repeat("a", fetchCacheBytes+1)})
+	if _, ok := c.get("huge", 0); ok {
+		t.Fatal("document over the byte cap was cached")
+	}
+	// Re-putting a document replaces it instead of duplicating it.
+	c.put(fetchEntry{docID: "big2", content: "y", seq: 2})
+	n := 0
+	for _, e := range c.entries {
+		if e.docID == "big2" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("big2 appears %d times", n)
+	}
+}
+
+// BenchmarkFetchSequentialPages reads a 4 MB document page by page; with the
+// cache and byte-offset resume, the whole read costs about one pass over it.
+func BenchmarkFetchSequentialPages(b *testing.B) {
+	body := strings.Repeat("폐쇄망 문서 본문 줄입니다. ", 200_000)
+	st := storage.NewInMemoryStore([]domain.Document{{ID: "big", SourceURI: "file:///big.txt", AclScope: domain.PublicScope(), Body: body}})
+	svc := NewService(index.NewInMemory("gen-bench", analyzer.NewBuiltinEngine()), st)
+	pub := domain.AnonymousPublic()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		start := 0
+		for {
+			got, err := svc.Fetch(pub, domain.FetchRequest{URL: "big", StartIndex: start})
+			if err != nil {
+				b.Fatal(err)
+			}
+			if got.NextStartIndex == nil {
+				break
+			}
+			start = *got.NextStartIndex
+		}
 	}
 }

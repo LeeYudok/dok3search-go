@@ -49,7 +49,7 @@ JSONL
 
 검색 도구는 `category`, `language`, `source_id`, `tags`를 `arguments` 바로 아래에 둔다. `limit`은 1–100이다. `kb_get_document`는 기본 16,000자까지 반환한다. 긴 문서는 목차에서 섹션을 골라 이어 읽는다. 문서와 섹션의 `max_chars`는 1–100,000이다.
 
-`kb_fetch`는 웹 검색 뒤 페이지를 읽는 도구를 대신한다. `url`에는 문서 ID, 검색 결과나 문서의 `source_uri`(`file:///runbook.md`, `api://...`), 소스 기준 상대 경로 중 하나를 넣는다. Markdown 원문이 있으면 Markdown(`format:"markdown"`)을, 없으면 본문 텍스트를 돌려준다. 기본 16,000자씩 읽으며, 응답의 `next_start_index`를 다음 요청의 `start_index`로 넘기다 `null`이 되면 끝이다. 첫 쪽에만 목차(`sections`)가 붙는다. 같은 경로가 여러 소스에 있으면 후보 문서 ID를 알려 주는 오류를 반환하므로 그중 하나로 다시 요청한다. 권한이 없는 문서는 경로나 `source_uri`로 찾지 않는다. 전체 스키마는 [도구 정의](../internal/agent/protocol.go)를 참조한다.
+`kb_fetch`는 웹 검색 뒤 페이지를 읽는 도구를 대신한다. `url`에는 문서 ID, 검색 결과나 문서의 `source_uri`(`file:///runbook.md`, `api://...`), 소스 기준 상대 경로 중 하나를 넣는다. Markdown 원문이 있으면 Markdown(`format:"markdown"`)을, 없으면 본문 텍스트를 돌려준다. 기본 16,000자씩 읽으며, 응답의 `next_start_index`를 다음 요청의 `start_index`로 넘기다 `null`이 되면 끝이다. 첫 쪽에만 목차(`sections`)가 붙는다. 같은 경로가 여러 소스에 있으면 후보 문서 ID를 알려 주는 오류를 반환하므로 그중 하나로 다시 요청한다. 권한이 없는 문서는 경로나 `source_uri`로 찾지 않는다. DB 행처럼 파일 경로가 없는 문서는 `document_id`로 읽는다. 전체 스키마는 [도구 정의](../internal/agent/protocol.go)를 참조한다.
 
 ## HTTP MCP와 A2A
 

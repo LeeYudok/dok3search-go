@@ -1036,3 +1036,20 @@ func buildRelatedSearches(tagMap map[string]int, query string, limit int) []stri
 	}
 	return out
 }
+
+// FetchPathCandidates returns the IDs of documents the caller may read whose
+// relative path is path, in ascending ID order. It reads the path map built
+// with the snapshot, so it costs one map lookup and allocates only the result.
+func (idx *Index) FetchPathCandidates(principal domain.Principal, path string) []string {
+	snap := idx.acquire()
+	defer snap.release()
+	var out []string
+	for _, docID := range snap.DocsByPathExact[normalizePath(path)] {
+		doc := &snap.Docs[docID]
+		if principal.Allows(doc.AclScope) {
+			out = append(out, doc.ID)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
