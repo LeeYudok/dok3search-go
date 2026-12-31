@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -79,11 +78,8 @@ func winServiceMain(_ uint32, _ **uint16) uintptr {
 	cfg := svcCfg
 	svcCfgMu.Unlock()
 
-	if lf := openServiceLogFile(cfg.DataDir); lf != nil {
-		defer lf.Close()
-		os.Stdout = lf
-		os.Stderr = lf
-	}
+	cfg.Log = serviceLogConfig(cfg)
+	defer startLogFile(cfg.Log)()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -131,7 +127,11 @@ func winServiceMain(_ uint32, _ **uint16) uintptr {
 	}
 
 	_ = RunServiceLifecycle(ctx, report, func(c context.Context, onReady func()) error {
-		return runServer(c, cfg, func(_ string) { onReady() })
+		err := runServer(c, cfg, func(_ string) { onReady() })
+		if err != nil {
+			logOnly("ERROR", "dok3search server error: %v", err)
+		}
+		return err
 	})
 	return 0
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"sync"
 )
@@ -37,17 +36,11 @@ func RunServiceLifecycle(ctx context.Context, report ServiceStatusReporter, run 
 	return err
 }
 
-func openServiceLogFile(dataDir string) *os.File {
-	if dataDir == "" {
-		return nil
+// serviceLogConfig gives a service, which has no console, a log file in the
+// data folder unless another one is configured.
+func serviceLogConfig(cfg ServerConfig) LogConfig {
+	if cfg.Log.File == "" && cfg.DataDir != "" {
+		cfg.Log.File = filepath.Join(cfg.DataDir, "logs", "dok3search-service.log")
 	}
-	logDir := filepath.Join(dataDir, "logs")
-	if err := os.MkdirAll(logDir, 0o755); err != nil {
-		return nil
-	}
-	f, err := os.OpenFile(filepath.Join(logDir, "dok3search-service.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return nil
-	}
-	return f
+	return cfg.Log
 }

@@ -72,13 +72,6 @@ func main() {
 		fmt.Fprintf(os.Stderr, "dok3search config error: %v\n", err)
 		os.Exit(1)
 	}
-	if cliMode == "mcp-stdio" || cliMode == "acp-stdio" {
-		if err := runStdioAgent(cliMode, cfg); err != nil {
-			fmt.Fprintf(os.Stderr, "dok3search %s error: %v\n", cliMode, err)
-			os.Exit(1)
-		}
-		return
-	}
 	if cliMode == "windows-service" {
 		if err := runWindowsService(cfg); err != nil {
 			fmt.Fprintf(os.Stderr, "dok3search windows-service error: %v\n", err)
@@ -86,9 +79,21 @@ func main() {
 		}
 		return
 	}
-	if err := runServer(ctx, cfg, nil); err != nil {
-		fmt.Fprintf(os.Stderr, "dok3search server error: %v\n", err)
+	closeLog := startLogFile(cfg.Log)
+	defer closeLog()
+	fail := func(what string, err error) {
+		logTo(os.Stderr, "ERROR", "dok3search %s error: %v", what, err)
+		closeLog()
 		os.Exit(1)
+	}
+	if cliMode == "mcp-stdio" || cliMode == "acp-stdio" {
+		if err := runStdioAgent(cliMode, cfg); err != nil {
+			fail(cliMode, err)
+		}
+		return
+	}
+	if err := runServer(ctx, cfg, nil); err != nil {
+		fail("server", err)
 	}
 }
 
@@ -153,10 +158,10 @@ func runStdioAgent(cliMode string, cfg ServerConfig) error {
 
 func serveStdioProtocol(cliMode string, svc *search.Service, mode string) error {
 	if cliMode == "mcp-stdio" {
-		fmt.Fprintf(os.Stderr, "dok3search MCP stdio ready (docs=%d, mode=%s)\n", svc.Index().DocCount(), mode)
+		logTo(os.Stderr, "INFO", "dok3search MCP stdio ready (docs=%d, mode=%s)", svc.Index().DocCount(), mode)
 		return agent.NewMCPServer(svc, domain.AnonymousPublic()).ServeReaderWriter(os.Stdin, os.Stdout)
 	}
-	fmt.Fprintf(os.Stderr, "dok3search ACP stdio ready (docs=%d, mode=%s)\n", svc.Index().DocCount(), mode)
+	logTo(os.Stderr, "INFO", "dok3search ACP stdio ready (docs=%d, mode=%s)", svc.Index().DocCount(), mode)
 	return agent.NewACPAdapter(svc).ServeIO(domain.AnonymousPublic(), os.Stdin, os.Stdout)
 }
 
@@ -246,7 +251,7 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 	adminRT := newAdminRuntime(svc, mgr, reg, cfg.DataDir, cfg.SourceDir, cfg.RefreshIntervalSecs, llm)
 	adminRT.configureLive(cfg)
 	if cfg.Embedding.Endpoint != "" {
-		vectors, err := embedding.Start(idx, cfg.DataDir, cfg.Embedding, func(msg string) { fmt.Fprintln(os.Stderr, msg) })
+		vectors, err := embedding.Start(idx, cfg.DataDir, cfg.Embedding, func(msg string) { logTo(os.Stderr, "INFO", "%s", msg) })
 		if err != nil {
 			return err
 		}
@@ -259,7 +264,7 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 			go func() {
 				defer close(bgSyncDone)
 				if _, err := adminRT.SyncAll("startup-background", domain.IndexJobIncremental); err != nil {
-					fmt.Fprintf(os.Stderr, "background startup refresh failed: %v\n", err)
+					logTo(os.Stderr, "ERROR", "background startup refresh failed: %v", err)
 				}
 			}()
 		} else {
@@ -269,7 +274,7 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 				return err
 			}
 			if len(rec.SkippedFiles) > 0 {
-				fmt.Fprintf(os.Stderr, "local files skipped: %d\n", len(rec.SkippedFiles))
+				logTo(os.Stderr, "WARN", "local files skipped: %d", len(rec.SkippedFiles))
 			}
 		}
 	} else {
@@ -309,6 +314,10 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 		},
 	})
 
+	if cfg.Log.Requests && logs.Load() != nil {
+		handler = logRequests(handler)
+	}
+
 	addr := fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -317,7 +326,7 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 	if onListen != nil {
 		onListen(ln.Addr().String())
 	}
-	fmt.Printf("dok3search-go listening on http://%s (docs=%d, mode=%s, static=%s)\n", ln.Addr().String(), idx.DocCount(), mode, staticDir)
+	logTo(os.Stdout, "INFO", "dok3search-go listening on http://%s (docs=%d, mode=%s, static=%s)", ln.Addr().String(), idx.DocCount(), mode, staticDir)
 
 	// Optional periodic incremental refresh worker.
 	workerDone := make(chan struct{})
@@ -332,7 +341,7 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 					return
 				case <-ticker.C:
 					if _, err := adminRT.SyncAll("periodic", domain.IndexJobIncremental); err != nil {
-						fmt.Fprintf(os.Stderr, "periodic refresh failed: %v\n", err)
+						logTo(os.Stderr, "ERROR", "periodic refresh failed: %v", err)
 					}
 				}
 			}
@@ -344,6 +353,7 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          httpErrorLog(),
 	}
 
 	errCh := make(chan error, 1)
