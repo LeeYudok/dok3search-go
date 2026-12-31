@@ -29,9 +29,30 @@
 | `DOK3_ANALYZER_PROFILE` | `builtin`, `lindera`, `nori-mixed`, `nori-discard` 중 선택한다. 프로필을 생략하면 기본은 `builtin`이며 사전 경로를 지정한 경우 `nori-mixed`를 사용한다 |
 | `DOK3_DICT_PATH`, `DOK3_USER_DICT_PATH`, `DOK3_SYNONYMS_PATH` | 사전, 사용자 사전, 동의어 파일 경로 |
 | `DOK3_CLASSIFIER_ENDPOINT`, `DOK3_CLASSIFIER_MODEL` | 선택한 분류 서버와 모델. [분류기](../internal/classifier/)는 루프백 또는 RFC 1918 사설 주소의 HTTP만 허용한다 |
+| `DOK3_EMBEDDING_ENDPOINT`, `DOK3_EMBEDDING_MODEL`, `DOK3_EMBEDDING_API_KEY` | `semantic`과 `hybrid` 검색에 쓸 임베딩 서버(OpenAI 호환), 모델 이름, Bearer 키. 비우면 내장 해시 임베딩을 쓴다. 루프백 또는 RFC 1918 사설 주소의 HTTP만 허용한다. [임베딩 모델](search.md#임베딩-모델로-찾기)을 참조한다 |
+| `DOK3_EMBEDDING_DIMENSIONS`, `DOK3_EMBEDDING_TIMEOUT_SECS` | 벡터에서 쓸 앞쪽 차원 수(기본 1024), 문서 16건을 보내고 기다릴 초(기본 120) |
+| `DOK3_AST_GREP_PATH` | 신뢰하는 ast-grep 실행 파일의 절대 경로. 비우면 호출 검색을 끈다. 파일이 없어도 기존 검색은 동작한다. [호출 검색](agents.md#호출-검색)을 참조한다 |
+| `DOK3_JQ_PATH`, `DOK3_YQ_PATH` | 각각 JSON용 jq와 YAML용 mikefarah yq의 절대 경로다. 기본값은 비어 있다 |
 | `DOK3_OCR_ENDPOINT` | 글자가 없는 PDF 쪽과 PNG·JPEG 파일을 읽을 비전 모델 서버. 비우면 OCR을 끈다. 루프백 또는 RFC 1918 사설 주소의 HTTP만 허용한다. 자세한 동작은 [README](../README.md#ocr-on-prem-vision-model)를 참조한다 |
 | `DOK3_OCR_MODEL`, `DOK3_OCR_API_KEY`, `DOK3_OCR_PROMPT` | 모델 이름, Bearer 키, 그림과 함께 보낼 지시문. `DOK3_OCR_ENDPOINT` 없이 정하면 시작하지 않는다 |
 | `DOK3_OCR_CONCURRENCY`, `DOK3_OCR_TIMEOUT_SECS`, `DOK3_OCR_MAX_PAGES` | 동시 요청 수(기본 2), 쪽마다 기다릴 초(기본 120), PDF 하나에서 읽을 최대 쪽수(기본 50) |
+
+[설정 조회 도구](agents.md)는 지정한 실행 파일이 하나라도 있을 때만 목록에 나온다. 로컬 폴더 소스의 `extra_extensions`에 필요한 확장자(`json`, `yaml`, `yml`)를 넣고 색인한다. 신뢰하는 실행 파일만 지정한다. jq 1.8.2와 yq 4.55.1로 확인했다.
+
+저장한 본문을 표준 입력으로 보낸다. 입력과 파서 출력은 각각 1 MiB까지 허용한다. 실행 시간은 2초로 제한한다.
+
+## 갱신 전 파일 검색
+
+기본값은 꺼져 있다. `DOK3_LIVE_FD`와 `DOK3_LIVE_RG`에 각각 `fd`와 `rg`의 절대 경로를 지정한다.
+시작할 때 두 도구를 실행할 수 있어야 한다. 요청에도 `"live":true`를 넣는다.
+
+`local_dir` 소스를 등록할 때 `acl_scope`를 생략하면 `public`을 쓴다.
+권한 범위가 다른 폴더는 서로 겹치지 않게 둔다.
+기능을 켜면 색인과 직접 검색 모두 파일 심볼릭 링크를 건너뛴다.
+직접 검색은 수정 시각이나 크기가 달라진 UTF-8 텍스트와 새 파일만 읽는다.
+요청당 도구 실행 시간은 3초, 경로 목록은 2 MiB로 제한한다.
+본문은 파일당 2 MiB, 합계 16 MiB, 최대 256개까지 읽는다.
+[측정 결과](../eval/live/README.md)를 참고한다.
 
 ## REST 인증
 

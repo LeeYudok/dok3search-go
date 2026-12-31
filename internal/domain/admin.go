@@ -170,6 +170,7 @@ type RelationalSourceOptions struct {
 
 // RegisteredSource is a durable source definition.
 type RegisteredSource struct {
+	AclScope        *AclScope                `json:"acl_scope,omitempty"`
 	SourceID        string                   `json:"source_id"`
 	Label           string                   `json:"label"`
 	Path            string                   `json:"path"`
@@ -187,6 +188,7 @@ type RegisteredSource struct {
 
 // CreateSourceRequest is the payload for POST /api/v1/sources.
 type CreateSourceRequest struct {
+	AclScope        *AclScope                `json:"acl_scope,omitempty"`
 	SourceID        string                   `json:"source_id"`
 	Label           string                   `json:"label"`
 	Path            string                   `json:"path"`

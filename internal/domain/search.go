@@ -46,6 +46,21 @@ const (
 	ModeIdent    SearchMode = "ident"
 )
 
+// Fusion selects how hybrid search combines the keyword and vector results.
+type Fusion string
+
+const (
+	FusionScore Fusion = "score" // 0.7 keyword score + 0.3 similarity
+	FusionRRF   Fusion = "rrf"   // reciprocal rank fusion
+)
+
+// EmbeddingUse reports which embedding ranked a semantic or hybrid search. It
+// is present only when an embedding model is configured.
+type EmbeddingUse struct {
+	Used   string `json:"used"`             // model, hash or keyword
+	Reason string `json:"reason,omitempty"` // why the model was not used
+}
+
 // SearchFilters holds structured query filters applied alongside ACL checks.
 type SearchFilters struct {
 	Category *string  `json:"category,omitempty"`
@@ -59,6 +74,7 @@ type SearchFilters struct {
 
 // SearchRequest is the search query contract.
 type SearchRequest struct {
+	Live            bool          `json:"live,omitempty"`
 	Query           string        `json:"query"`
 	Filters         SearchFilters `json:"filters"`
 	Page            int           `json:"page"`
@@ -68,6 +84,19 @@ type SearchRequest struct {
 	Sort            SearchSort    `json:"sort"`
 	SearchMode      SearchMode    `json:"search_mode"`
 	Fuzzy           *bool         `json:"fuzzy,omitempty"`
+	// AutoScope limits the search to the product version named in Query. Nil means on.
+	AutoScope *bool `json:"auto_scope,omitempty"`
+	// QueryRewrite extracts search terms from a Korean question when the query
+	// as written finds too little. Nil means off.
+	QueryRewrite *bool `json:"query_rewrite,omitempty"`
+	// Fusion applies to hybrid search only. Empty means score.
+	Fusion Fusion `json:"fusion,omitempty"`
+}
+
+// QueryRewrite reports the terms that replaced a question.
+type QueryRewrite struct {
+	Query    string `json:"query"`
+	Searches int    `json:"searches"`
 }
 
 // DefaultSearchRequest returns a SearchRequest with dok3search defaults.
@@ -123,6 +152,8 @@ func (r SearchRequest) WantsFuzzy() bool {
 
 // SearchHit is an individual search hit returned for a query.
 type SearchHit struct {
+	Origin                string   `json:"origin,omitempty"`
+	State                 string   `json:"state,omitempty"`
 	DocumentID            string   `json:"document_id"`
 	RevisionID            string   `json:"revision_id"`
 	Title                 string   `json:"title"`
@@ -165,6 +196,8 @@ type FacetCount struct {
 
 // SearchResponse is returned by POST /api/v1/search.
 type SearchResponse struct {
+	LiveStatus          string             `json:"live_status,omitempty"`
+	Embedding           *EmbeddingUse      `json:"embedding,omitempty"`
 	Query               string             `json:"query"`
 	Page                int                `json:"page"`
 	Limit               int                `json:"limit"`
@@ -178,6 +211,43 @@ type SearchResponse struct {
 	RelatedSearches     []string           `json:"related_searches"`
 	Hits                []SearchHit        `json:"hits"`
 	Snapshot            SearchSnapshotMeta `json:"snapshot"`
+	// AutoScope is present when a tag was applied or the request set auto_scope.
+	AutoScope *AutoScope `json:"auto_scope,omitempty"`
+	// QueryRewrite is present when the hits come from extracted terms.
+	QueryRewrite *QueryRewrite `json:"query_rewrite,omitempty"`
+}
+
+// EvidenceRef points to a section without its text.
+type EvidenceRef struct {
+	DocumentID string `json:"document_id"`
+	SectionID  string `json:"section_id"`
+	Path       string `json:"path"`
+	Heading    string `json:"heading"`
+	LineStart  int    `json:"line_start,omitempty"`
+	LineEnd    int    `json:"line_end,omitempty"`
+}
+
+// Evidence is the text of one section, cut only at block boundaries when it
+// does not fit. NextCursor continues it with kb_get_section.
+type Evidence struct {
+	EvidenceRef
+	Text       string        `json:"text"`
+	Cursor     int           `json:"cursor,omitempty"`
+	NextCursor *int          `json:"next_cursor,omitempty"`
+	SameText   []EvidenceRef `json:"same_text,omitempty"`
+}
+
+// EvidenceResponse is a search response packed into max_tokens. Token counts
+// are estimated from characters; only the model knows the real number.
+type EvidenceResponse struct {
+	Query           string        `json:"query"`
+	TotalHits       int           `json:"total_hits"`
+	Evidence        []Evidence    `json:"evidence"`
+	NotIncluded     []EvidenceRef `json:"not_included"`
+	MaxTokens       int           `json:"max_tokens"`
+	EstimatedTokens int           `json:"estimated_tokens"`
+	AutoScope       *AutoScope    `json:"auto_scope,omitempty"`
+	QueryRewrite    *QueryRewrite `json:"query_rewrite,omitempty"`
 }
 
 // HealthReadyResponse is returned by /health and /health/ready.

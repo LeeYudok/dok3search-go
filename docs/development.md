@@ -35,6 +35,14 @@ git diff -- docs/fields.md
 
 [실습 검사](../scripts/check-manual.sh)는 문서에서 셸 명령을 읽어 실행한다. 신뢰하는 작업 사본에서 변경 내용을 검토한 뒤 `bash scripts/check-manual.sh`를 실행한다. Bash, Go, curl, jq, OpenSSL과 빈 로컬 포트가 필요하다. Ubuntu CI도 같은 명령을 실행한다. SQL 연동은 실습 검사에서 제외한다.
 
+## 검색 기본값 판정 (PAE)
+
+검색 기본값은 정답셋과 판정 기준을 먼저 정하고 측정한 뒤 결정한다. [pae](../scripts/go/pae/main.go)는 [정답셋과 원본 측정값](../eval/)만 읽어 적중률과 기준 충족 여부를 다시 계산한다. 근거와 기본값이 어긋나거나 측정값이 빠지면 종료 코드 1로 끝난다. 변이 테스트는 `go test ./scripts/go/pae`로 실행하며 전체 검증에도 들어 있다.
+
+```sh
+go run ./scripts/go/pae
+```
+
 ## 전체 검증
 
 저장소 루트에서 [CI](../.github/workflows/ci.yml)와 같은 명령을 실행한다.

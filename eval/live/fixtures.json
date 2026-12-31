@@ -1,0 +1,19 @@
+{
+  "query": "quartzneedle",
+  "before": {
+    "stable.txt": "quartzneedle stable",
+    "edit.txt": "old material",
+    "from.txt": "quartzneedle moved",
+    "gone.txt": "quartzneedle deleted",
+    "stale.txt": "quartzneedle obsolete",
+    "vendor/reject.txt": "quartzneedle excluded",
+    ".cache/reject.txt": "quartzneedle hidden",
+    "reject.xml": "quartzneedle extension"
+  },
+  "write": {"created.txt":"quartzneedle created","edit.txt":"quartzneedle revised","stale.txt":"other material"},
+  "move": ["from.txt","to.txt"],
+  "delete": "gone.txt",
+  "expected": {"stable.txt":"current","edit.txt":"modified","created.txt":"new","to.txt":"new"},
+  "removed": ["from.txt","gone.txt"],
+  "forbidden": ["outside.txt","private.txt","reject.txt","reject.xml"]
+}

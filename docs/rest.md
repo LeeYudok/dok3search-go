@@ -14,6 +14,20 @@
 | GET | `/api/v1/auth/me` | 호출자, 허용 범위, 관리자 여부 |
 | GET | `/api/v1/corpora` | 검색 대상 문서 집합 |
 
+## 갱신 전 파일 검색
+
+[두 도구를 설정](configuration.md)한 뒤 `POST /api/v1/search`에 `{"query":"quartzengine","live":true}`를 보낸다.
+변경 파일에서는 검색어를 대소문자 구분 없이 한 문자열로 찾는다.
+기본 키워드 모드에서 `path:`와 `ext:`를 쓸 수 있다.
+색인 결과는 `origin=index`, `state=current`로 표시한다.
+직접 찾은 결과는 `origin=live`와 `state=new` 또는 `modified`로 표시한다.
+삭제 경로(`deleted`)는 결과와 집계에서 뺀다. 이동은 삭제와 생성으로 처리한다.
+
+`live_status`가 `ok`이면 검색을 마쳤다.
+`unsupported_format`이면 변환이 필요한 파일이나 바이너리를 건너뛰었다.
+시간 초과(`timeout`), 실행 중 도구 누락(`missing_tool`), 한도 초과(`limit`) 때는 빈 결과를 반환한다.
+지원하지 않는 질의(`unsupported_query`), 도구 오류(`tool_error`), 읽기 오류(`source_error`)도 마찬가지다.
+
 ## 검색과 읽기
 
 | 메서드 | 경로 | 입력 |
@@ -40,6 +54,7 @@
 | `include_snippets`, `fuzzy` | 발췌문과 유사 문자열 매칭을 기본으로 켠다 |
 | `sort` | 기본 `relevance`. `date_desc`, `date_asc`, `title_asc`도 지원한다 |
 | `search_mode` | 기본 `keyword`. 식별자는 `ident`, 벡터 검색은 `semantic`, 결합 검색은 `hybrid`를 쓴다 |
+| `fusion` | `hybrid`의 결합 방식. 기본 `score`는 점수를, `rrf`는 순위를 합친다. [비교 결과](../eval/fusion/README.md) |
 | `requested_scope` | 호출자에게 허용된 접근 범위 안에서 지정한다 |
 
 <!-- check: analysis -->

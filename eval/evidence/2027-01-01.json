@@ -1,0 +1,759 @@
+[
+  {
+    "id": "1",
+    "max_tokens": 0,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 10438,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"limit\":10,\"query\":\"client_max_body_size default value\",\"tags\":[\"nginx\"]}",
+        "response_tokens": 2787
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"limit\":10,\"query\":\"client_max_body_size 413 request entity too large\",\"tags\":[\"nginx\"]}",
+        "response_tokens": 932
+      },
+      {
+        "name": "kb_get_section",
+        "arguments": "{\"document_id\":\"local-markdown:nginx/http/ngx_http_core_module.md\",\"max_chars\":3000,\"section_id\":\"client-max-body-size\"}",
+        "response_tokens": 252
+      }
+    ],
+    "seconds": 36.8060275,
+    "answer": "`client_max_body_size`의 기본값은 **1m(1MB)**이며, 이 값을 초과하면 클라이언트에게 **413 (Request Entity Too Large)** 에러가 반환됩니다. 0으로 설정하면 요청 본체 크기 검사를 비활성화합니다.\n\n근거: nginx/http/ngx_http_core_module.md (client_max_body_size, line 266-273)"
+  },
+  {
+    "id": "2",
+    "max_tokens": 0,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 8819,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"proxy_read_timeout default value\",\"tags\":[\"nginx\"]}",
+        "response_tokens": 2984
+      },
+      {
+        "name": "kb_get_section",
+        "arguments": "{\"document_id\":\"local-markdown:nginx/http/ngx_http_proxy_module.md\",\"max_chars\":3000,\"section_id\":\"proxy-read-timeout\"}",
+        "response_tokens": 235
+      }
+    ],
+    "seconds": 18.83838475,
+    "answer": "`proxy_read_timeout`의 기본값은 **60초(60s)**입니다. 이 타임아웃은 전체 응답 전송 시간이 아니라, **연속한 두 읽기(read) 사이**에 적용됩니다. 즉, 프록시 서버가 이 시간 내에 아무것도 전송하지 않으면 연결이 닫힙니다.\n\n근거: nginx/http/ngx_http_proxy_module.md (proxy_read_timeout 섹션, 858~865행)"
+  },
+  {
+    "id": "3",
+    "max_tokens": 0,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 15419,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"HTTP Connector connectionTimeout default\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 3108
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"server.xml Connector connectionTimeout\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 2389
+      },
+      {
+        "name": "kb_get_section",
+        "arguments": "{\"document_id\":\"local-markdown:tomcat9/config/http.md\",\"max_chars\":3000,\"section_id\":\"connectiontimeout\"}",
+        "response_tokens": 259
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":5,\"query\":\"server.xml default Connector port 8080 connectionTimeout\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 1259
+      }
+    ],
+    "seconds": 71.836892416,
+    "answer": "Tomcat 9 HTTP Connector의 `connectionTimeout` 기본값은 **60000ms(60초)** 이며, Tomcat과 함께 배포되는 표준 `server.xml`에서는 **20000ms(20초)** 로 설정되어 있습니다.\n`disableUploadTimeout`이 `false`로 설정되지 않으면 이 타임아웃은 요청 본체 읽을 때도 적용됩니다.\n근거: tomcat9/config/http.md (connectionTimeout 섹션, line 203-206)"
+  },
+  {
+    "id": "4",
+    "max_tokens": 0,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 13605,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"maxThreads default HTTP connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 3005
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"executor JMX maxThreads connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 1853
+      },
+      {
+        "name": "kb_get_section",
+        "arguments": "{\"document_id\":\"local-markdown:tomcat9/config/http.md\",\"max_chars\":5000,\"section_id\":\"maxthreads\"}",
+        "response_tokens": 255
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"executor JMX MBean maxThreads connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 719
+      }
+    ],
+    "seconds": 15.543173916,
+    "answer": "Tomcat 9 HTTP Connector의 `maxThreads` 기본값은 **200**입니다. executor를 연결하면 `maxThreads` 속성은 무시되며, JMX를 통해 조회할 경우 **`-1`**로 보고됩니다(사용되지 않음을 나타냄).\n\n근거: tomcat9/config/http.md (maxThreads 섹션, line 278–281)"
+  },
+  {
+    "id": "5",
+    "max_tokens": 0,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 15542,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"autovacuum_naptime default value unit\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 3129
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"autovacuum_naptime\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 1124
+      },
+      {
+        "name": "kb_get_section",
+        "arguments": "{\"document_id\":\"local-markdown:postgresql18/runtime-config-vacuum.md\",\"max_chars\":3000,\"section_id\":\"autovacuum-naptime-integer\"}",
+        "response_tokens": 252
+      }
+    ],
+    "seconds": 9.583950458,
+    "answer": "`autovacuum_naptime`의 기본값은 **1분(1min)**이며, 단위를 생략하면 **초(seconds)**로 해석됩니다.\n이 매개변수는 `postgresql.conf` 파일 또는 서버 명령줄에서만 설정할 수 있습니다.\n근거: postgresql18/runtime-config-vacuum.md"
+  },
+  {
+    "id": "6",
+    "max_tokens": 0,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 15644,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"unique constraint null duplicate\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 2918
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"unique nulls not distinct\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 2911
+      },
+      {
+        "name": "kb_get_section",
+        "arguments": "{\"document_id\":\"local-markdown:postgresql18/indexes-unique.md\",\"max_chars\":5000,\"section_id\":\"116-unique-indexes\"}",
+        "response_tokens": 378
+      },
+      {
+        "name": "kb_get_section",
+        "arguments": "{\"document_id\":\"local-markdown:postgresql18/ddl-constraints.md\",\"max_chars\":5000,\"section_id\":\"553-unique-constraints\"}",
+        "response_tokens": 707
+      }
+    ],
+    "seconds": 18.277689084,
+    "answer": "PostgreSQL 18에서 `product_no` 열의 NULL 중복까지 막으려면 `UNIQUE` 제약에 **`NULLS NOT DISTINCT`** 옵션을 추가합니다.\n\n- 컬럼 제약: `product_no integer UNIQUE NULLS NOT DISTINCT`\n- 테이블 제약: `UNIQUE NULLS NOT DISTINCT (product_no)`\n\n기본적으로 NULL은 서로 같지 않아 중복이 허용되지만, `NULLS NOT DISTINCT`를 지정하면 NULL도 동일하게 취급되어 중복이 차단됩니다.\n\n근거: postgresql18/ddl-constraints.md (5.5.3. Unique Constraints), postgresql18/indexes-unique.md (11.6. Unique Indexes)"
+  },
+  {
+    "id": "7",
+    "max_tokens": 0,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 21011,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"query\":\"max_wal_size default\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 4362
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"query\":\"max_wal_size checkpoint WAL\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 4630
+      },
+      {
+        "name": "kb_get_section",
+        "arguments": "{\"document_id\":\"local-markdown:postgresql18/runtime-config-wal.md\",\"max_chars\":3000,\"section_id\":\"max-wal-size-integer\"}",
+        "response_tokens": 268
+      }
+    ],
+    "seconds": 22.618293167,
+    "answer": "PostgreSQL 18에서 `max_wal_size`의 기본값은 **1 GB**입니다. 이는 \"soft limit(소프트 한계)\"이므로, 무거운 부하, `archive_command`/`archive_library` 실패, 높은 `wal_keep_size` 설정 등 특수한 상황에서는 이 값을 초과할 수 있습니다. 즉, 절대 넘지 않는 상한이 아닙니다.\n\n근거: postgresql18/runtime-config-wal.md (19.5. Write Ahead Log → max_wal_size (integer), line 173–176)"
+  },
+  {
+    "id": "8",
+    "max_tokens": 0,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 14273,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"maxPostSize default HTTP connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 3047
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"maxPostSize disable limit -1\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 2517
+      },
+      {
+        "name": "kb_get_section",
+        "arguments": "{\"document_id\":\"local-markdown:tomcat9/config/http.md\",\"max_chars\":3000,\"section_id\":\"maxpostsize\"}",
+        "response_tokens": 347
+      }
+    ],
+    "seconds": 14.8351035,
+    "answer": "Tomcat 9 HTTP Connector의 `maxPostSize` 기본값은 **2,097,152 바이트(2 MiB)**이며, 이 값은 `application/x-www-form-urlencoded` 또는 `multipart/form-data` 파라미터 처리 시에만 적용됩니다. 제한을 끄려면 해당 속성을 **음수(예: -1)**로 설정하면 됩니다.\n근거: tomcat9/config/http.md (maxPostSize 섹션, 77~82행)"
+  },
+  {
+    "id": "1",
+    "max_tokens": 1000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 3325,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"limit\":10,\"query\":\"client_max_body_size default value\",\"tags\":[\"nginx\"]}",
+        "response_tokens": 758,
+        "estimated_tokens": 996
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"limit\":10,\"query\":\"client_max_body_size 413 request entity too large\",\"tags\":[\"nginx\"]}",
+        "response_tokens": 799,
+        "estimated_tokens": 995
+      }
+    ],
+    "seconds": 13.778777625,
+    "answer": "`client_max_body_size`의 기본값은 **1m(1MB)**이며, 이 값을 초과하면 클라이언트에게 **413 (Request Entity Too Large)** 에러가 반환됩니다. 0으로 설정하면 요청 본체 크기 검사를 비활성화합니다.\n\n근거: nginx/http/ngx_http_core_module.md"
+  },
+  {
+    "id": "1",
+    "max_tokens": 2000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 4857,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"limit\":10,\"query\":\"client_max_body_size default value\",\"tags\":[\"nginx\"]}",
+        "response_tokens": 1536,
+        "estimated_tokens": 1980
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"limit\":10,\"query\":\"client_max_body_size 413 request entity too large\",\"tags\":[\"nginx\"]}",
+        "response_tokens": 1553,
+        "estimated_tokens": 1948
+      }
+    ],
+    "seconds": 8.542434958,
+    "answer": "`client_max_body_size`의 기본값은 **1m(1MB)**이며, 이 값을 초과하면 클라이언트에게 **HTTP 413 (Request Entity Too Large)** 에러가 반환됩니다. 0으로 설정하면 요청 본체 크기 검사를 비활성화합니다.\n\n근거: nginx/http/ngx_http_core_module.md"
+  },
+  {
+    "id": "1",
+    "max_tokens": 4000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 8078,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"limit\":10,\"query\":\"client_max_body_size default value\",\"tags\":[\"nginx\"]}",
+        "response_tokens": 3204,
+        "estimated_tokens": 3947
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"limit\":10,\"query\":\"client_max_body_size 413 request entity too large\",\"tags\":[\"nginx\"]}",
+        "response_tokens": 3106,
+        "estimated_tokens": 3831
+      }
+    ],
+    "seconds": 33.434312125,
+    "answer": "nginx의 `client_max_body_size` 기본값은 **1m(1MB)**이며, 이 값을 초과하면 클라이언트에게 **413 (Request Entity Too Large)** 에러가 반환됩니다. 0으로 설정하면 요청 본체 크기 검사를 비활성화합니다.\n\n근거: nginx/http/ngx_http_core_module.md"
+  },
+  {
+    "id": "2",
+    "max_tokens": 1000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 2447,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"proxy_read_timeout default value\",\"tags\":[\"nginx\"]}",
+        "response_tokens": 772,
+        "estimated_tokens": 992
+      }
+    ],
+    "seconds": 4.686700625,
+    "answer": "`proxy_read_timeout`의 기본값은 **60초(60s)**입니다.\n이 타임아웃은 전체 응답 전송 시간이 아니라, **연속한 두 읽기(read) 작업 사이**에 적용됩니다.\n즉, 프록시된 서버가 이 시간 내에 아무것도 전송하지 않으면 연결이 닫힙니다.\n\n근거: nginx/http/ngx_http_proxy_module.md"
+  },
+  {
+    "id": "2",
+    "max_tokens": 2000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 3200,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"proxy_read_timeout default value\",\"tags\":[\"nginx\"]}",
+        "response_tokens": 1525,
+        "estimated_tokens": 1979
+      }
+    ],
+    "seconds": 4.467766459,
+    "answer": "`proxy_read_timeout`의 기본값은 **60초(60s)**입니다. 이 타임아웃은 전체 응답 전송 시간이 아니라, **연속한 두 읽기(read) 작업 사이**에만 적용됩니다. 즉, 프록시된 서버가 이 시간 내에 아무것도 전송하지 않으면 연결이 닫힙니다.\n\n근거: nginx/http/ngx_http_proxy_module.md"
+  },
+  {
+    "id": "2",
+    "max_tokens": 4000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 4980,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"proxy_read_timeout default value\",\"tags\":[\"nginx\"]}",
+        "response_tokens": 3305,
+        "estimated_tokens": 3984
+      }
+    ],
+    "seconds": 6.249496208,
+    "answer": "`proxy_read_timeout`의 기본값은 **60초(60s)**입니다.\n이 타임아웃은 전체 응답 전송 시간이 아니라, **연속한 두 읽기(read) 작업 사이**에만 적용됩니다.\n즉, 프록시 서버가 60초 동안 아무 데이터도 전송하지 않으면 연결이 닫힙니다.\n\n근거: nginx/http/ngx_http_proxy_module.md"
+  },
+  {
+    "id": "3",
+    "max_tokens": 1000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 3362,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"HTTP Connector connectionTimeout default\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 759,
+        "estimated_tokens": 964
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"server.xml Connector connectionTimeout\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 801,
+        "estimated_tokens": 985
+      }
+    ],
+    "seconds": 8.003422875,
+    "answer": "Tomcat 9 HTTP Connector의 `connectionTimeout` 기본값은 **60000ms(60초)** 이지만, Tomcat과 함께 배포되는 표준 `server.xml`에서는 **20000ms(20초)** 로 설정되어 있습니다.\n-1을 지정하면 무제한(infinite) 타임아웃을 의미합니다.\n근거: tomcat9/config/http.md (connectionTimeout 섹션)"
+  },
+  {
+    "id": "3",
+    "max_tokens": 2000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 4942,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"HTTP Connector connectionTimeout default\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 1578,
+        "estimated_tokens": 1983
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"server.xml Connector connectionTimeout\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 1562,
+        "estimated_tokens": 1976
+      }
+    ],
+    "seconds": 10.552756042,
+    "answer": "Tomcat 9 HTTP Connector의 `connectionTimeout` 기본값은 **60000ms(60초)** 이지만, Tomcat과 함께 배포되는 표준 `server.xml`에서는 **20000ms(20초)** 로 설정되어 있습니다.\n\n근거: tomcat9/config/http.md (connectionTimeout 섹션, line 203-206)"
+  },
+  {
+    "id": "3",
+    "max_tokens": 4000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 8022,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"HTTP Connector connectionTimeout default\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 3160,
+        "estimated_tokens": 3986
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"server.xml Connector connectionTimeout\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 3060,
+        "estimated_tokens": 3967
+      }
+    ],
+    "seconds": 17.479652416,
+    "answer": "Tomcat 9 HTTP Connector의 `connectionTimeout` 기본값은 **60000ms(60초)**이며, Tomcat과 함께 배포되는 표준 `server.xml`에서는 **20000ms(20초)**로 설정되어 있습니다.\n- 기본값: 60000 (60초)\n- 표준 server.xml 설정값: 20000 (20초)\n근거: tomcat9/config/http.md (connectionTimeout 섹션)"
+  },
+  {
+    "id": "4",
+    "max_tokens": 1000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 3275,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"maxThreads default HTTP connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 724,
+        "estimated_tokens": 983
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"executor JMX maxThreads connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 742,
+        "estimated_tokens": 954
+      }
+    ],
+    "seconds": 7.604475375,
+    "answer": "Tomcat 9 HTTP Connector의 `maxThreads` 기본값은 **200**입니다. Executor가 연결된 경우 이 속성은 무시되며, 설정된 값은 기록되지만 JMX로는 **-1**로 보고됩니다.\n\n근거: tomcat9/config/http.md (maxThreads 섹션)"
+  },
+  {
+    "id": "4",
+    "max_tokens": 2000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 9336,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"maxThreads default HTTP connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 1534,
+        "estimated_tokens": 1990
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"executor JMX maxThreads connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 1559,
+        "estimated_tokens": 1960
+      },
+      {
+        "name": "kb_get_section",
+        "arguments": "{\"document_id\":\"local-markdown:tomcat9/config/http.md\",\"max_chars\":1000,\"section_id\":\"maxthreads\"}",
+        "response_tokens": 273
+      }
+    ],
+    "seconds": 12.080356167,
+    "answer": "Tomcat 9 HTTP Connector의 `maxThreads` 기본값은 **200**입니다. Executor가 연결된 경우 이 속성은 무시되며, JMX를 통해 조회하면 값이 **`-1`**로 표시됩니다(사용되지 않음을 나타냄).\n\n근거: tomcat9/config/http.md (maxThreads, line 278–281)"
+  },
+  {
+    "id": "4",
+    "max_tokens": 4000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 6971,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"maxThreads default HTTP connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 3070,
+        "estimated_tokens": 3978
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"executor JMX maxThreads connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 2092,
+        "estimated_tokens": 2650
+      }
+    ],
+    "seconds": 15.074825792,
+    "answer": "Tomcat 9 HTTP Connector의 `maxThreads` 기본값은 **200**입니다. Executor가 연결되면 `maxThreads` 속성은 무시되며, JMX를 통해 조회할 경우 실제 설정값이 기록되더라도 **`-1`**로 보고됩니다(사용되지 않음을 나타냄).\n\n근거: tomcat9/config/http.md (maxThreads), tomcat9/config/ajp.md (maxThreads)"
+  },
+  {
+    "id": "5",
+    "max_tokens": 1000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 5077,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"autovacuum_naptime default value unit\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 807,
+        "estimated_tokens": 973
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"autovacuum_naptime\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 832,
+        "estimated_tokens": 954
+      }
+    ],
+    "seconds": 5.933808667,
+    "answer": "PostgreSQL 18에서 `autovacuum_naptime`의 기본값은 **1분(1min)**이며, 단위를 생략하면 **초(seconds)**로 간주됩니다. 이 파라미터는 `postgresql.conf` 파일 또는 서버 명령줄에서만 설정할 수 있습니다.\n\n근거: postgresql18/runtime-config-vacuum.md"
+  },
+  {
+    "id": "5",
+    "max_tokens": 2000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 7829,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"autovacuum_naptime default value unit\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 1796,
+        "estimated_tokens": 1992
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"autovacuum_naptime\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 1606,
+        "estimated_tokens": 1914
+      }
+    ],
+    "seconds": 6.869551792,
+    "answer": "PostgreSQL 18에서 `autovacuum_naptime`의 기본값은 **1분(1min)**이며, 단위를 생략하면 **초(seconds)**로 간주됩니다. 이 파라미터는 `postgresql.conf` 파일 또는 서버 명령줄에서만 설정할 수 있습니다.\n\n근거: postgresql18/runtime-config-vacuum.md"
+  },
+  {
+    "id": "5",
+    "max_tokens": 4000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 12616,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"autovacuum_naptime default value unit\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 3574,
+        "estimated_tokens": 3957
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"autovacuum_naptime\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 2837,
+        "estimated_tokens": 3453
+      }
+    ],
+    "seconds": 10.4708685,
+    "answer": "`autovacuum_naptime`의 기본값은 **1분(1min)**이며, 단위를 생략하면 **초(seconds)**로 간주됩니다. 이 파라미터는 `postgresql.conf` 파일 또는 서버 명령줄에서만 설정할 수 있습니다.\n\n근거: postgresql18/runtime-config-vacuum.md"
+  },
+  {
+    "id": "6",
+    "max_tokens": 1000,
+    "correct": false,
+    "cited": true,
+    "input_tokens": 3317,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"unique constraint null duplicate\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 760,
+        "estimated_tokens": 984
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"unique nulls not distinct\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 760,
+        "estimated_tokens": 978
+      }
+    ],
+    "seconds": 7.430626458,
+    "answer": "PostgreSQL 18에서 `product_no` 열의 NULL 중복까지 막으려면 `UNIQUE NULLS NOT DISTINCT`를 사용합니다.\n\n```sql\nCREATE TABLE products (\n    product_no integer UNIQUE NULLS NOT DISTINCT,\n    name text,\n    price numeric\n);\n```\n\n`NULLS NOT DISTINCT`를 지정하면 NULL 값도 서로 같다고 취급되어 NULL 중복이 차단됩니다.\n근거: postgresql18/ddl-constraints.md (5.5.3. Unique Constraints)"
+  },
+  {
+    "id": "6",
+    "max_tokens": 2000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 4905,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"unique constraint null duplicate\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 1542,
+        "estimated_tokens": 1991
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"unique nulls not distinct\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 1566,
+        "estimated_tokens": 1938
+      }
+    ],
+    "seconds": 13.088520625,
+    "answer": "PostgreSQL 18에서 `product_no` 열의 NULL 중복까지 막으려면 `UNIQUE` 제약에 `NULLS NOT DISTINCT`를 추가합니다.\n\n- **컬럼 제약**: `product_no integer UNIQUE NULLS NOT DISTINCT`\n- **테이블 제약**: `UNIQUE NULLS NOT DISTINCT (product_no)`\n\n기본적으로 NULL은 서로 같지 않아 중복이 허용되지만, `NULLS NOT DISTINCT`를 지정하면 NULL도 동일하게 취급되어 중복이 차단됩니다.\n\n근거: postgresql18/ddl-constraints.md (5.5.3. Unique Constraints)"
+  },
+  {
+    "id": "6",
+    "max_tokens": 4000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 8182,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"unique constraint null duplicate\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 3129,
+        "estimated_tokens": 3988
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"unique nulls not distinct\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 3256,
+        "estimated_tokens": 3997
+      }
+    ],
+    "seconds": 18.694344459,
+    "answer": "PostgreSQL 18에서 `product_no` 열의 NULL 중복까지 막으려면 `UNIQUE` 제약에 `NULLS NOT DISTINCT`를 추가합니다.\n\n- 컬럼 제약: `product_no integer UNIQUE NULLS NOT DISTINCT`\n- 테이블 제약: `UNIQUE NULLS NOT DISTINCT (product_no)`\n\n기본적으로 NULL은 서로 다름으로 간주되어 중복 NULL이 허용되지만, `NULLS NOT DISTINCT`를 지정하면 NULL도 동일하게 처리되어 중복이 차단됩니다.\n\n근거: postgresql18/ddl-constraints.md (5.5.3. Unique Constraints)"
+  },
+  {
+    "id": "7",
+    "max_tokens": 1000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 3243,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"max_wal_size default value\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 709,
+        "estimated_tokens": 978
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"max_wal_size checkpoint WAL\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 732,
+        "estimated_tokens": 943
+      }
+    ],
+    "seconds": 7.50517875,
+    "answer": "`max_wal_size`의 기본값은 **1 GB**입니다. 이는 **소프트 리밋(soft limit)**이므로, 절대 넘지 않는 상한이 아닙니다.\n\n무거운 부하, `archive_command`/`archive_library` 실패, 또는 높은 `wal_keep_size` 설정 등 특수한 상황에서 WAL 크기가 `max_wal_size`를 초과할 수 있습니다.\n\n근거: postgresql18/runtime-config-wal.md (max_wal_size (integer))"
+  },
+  {
+    "id": "7",
+    "max_tokens": 2000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 4787,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"max_wal_size default value\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 1485,
+        "estimated_tokens": 1974
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"max_wal_size checkpoint WAL\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 1500,
+        "estimated_tokens": 1974
+      }
+    ],
+    "seconds": 11.337753333,
+    "answer": "PostgreSQL 18에서 `max_wal_size`의 기본값은 **1 GB**입니다. 이 값은 **소프트 리밋(soft limit)**이므로, 절대 넘지 않는 상한이 아닙니다.\n\n무거운 부하, `archive_command`/`archive_library` 실패, 또는 높은 `wal_keep_size` 설정 등 특수한 상황에서 WAL 크기가 `max_wal_size`를 초과할 수 있습니다.\n\n근거: postgresql18/runtime-config-wal.md (max_wal_size (integer))"
+  },
+  {
+    "id": "7",
+    "max_tokens": 4000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 7870,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"max_wal_size default value\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 3038,
+        "estimated_tokens": 3992
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"max_wal_size checkpoint WAL\",\"tags\":[\"postgresql18\"]}",
+        "response_tokens": 3030,
+        "estimated_tokens": 3954
+      }
+    ],
+    "seconds": 18.991326958,
+    "answer": "PostgreSQL 18에서 `max_wal_size`의 기본값은 **1 GB**입니다. 이 값은 **소프트 리밋(soft limit)**이므로, 절대 넘지 않는 상한이 아닙니다. 부하가 심하거나 `archive_command`/`archive_library`가 실패하거나 `wal_keep_size`가 높게 설정된 특수한 상황에서는 WAL 크기가 `max_wal_size`를 초과할 수 있습니다.\n\n근거: postgresql18/runtime-config-wal.md (max_wal_size (integer))"
+  },
+  {
+    "id": "8",
+    "max_tokens": 1000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 3324,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"maxPostSize default HTTP connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 768,
+        "estimated_tokens": 963
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"maxPostSize disable limit -1\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 761,
+        "estimated_tokens": 996
+      }
+    ],
+    "seconds": 8.236616334,
+    "answer": "Tomcat 9 HTTP Connector의 `maxPostSize` 기본값은 **2,097,152 바이트(2 MiB)**입니다. 이 값은 `application/x-www-form-urlencoded` 또는 `multipart/form-data` 파라미터 변환 시에만 적용되며, POST 요청 본문의 일반적인 크기를 제한하지는 않습니다.\n\n제한을 끄려면 `maxPostSize` 속성을 **음수(예: -1)**로 설정하면 됩니다.\n\n근거: tomcat9/config/http.md (maxPostSize 섹션, 77~82행)"
+  },
+  {
+    "id": "8",
+    "max_tokens": 2000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 4870,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"maxPostSize default HTTP connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 1577,
+        "estimated_tokens": 1998
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"maxPostSize disable limit -1\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 1498,
+        "estimated_tokens": 1975
+      }
+    ],
+    "seconds": 12.131573,
+    "answer": "Tomcat 9 HTTP Connector의 `maxPostSize` 기본값은 **2,097,152 바이트(2 MiB)** 입니다. 이 값은 `application/x-www-form-urlencoded` 또는 `multipart/form-data` 요청에서 파라미터로 변환되는 바이트 수의 상한입니다.\n\n제한을 끄려면 `maxPostSize` 속성을 **음수(0보다 작은 값, 예: -1)** 로 설정하면 됩니다.\n\n근거: tomcat9/config/http.md (maxPostSize 섹션, 77~82행)"
+  },
+  {
+    "id": "8",
+    "max_tokens": 4000,
+    "correct": true,
+    "cited": true,
+    "input_tokens": 7905,
+    "calls": [
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"maxPostSize default HTTP connector\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 3101,
+        "estimated_tokens": 3908
+      },
+      {
+        "name": "kb_search",
+        "arguments": "{\"auto_scope\":false,\"limit\":10,\"query\":\"maxPostSize disable limit -1\",\"tags\":[\"tomcat9\"]}",
+        "response_tokens": 3009,
+        "estimated_tokens": 3889
+      }
+    ],
+    "seconds": 18.473093916,
+    "answer": "Tomcat 9 HTTP Connector의 `maxPostSize` 기본값은 **2,097,152 바이트(2 MiB)**입니다. 이 값은 `application/x-www-form-urlencoded` 또는 `multipart/form-data` 요청에서 파라미터로 변환되는 바디 크기의 상한이며, POST 요청 바디 전체의 일반적인 제한은 아닙니다. 제한을 끄려면 `maxPostSize`를 **음수(예: -1)**로 설정하면 됩니다.\n\n근거: tomcat9/config/http.md (maxPostSize 섹션, 77–82행)"
+  }
+]

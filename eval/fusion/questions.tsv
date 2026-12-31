@@ -1,0 +1,31 @@
+# kind	query	tag	gold
+identifier	limit_conn_zone	nginx	nginx/http/ngx_http_limit_conn_module.md
+identifier	proxy_cache_valid	nginx	nginx/http/ngx_http_proxy_module.md
+identifier	ssl_session_cache	nginx	nginx/http/ngx_http_ssl_module.md
+identifier	split_clients	nginx	nginx/http/ngx_http_split_clients_module.md
+identifier	auth_request_set	nginx	nginx/http/ngx_http_auth_request_module.md
+identifier	AccessLogValve pattern	tomcat9	tomcat9/config/valve.md
+identifier	antiResourceLocking	tomcat9	tomcat9/config/context.md
+identifier	testOnBorrow validationQuery	tomcat9	tomcat9/jdbc-pool.md
+identifier	minSpareThreads	tomcat9	tomcat9/config/executor.md|tomcat9/config/http.md
+identifier	JreMemoryLeakPreventionListener	tomcat9	tomcat9/config/listeners.md
+error	413 Request Entity Too Large	nginx	nginx/http/ngx_http_core_module.md
+error	error 503 delayed requests burst	nginx	nginx/http/ngx_http_limit_req_module.md
+error	502 504 http_502 next upstream	nginx	nginx/http/ngx_http_proxy_module.md
+error	error code 497 HTTP request HTTPS port	nginx	nginx/http/ngx_http_ssl_module.md
+error	error code 495 496 client certificate	nginx	nginx/http/ngx_http_ssl_module.md
+error	NumberFormatException	tomcat9	tomcat9/manager-howto.md
+error	No suitable driver	tomcat9	tomcat9/jndi-datasource-examples-howto.md
+error	NoClassDefFoundError	tomcat9	tomcat9/setup.md
+error	AccessControlException	tomcat9	tomcat9/security-manager-howto.md
+error	403 Forbidden CSRF nonce	tomcat9	tomcat9/config/filter.md
+natural	how do I limit the download speed for each client	nginx	nginx/http/ngx_http_core_module.md
+natural	distribute requests evenly across several application servers	nginx	nginx/http/load_balancing.md|nginx/http/ngx_http_upstream_module.md
+natural	protect a location with a user name and password	nginx	nginx/http/ngx_http_auth_basic_module.md
+natural	show the original client address when nginx is behind a proxy	nginx	nginx/http/ngx_http_realip_module.md
+natural	compress responses before sending them to the browser	nginx	nginx/http/ngx_http_gzip_module.md
+natural	share login sessions between several Tomcat nodes	tomcat9	tomcat9/cluster-howto.md
+natural	deploy a new version of a web application without stopping the server	tomcat9	tomcat9/manager-howto.md|tomcat9/config/context.md|tomcat9/deployer-howto.md
+natural	정적 파일을 압축해서 보내는 방법	nginx	nginx/http/ngx_http_gzip_module.md|nginx/http/ngx_http_gzip_static_module.md
+natural	특정 IP 주소의 접속을 막고 싶다	nginx	nginx/http/ngx_http_access_module.md
+natural	데이터베이스 연결 풀을 설정하는 방법	tomcat9	tomcat9/jdbc-pool.md|tomcat9/jndi-datasource-examples-howto.md

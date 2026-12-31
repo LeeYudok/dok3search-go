@@ -81,7 +81,8 @@ func TestIncrementalScanCachesSkippedFilesAndAutoTagsSubdir(t *testing.T) {
 	}
 
 	reg := parser.NewRegistry()
-	res1, err := scanDirectory("local-markdown", "Local Documents", src, "guide", "local", reg, nil, nil, false, nil, nil, nil)
+	folder := domain.RegisteredSource{SourceID: "local-markdown", Label: "Local Documents", Path: src, DefaultCategory: "guide", DefaultTag: "local"}
+	res1, err := scanDirectory(folder, false, reg, nil, nil, false, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func TestIncrementalScanCachesSkippedFilesAndAutoTagsSubdir(t *testing.T) {
 		}
 		return domain.Document{}, false
 	}
-	res2, err := scanDirectory("local-markdown", "Local Documents", src, "guide", "local", reg, nil, res1.NextCache, false, nil, lookup, nil)
+	res2, err := scanDirectory(folder, false, reg, nil, res1.NextCache, false, nil, lookup, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestIncrementalScanCachesSkippedFilesAndAutoTagsSubdir(t *testing.T) {
 	if err := os.WriteFile(emptyPath, []byte("# Now Valid\n\nFilled content.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res3, err := scanDirectory("local-markdown", "Local Documents", src, "guide", "local", reg, nil, res2.NextCache, false, nil, lookup, nil)
+	res3, err := scanDirectory(folder, false, reg, nil, res2.NextCache, false, nil, lookup, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,463 @@
+{
+  "OS": "darwin",
+  "Arch": "arm64",
+  "Go": "go1.27.5",
+  "Rows": [
+    {
+      "Language": "java",
+      "Call": "client.send",
+      "Method": "keyword",
+      "Documents": 4,
+      "Candidates": 4,
+      "Files": {
+        "Truth": [
+          "eval/ast-grep/java/Calls.java",
+          "eval/ast-grep/java/Gap.java"
+        ],
+        "Found": [
+          "eval/ast-grep/java/Calls.java",
+          "eval/ast-grep/java/Mentions.java"
+        ],
+        "FalsePositives": [
+          "eval/ast-grep/java/Mentions.java"
+        ],
+        "Misses": [
+          "eval/ast-grep/java/Gap.java"
+        ]
+      },
+      "Positions": {
+        "Truth": [
+          "eval/ast-grep/java/Calls.java:3:5",
+          "eval/ast-grep/java/Calls.java:4:5",
+          "eval/ast-grep/java/Calls.java:6:17",
+          "eval/ast-grep/java/Calls.java:6:5",
+          "eval/ast-grep/java/Calls.java:7:21",
+          "eval/ast-grep/java/Calls.java:7:5",
+          "eval/ast-grep/java/Gap.java:3:5"
+        ],
+        "Found": [
+          "eval/ast-grep/java/Calls.java:3:5",
+          "eval/ast-grep/java/Calls.java:6:17",
+          "eval/ast-grep/java/Calls.java:6:5",
+          "eval/ast-grep/java/Calls.java:7:21",
+          "eval/ast-grep/java/Calls.java:7:5",
+          "eval/ast-grep/java/Mentions.java:2:6",
+          "eval/ast-grep/java/Mentions.java:3:21",
+          "eval/ast-grep/java/Mentions.java:5:30"
+        ],
+        "FalsePositives": [
+          "eval/ast-grep/java/Mentions.java:2:6",
+          "eval/ast-grep/java/Mentions.java:3:21",
+          "eval/ast-grep/java/Mentions.java:5:30"
+        ],
+        "Misses": [
+          "eval/ast-grep/java/Calls.java:4:5",
+          "eval/ast-grep/java/Gap.java:3:5"
+        ]
+      },
+      "SamplesUS": [
+        833,
+        81,
+        68,
+        62,
+        77,
+        66,
+        59,
+        54,
+        60,
+        53,
+        54,
+        68,
+        55,
+        56,
+        183,
+        155,
+        118,
+        85,
+        84,
+        93
+      ],
+      "MedianUS": 68,
+      "P95US": 183
+    },
+    {
+      "Language": "java",
+      "Call": "client.send",
+      "Method": "ast",
+      "Documents": 4,
+      "Candidates": 4,
+      "Files": {
+        "Truth": [
+          "eval/ast-grep/java/Calls.java",
+          "eval/ast-grep/java/Gap.java"
+        ],
+        "Found": [
+          "eval/ast-grep/java/Calls.java",
+          "eval/ast-grep/java/Gap.java"
+        ],
+        "FalsePositives": [],
+        "Misses": []
+      },
+      "Positions": {
+        "Truth": [
+          "eval/ast-grep/java/Calls.java:3:5",
+          "eval/ast-grep/java/Calls.java:4:5",
+          "eval/ast-grep/java/Calls.java:6:17",
+          "eval/ast-grep/java/Calls.java:6:5",
+          "eval/ast-grep/java/Calls.java:7:21",
+          "eval/ast-grep/java/Calls.java:7:5",
+          "eval/ast-grep/java/Gap.java:3:5"
+        ],
+        "Found": [
+          "eval/ast-grep/java/Calls.java:3:5",
+          "eval/ast-grep/java/Calls.java:4:5",
+          "eval/ast-grep/java/Calls.java:6:17",
+          "eval/ast-grep/java/Calls.java:6:5",
+          "eval/ast-grep/java/Calls.java:7:21",
+          "eval/ast-grep/java/Calls.java:7:5",
+          "eval/ast-grep/java/Gap.java:3:5"
+        ],
+        "FalsePositives": [],
+        "Misses": []
+      },
+      "SamplesUS": [
+        85350,
+        15472,
+        15545,
+        14609,
+        14462,
+        14190,
+        14997,
+        13604,
+        13880,
+        14695,
+        15246,
+        14161,
+        14193,
+        14284,
+        14327,
+        13383,
+        14170,
+        13485,
+        13628,
+        12868
+      ],
+      "MedianUS": 14238.5,
+      "P95US": 15545
+    },
+    {
+      "Language": "java",
+      "Call": "client.send",
+      "Method": "index+ast",
+      "Documents": 4,
+      "Candidates": 3,
+      "Files": {
+        "Truth": [
+          "eval/ast-grep/java/Calls.java",
+          "eval/ast-grep/java/Gap.java"
+        ],
+        "Found": [
+          "eval/ast-grep/java/Calls.java",
+          "eval/ast-grep/java/Gap.java"
+        ],
+        "FalsePositives": [],
+        "Misses": []
+      },
+      "Positions": {
+        "Truth": [
+          "eval/ast-grep/java/Calls.java:3:5",
+          "eval/ast-grep/java/Calls.java:4:5",
+          "eval/ast-grep/java/Calls.java:6:17",
+          "eval/ast-grep/java/Calls.java:6:5",
+          "eval/ast-grep/java/Calls.java:7:21",
+          "eval/ast-grep/java/Calls.java:7:5",
+          "eval/ast-grep/java/Gap.java:3:5"
+        ],
+        "Found": [
+          "eval/ast-grep/java/Calls.java:3:5",
+          "eval/ast-grep/java/Calls.java:4:5",
+          "eval/ast-grep/java/Calls.java:6:17",
+          "eval/ast-grep/java/Calls.java:6:5",
+          "eval/ast-grep/java/Calls.java:7:21",
+          "eval/ast-grep/java/Calls.java:7:5",
+          "eval/ast-grep/java/Gap.java:3:5"
+        ],
+        "FalsePositives": [],
+        "Misses": []
+      },
+      "SamplesUS": [
+        10490,
+        10126,
+        10640,
+        10167,
+        9960,
+        10386,
+        10348,
+        10564,
+        10346,
+        9836,
+        10274,
+        10764,
+        10287,
+        10207,
+        10861,
+        10386,
+        9972,
+        10548,
+        10779,
+        10752
+      ],
+      "MedianUS": 10367,
+      "P95US": 10779
+    },
+    {
+      "Language": "go",
+      "Call": "os.ReadFile",
+      "Method": "keyword",
+      "Documents": 35,
+      "Candidates": 35,
+      "Files": {
+        "Truth": [
+          "internal/index/index_test.go",
+          "internal/index/mmap_other.go",
+          "internal/storage/bodypack.go",
+          "internal/storage/replace_atomic_test.go",
+          "internal/storage/store.go"
+        ],
+        "Found": [
+          "internal/index/index_test.go",
+          "internal/index/mmap_other.go",
+          "internal/storage/bodypack.go",
+          "internal/storage/replace_atomic_test.go",
+          "internal/storage/store.go"
+        ],
+        "FalsePositives": [],
+        "Misses": []
+      },
+      "Positions": {
+        "Truth": [
+          "internal/index/index_test.go:159:14",
+          "internal/index/mmap_other.go:12:15",
+          "internal/storage/bodypack.go:376:14",
+          "internal/storage/replace_atomic_test.go:135:19",
+          "internal/storage/replace_atomic_test.go:194:22",
+          "internal/storage/replace_atomic_test.go:217:23",
+          "internal/storage/replace_atomic_test.go:79:19",
+          "internal/storage/store.go:130:25",
+          "internal/storage/store.go:552:22",
+          "internal/storage/store.go:567:22",
+          "internal/storage/store.go:743:14",
+          "internal/storage/store.go:789:14",
+          "internal/storage/store.go:96:19"
+        ],
+        "Found": [
+          "internal/index/index_test.go:159:14",
+          "internal/index/mmap_other.go:12:15",
+          "internal/storage/bodypack.go:376:14",
+          "internal/storage/replace_atomic_test.go:135:19",
+          "internal/storage/replace_atomic_test.go:194:22",
+          "internal/storage/replace_atomic_test.go:217:23",
+          "internal/storage/replace_atomic_test.go:79:19",
+          "internal/storage/store.go:130:25",
+          "internal/storage/store.go:552:22",
+          "internal/storage/store.go:567:22",
+          "internal/storage/store.go:743:14",
+          "internal/storage/store.go:789:14",
+          "internal/storage/store.go:96:19"
+        ],
+        "FalsePositives": [],
+        "Misses": []
+      },
+      "SamplesUS": [
+        455,
+        229,
+        201,
+        201,
+        182,
+        183,
+        173,
+        199,
+        177,
+        228,
+        178,
+        185,
+        178,
+        216,
+        179,
+        178,
+        171,
+        172,
+        173,
+        178
+      ],
+      "MedianUS": 180.5,
+      "P95US": 229
+    },
+    {
+      "Language": "go",
+      "Call": "os.ReadFile",
+      "Method": "ast",
+      "Documents": 35,
+      "Candidates": 35,
+      "Files": {
+        "Truth": [
+          "internal/index/index_test.go",
+          "internal/index/mmap_other.go",
+          "internal/storage/bodypack.go",
+          "internal/storage/replace_atomic_test.go",
+          "internal/storage/store.go"
+        ],
+        "Found": [
+          "internal/index/index_test.go",
+          "internal/index/mmap_other.go",
+          "internal/storage/bodypack.go",
+          "internal/storage/replace_atomic_test.go",
+          "internal/storage/store.go"
+        ],
+        "FalsePositives": [],
+        "Misses": []
+      },
+      "Positions": {
+        "Truth": [
+          "internal/index/index_test.go:159:14",
+          "internal/index/mmap_other.go:12:15",
+          "internal/storage/bodypack.go:376:14",
+          "internal/storage/replace_atomic_test.go:135:19",
+          "internal/storage/replace_atomic_test.go:194:22",
+          "internal/storage/replace_atomic_test.go:217:23",
+          "internal/storage/replace_atomic_test.go:79:19",
+          "internal/storage/store.go:130:25",
+          "internal/storage/store.go:552:22",
+          "internal/storage/store.go:567:22",
+          "internal/storage/store.go:743:14",
+          "internal/storage/store.go:789:14",
+          "internal/storage/store.go:96:19"
+        ],
+        "Found": [
+          "internal/index/index_test.go:159:14",
+          "internal/index/mmap_other.go:12:15",
+          "internal/storage/bodypack.go:376:14",
+          "internal/storage/replace_atomic_test.go:135:19",
+          "internal/storage/replace_atomic_test.go:194:22",
+          "internal/storage/replace_atomic_test.go:217:23",
+          "internal/storage/replace_atomic_test.go:79:19",
+          "internal/storage/store.go:130:25",
+          "internal/storage/store.go:552:22",
+          "internal/storage/store.go:567:22",
+          "internal/storage/store.go:743:14",
+          "internal/storage/store.go:789:14",
+          "internal/storage/store.go:96:19"
+        ],
+        "FalsePositives": [],
+        "Misses": []
+      },
+      "SamplesUS": [
+        155366,
+        149971,
+        149777,
+        152505,
+        146210,
+        145772,
+        146083,
+        147967,
+        143081,
+        146054,
+        148234,
+        182352,
+        165660,
+        680649,
+        146942,
+        154504,
+        150155,
+        137240,
+        150949,
+        161385
+      ],
+      "MedianUS": 149874,
+      "P95US": 182352
+    },
+    {
+      "Language": "go",
+      "Call": "os.ReadFile",
+      "Method": "index+ast",
+      "Documents": 35,
+      "Candidates": 12,
+      "Files": {
+        "Truth": [
+          "internal/index/index_test.go",
+          "internal/index/mmap_other.go",
+          "internal/storage/bodypack.go",
+          "internal/storage/replace_atomic_test.go",
+          "internal/storage/store.go"
+        ],
+        "Found": [
+          "internal/index/index_test.go",
+          "internal/index/mmap_other.go",
+          "internal/storage/bodypack.go",
+          "internal/storage/replace_atomic_test.go",
+          "internal/storage/store.go"
+        ],
+        "FalsePositives": [],
+        "Misses": []
+      },
+      "Positions": {
+        "Truth": [
+          "internal/index/index_test.go:159:14",
+          "internal/index/mmap_other.go:12:15",
+          "internal/storage/bodypack.go:376:14",
+          "internal/storage/replace_atomic_test.go:135:19",
+          "internal/storage/replace_atomic_test.go:194:22",
+          "internal/storage/replace_atomic_test.go:217:23",
+          "internal/storage/replace_atomic_test.go:79:19",
+          "internal/storage/store.go:130:25",
+          "internal/storage/store.go:552:22",
+          "internal/storage/store.go:567:22",
+          "internal/storage/store.go:743:14",
+          "internal/storage/store.go:789:14",
+          "internal/storage/store.go:96:19"
+        ],
+        "Found": [
+          "internal/index/index_test.go:159:14",
+          "internal/index/mmap_other.go:12:15",
+          "internal/storage/bodypack.go:376:14",
+          "internal/storage/replace_atomic_test.go:135:19",
+          "internal/storage/replace_atomic_test.go:194:22",
+          "internal/storage/replace_atomic_test.go:217:23",
+          "internal/storage/replace_atomic_test.go:79:19",
+          "internal/storage/store.go:130:25",
+          "internal/storage/store.go:552:22",
+          "internal/storage/store.go:567:22",
+          "internal/storage/store.go:743:14",
+          "internal/storage/store.go:789:14",
+          "internal/storage/store.go:96:19"
+        ],
+        "FalsePositives": [],
+        "Misses": []
+      },
+      "SamplesUS": [
+        53014,
+        53019,
+        54029,
+        53707,
+        51916,
+        51843,
+        50517,
+        51568,
+        54496,
+        54682,
+        51996,
+        51153,
+        52560,
+        51461,
+        51270,
+        51474,
+        52345,
+        50863,
+        53027,
+        52557
+      ],
+      "MedianUS": 52170.5,
+      "P95US": 54496
+    }
+  ]
+}

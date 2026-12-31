@@ -1,7 +1,9 @@
 package index
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -56,6 +58,9 @@ func (s *Snapshot) putScratch(sc *scoreScratch) {
 // Search executes an ACL-scoped search over the active immutable Snapshot (lock-free).
 func (idx *Index) Search(principal domain.Principal, req domain.SearchRequest) domain.SearchResponse {
 	norm := req.Normalized()
+	if resp, ok := idx.modelSearch(principal, norm); ok {
+		return resp
+	}
 	snap := idx.acquire()
 	defer snap.release()
 	return snap.Search(idx.engine, principal, norm)
@@ -63,6 +68,11 @@ func (idx *Index) Search(principal domain.Principal, req domain.SearchRequest) d
 
 // Search executes an ACL-scoped search against this Snapshot.
 func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req domain.SearchRequest) domain.SearchResponse {
+	return s.search(eng, principal, req, extras{})
+}
+
+func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req domain.SearchRequest, x extras) domain.SearchResponse {
+	delta := x.delta
 	if eng == nil {
 		eng = analyzer.NewBuiltinEngine()
 	}
@@ -82,7 +92,8 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 		Hits:                []domain.SearchHit{},
 		Snapshot:            s.Meta,
 	}
-	if len(effectiveScopes) == 0 || len(s.Docs) == 0 {
+	hasLive := delta != nil && len(delta.Matches) > 0
+	if len(effectiveScopes) == 0 || (len(s.Docs) == 0 && !hasLive) {
 		return emptyResp
 	}
 
@@ -90,7 +101,7 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 	var allowed []bool
 	allowedCount := 0
 	allAllowed := false
-	if s.allPublic {
+	if s.allPublic && !hasLive {
 		for _, sc := range effectiveScopes {
 			if sc.String() == "public" {
 				allAllowed = true
@@ -111,7 +122,7 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 				}
 			}
 		}
-		if allowedCount == 0 {
+		if allowedCount == 0 && !hasLive {
 			return emptyResp
 		}
 	}
@@ -137,9 +148,15 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 	} else if norm.SearchMode == domain.ModeIdent {
 		candidates = s.scoreIdentMode(freeQuery, allowed)
 	} else if norm.SearchMode == domain.ModeSemantic {
-		candidates = s.scoreSemanticMode(eng, freeQuery, allowed)
+		candidates = s.scoreSemanticMode(s.similarities(eng, freeQuery, allowed, norm.Filters, x), allowed)
 	} else if norm.SearchMode == domain.ModeHybrid {
-		candidates = s.scoreHybridMode(eng, freeQuery, norm.WantsFuzzy(), allowed)
+		keyword := s.scoreBM25Candidates(eng, freeQuery, norm.WantsFuzzy(), allowed)
+		sims := s.similarities(eng, freeQuery, allowed, norm.Filters, x)
+		if norm.Fusion == domain.FusionRRF {
+			candidates = s.scoreHybridRRF(keyword, sims, allowed, norm.Filters)
+		} else {
+			candidates = s.scoreHybridMode(keyword, sims, allowed)
+		}
 	} else if freeQuery == "" {
 		candidates = make([]scoredDoc, 0, allowedCount)
 		if allAllowed {
@@ -162,6 +179,9 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 	preMatched := s.operatorAndPhraseMatchesInDocOrder(candidates, ops)
 	for ci, c := range candidates {
 		doc := &s.Docs[c.docID]
+		if delta != nil && delta.state(doc) != "current" {
+			continue
+		}
 		if preMatched != nil {
 			if !preMatched[ci] {
 				continue
@@ -175,13 +195,31 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 		unfiltered = append(unfiltered, c)
 	}
 
+	// Live candidates use virtual IDs after the immutable snapshot. They have
+	// no section offsets. Merge before computing facets, ordering and pages.
+	base := uint32(len(s.Docs))
+	if hasLive {
+		for i := range delta.Matches {
+			d := &delta.Matches[i]
+			if principal.Allows(d.AclScope) && matchesBaseFilters(d, norm.Filters) && len(ops.SymbolTerms) == 0 && s.matchesOperators(0, d, ops) {
+				unfiltered = append(unfiltered, scoredDoc{docID: base + uint32(i), score: 1})
+			}
+		}
+	}
+	docAt := func(id uint32) *StoredDoc {
+		if id < base {
+			return &s.Docs[id]
+		}
+		return &delta.Matches[id-base]
+	}
+
 	// Compute ACL-safe facets over unfiltered (before category/topic filter).
 	catMap := make(map[string]int, 8)
 	topicMap := make(map[string]int, 8)
 	tagMap := make(map[string]int, 16)
 	sourceMap := make(map[string]int, 4)
 	for _, c := range unfiltered {
-		doc := &s.Docs[c.docID]
+		doc := docAt(c.docID)
 		catMap[doc.Category]++
 		if doc.HasTopic && doc.Topic != "" {
 			topicMap[doc.Topic]++
@@ -203,7 +241,7 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 	} else {
 		filtered = make([]scoredDoc, 0, len(unfiltered))
 		for _, c := range unfiltered {
-			doc := &s.Docs[c.docID]
+			doc := docAt(c.docID)
 			if hasCatFilter && !strings.EqualFold(doc.Category, *norm.Filters.Category) {
 				continue
 			}
@@ -217,10 +255,10 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 	// Sort filtered hits deterministically.
 	// When freeQuery is empty with default relevance sort, all scores are 1.0 and
 	// s.Docs is already ordered ascending by ID in BuildSnapshot.
-	alreadySortedByID := freeQuery == "" && norm.Sort == domain.SortRelevance
+	alreadySortedByID := !hasLive && freeQuery == "" && norm.Sort == domain.SortRelevance
 	if !alreadySortedByID {
 		sort.Slice(filtered, func(i, j int) bool {
-			a, b := &s.Docs[filtered[i].docID], &s.Docs[filtered[j].docID]
+			a, b := docAt(filtered[i].docID), docAt(filtered[j].docID)
 			switch norm.Sort {
 			case domain.SortDateDesc:
 				if a.Date != b.Date {
@@ -261,7 +299,7 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 	queryTerms := eng.NormalizeQueryTerms(freeQuery)
 	hits := make([]domain.SearchHit, 0, end-start)
 	for _, c := range filtered[start:end] {
-		doc := &s.Docs[c.docID]
+		doc := docAt(c.docID)
 		var topicPtr *string
 		if doc.HasTopic {
 			v := doc.Topic
@@ -366,37 +404,33 @@ func (s *Snapshot) Search(eng *analyzer.Engine, principal domain.Principal, req 
 	}
 }
 
-func (s *Snapshot) scoreSemanticMode(eng *analyzer.Engine, query string, allowed []bool) []scoredDoc {
-	qVec := eng.EmbedText(query)
+func (s *Snapshot) scoreSemanticMode(sims similarities, allowed []bool) []scoredDoc {
 	var out []scoredDoc
 	for i := range len(s.Docs) {
 		if allowed != nil && !allowed[i] {
 			continue
 		}
-		sim := s.cosineEmbed(uint32(i), qVec)
-		if sim > 0.08 {
-			out = append(out, scoredDoc{docID: uint32(i), score: float64(sim)})
+		if sim := sims.at(uint32(i)); sim > sims.semantic {
+			out = append(out, scoredDoc{docID: uint32(i), score: sim})
 		}
 	}
 	return out
 }
 
-func (s *Snapshot) scoreHybridMode(eng *analyzer.Engine, query string, fuzzy bool, allowed []bool) []scoredDoc {
-	bm25List := s.scoreBM25Candidates(eng, query, fuzzy, allowed)
+func (s *Snapshot) scoreHybridMode(bm25List []scoredDoc, sims similarities, allowed []bool) []scoredDoc {
 	maxBM25 := 0.0
 	for _, c := range bm25List {
 		if c.score > maxBM25 {
 			maxBM25 = c.score
 		}
 	}
-	qVec := eng.EmbedText(query)
 	combined := make(map[uint32]float64, len(bm25List)+16)
 	for _, c := range bm25List {
 		normScore := c.score
 		if maxBM25 > 0 {
 			normScore = c.score / maxBM25
 		}
-		sim := float64(s.cosineEmbed(c.docID, qVec))
+		sim := sims.at(c.docID)
 		combined[c.docID] = 0.7*normScore + 0.3*max(sim, 0)
 	}
 	for i := range len(s.Docs) {
@@ -407,8 +441,7 @@ func (s *Snapshot) scoreHybridMode(eng *analyzer.Engine, query string, fuzzy boo
 		if _, exists := combined[docID]; exists {
 			continue
 		}
-		sim := float64(s.cosineEmbed(docID, qVec))
-		if sim > 0.18 {
+		if sim := sims.at(docID); sim > sims.keyless {
 			combined[docID] = 0.3 * sim
 		}
 	}
@@ -417,6 +450,54 @@ func (s *Snapshot) scoreHybridMode(eng *analyzer.Engine, query string, fuzzy boo
 		if sc > 0 {
 			out = append(out, scoredDoc{docID: docID, score: sc})
 		}
+	}
+	return out
+}
+
+// minHybridSim is the similarity a document without a keyword match needs to
+// enter a hybrid result.
+const minHybridSim = 0.18
+
+// rrfK is the rank constant of the original RRF paper.
+const rrfK = 60
+
+// scoreHybridRRF fuses the keyword and vector rankings by reciprocal rank over
+// the same candidates as scoreHybridMode. Documents the filters exclude are
+// removed first so they do not use up ranks. When one ranking is empty the
+// order of the other is kept.
+func (s *Snapshot) scoreHybridRRF(keyword []scoredDoc, sims similarities, allowed []bool, filters domain.SearchFilters) []scoredDoc {
+	keyword = slices.DeleteFunc(keyword, func(c scoredDoc) bool { return !matchesBaseFilters(&s.Docs[c.docID], filters) })
+	var vector []scoredDoc
+	for i := range len(s.Docs) {
+		if allowed != nil && !allowed[i] || !matchesBaseFilters(&s.Docs[i], filters) {
+			continue
+		}
+		if sim := sims.at(uint32(i)); sim > sims.keyless {
+			vector = append(vector, scoredDoc{docID: uint32(i), score: sim})
+		}
+	}
+	return fuseRRF(keyword, vector)
+}
+
+// fuseRRF adds 1/(rrfK+rank) of every list a document appears in. Equal scores
+// share a rank, so the outcome does not depend on the input order.
+func fuseRRF(lists ...[]scoredDoc) []scoredDoc {
+	fused := make(map[uint32]float64)
+	for _, list := range lists {
+		slices.SortFunc(list, func(a, b scoredDoc) int {
+			return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(a.docID, b.docID))
+		})
+		rank := 0
+		for i, c := range list {
+			if i == 0 || c.score != list[i-1].score {
+				rank = i + 1
+			}
+			fused[c.docID] += 1 / float64(rrfK+rank)
+		}
+	}
+	out := make([]scoredDoc, 0, len(fused))
+	for docID, score := range fused {
+		out = append(out, scoredDoc{docID: docID, score: score})
 	}
 	return out
 }

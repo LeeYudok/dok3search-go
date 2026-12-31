@@ -26,13 +26,18 @@
 | 객체 | 필드와 자료형 |
 |---|---|
 | `SearchSnapshotMeta` | `generation_id string`, `epoch uint64`, `schema_version uint32`, `acl_policy_version uint32`, `applied_change_sequence uint64`, `reader_state ReaderState` |
+| `EmbeddingUse` | `used string`, `reason? string` |
 | `SearchFilters` | `category? *string`, `topic? *string`, `language? *string`, `source_id? *string`, `tags? []string`, `date_from? *string`, `date_to? *string` |
-| `SearchRequest` | `query string`, `filters SearchFilters`, `page int`, `limit int`, `include_snippets? *bool`, `requested_scope? *AclScope`, `sort SearchSort`, `search_mode SearchMode`, `fuzzy? *bool` |
-| `SearchHit` | `document_id string`, `revision_id string`, `title string`, `summary string`, `snippet string`, `category string`, `topic? *string`, `source string`, `tag string`, `tags []string`, `date *string`, `sample_path *string`, `acl_scope AclScope`, `has_paired_formats bool`, `matched_section_id *string`, `matched_section_heading? *string`, `matched_line_start? *int`, `score float32` |
+| `SearchRequest` | `live? bool`, `query string`, `filters SearchFilters`, `page int`, `limit int`, `include_snippets? *bool`, `requested_scope? *AclScope`, `sort SearchSort`, `search_mode SearchMode`, `fuzzy? *bool`, `auto_scope? *bool`, `query_rewrite? *bool`, `fusion? Fusion` |
+| `QueryRewrite` | `query string`, `searches int` |
+| `SearchHit` | `origin? string`, `state? string`, `document_id string`, `revision_id string`, `title string`, `summary string`, `snippet string`, `category string`, `topic? *string`, `source string`, `tag string`, `tags []string`, `date *string`, `sample_path *string`, `acl_scope AclScope`, `has_paired_formats bool`, `matched_section_id *string`, `matched_section_heading? *string`, `matched_line_start? *int`, `score float32` |
 | `CategoryCount` | `id string`, `label string`, `count int` |
 | `TopicCount` | `id string`, `label string`, `count int` |
 | `FacetCount` | `value string`, `count int` |
-| `SearchResponse` | `query string`, `page int`, `limit int`, `total_hits int`, `total_pages int`, `total_unfiltered_hits int`, `category_counts []CategoryCount`, `topic_counts []TopicCount`, `tag_facets? []FacetCount`, `source_facets? []FacetCount`, `related_searches []string`, `hits []SearchHit`, `snapshot SearchSnapshotMeta` |
+| `SearchResponse` | `live_status? string`, `embedding? *EmbeddingUse`, `query string`, `page int`, `limit int`, `total_hits int`, `total_pages int`, `total_unfiltered_hits int`, `category_counts []CategoryCount`, `topic_counts []TopicCount`, `tag_facets? []FacetCount`, `source_facets? []FacetCount`, `related_searches []string`, `hits []SearchHit`, `snapshot SearchSnapshotMeta`, `auto_scope? *AutoScope`, `query_rewrite? *QueryRewrite` |
+| `EvidenceRef` | `document_id string`, `section_id string`, `path string`, `heading string`, `line_start? int`, `line_end? int` |
+| `Evidence` | `text string`, `cursor? int`, `next_cursor? *int`, `same_text? []EvidenceRef` |
+| `EvidenceResponse` | `query string`, `total_hits int`, `evidence []Evidence`, `not_included []EvidenceRef`, `max_tokens int`, `estimated_tokens int`, `auto_scope? *AutoScope`, `query_rewrite? *QueryRewrite` |
 | `HealthReadyResponse` | `status string`, `mode string`, `document_count int`, `snapshot SearchSnapshotMeta` |
 | `CorpusPackageVersion` | `name string`, `version string`, `document_count int` |
 | `CorpusCatalogEntry` | `corpus_id string`, `label string`, `category string`, `topic? *string`, `language string`, `version string`, `toolchain? *string`, `source_url? *string`, `license? *string`, `document_count int`, `packages? []CorpusPackageVersion`, `tags? []string` |
@@ -74,8 +79,8 @@
 | `DocumentClassification` | `document_id string`, `summary string`, `category string`, `tags []string`, `keywords []string`, `source ClassificationSource`, `manual_locked bool`, `updated_at_ms uint64`, `content_hash string` |
 | `UpdateClassificationRequest` | `summary? *string`, `category? *string`, `tags? *[]string`, `keywords? *[]string`, `reset_to_rule? bool` |
 | `RelationalSourceOptions` | `dsn_env? string`, `connection_label? string`, `select_query string`, `id_column string`, `title_column string`, `body_column string`, `summary_column? string`, `cursor_mode string`, `cursor_column string`, `tombstone_mode? string`, `tombstone_column? string`, `batch_limit? int` |
-| `RegisteredSource` | `source_id string`, `label string`, `path string`, `kind SourceKind`, `relational? *RelationalSourceOptions`, `default_category string`, `default_tag string`, `extra_extensions? []string`, `managed_by_env bool`, `created_at_ms uint64`, `last_synced_at_ms *uint64`, `document_count int`, `last_error *string` |
-| `CreateSourceRequest` | `source_id string`, `label string`, `path string`, `kind? SourceKind`, `relational? *RelationalSourceOptions`, `default_category? string`, `default_tag? string`, `extra_extensions? []string` |
+| `RegisteredSource` | `acl_scope? *AclScope`, `source_id string`, `label string`, `path string`, `kind SourceKind`, `relational? *RelationalSourceOptions`, `default_category string`, `default_tag string`, `extra_extensions? []string`, `managed_by_env bool`, `created_at_ms uint64`, `last_synced_at_ms *uint64`, `document_count int`, `last_error *string` |
+| `CreateSourceRequest` | `acl_scope? *AclScope`, `source_id string`, `label string`, `path string`, `kind? SourceKind`, `relational? *RelationalSourceOptions`, `default_category? string`, `default_tag? string`, `extra_extensions? []string` |
 | `UpsertDocumentRequest` | `title string`, `body string`, `summary? string`, `category? string`, `topic? *string`, `tag? string`, `tags? []string`, `keywords? []string`, `language? string`, `version? string`, `date? *string`, `source_id? string`, `source? string`, `sample_path? *string`, `acl_scope? *AclScope` |
 
 ## [JSON-RPC와 도구](../internal/agent/protocol.go)
@@ -104,7 +109,14 @@
 | `toolCallParams` | `name string`, `arguments json.RawMessage` |
 | `toolTextContent` | `type string`, `text string` |
 | `toolCallResult` | `content []toolTextContent`, `structuredContent? json.RawMessage`, `isError? bool` |
-| `commonSearchArgs` | `query string`, `endpoint string`, `error_code string`, `symbol string`, `path string`, `ext string`, `category *string`, `language *string`, `source_id *string`, `tags []string`, `page int`, `limit int`, `include_snippets *bool`, `requested_scope *string` |
+| `commonSearchArgs` | `live bool`, `call json.RawMessage`, `query string`, `endpoint string`, `error_code string`, `symbol string`, `path string`, `ext string`, `category *string`, `language *string`, `source_id *string`, `tags []string`, `page int`, `limit int`, `include_snippets *bool`, `requested_scope *string`, `auto_scope *bool`, `query_rewrite *bool`, `max_tokens *int` |
+
+## [MCP 설정 조회](../internal/agent/config.go)
+
+| 객체 | 필드와 자료형 |
+|---|---|
+| `configArgs` | `document_id string`, `path string`, `segments []json.RawMessage` |
+| `configResult` | `status string`, `document_id? string`, `path? string`, `segments? []json.RawMessage`, `type? string`, `value? json.RawMessage` |
 
 ## [ACP](../internal/agent/acp.go)
 
