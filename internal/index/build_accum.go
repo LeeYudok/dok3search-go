@@ -1,39 +1,52 @@
 package index
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
+	"io"
+	"math"
 	"sort"
+	"strings"
+
+	"github.com/LeeYudok/dok3search-go/internal/domain"
 )
 
 // hitChunkLen is the triple-aligned length of one postings chunk. Chunking
 // avoids repeatedly doubling (and copying) one huge slice for large fields.
-const hitChunkLen = 3 * 32768
+const hitChunkLen = 3 * 8192
 
 // maxIndexedTermBytes skips pathological tokens (minified blobs, base64) from postings.
 const maxIndexedTermBytes = 128
 
+// termOverhead approximates the memory one interned term costs besides its text.
+const termOverhead = 64
+
 // fieldAccum collects postings for one field inside one build worker.
 //
-// Terms are interned once per worker (map lookups with a []byte key do not
-// allocate), per-document term frequencies use a dense counter slice indexed by
-// term ID instead of a fresh map per document, and postings are appended to one
-// flat (termID, docID, freq) slice instead of two growing slices per term. This
-// keeps allocation proportional to the vocabulary, not to the token stream.
+// Terms are interned per run (map lookups with a []byte key do not allocate),
+// per-document term frequencies use a dense counter slice indexed by term ID,
+// and postings are appended to one flat (termID, docID, freq) list. When a
+// worker reaches its memory budget it writes everything as a sorted run and
+// starts over (single-pass in-memory indexing), so memory does not grow with
+// the number of documents.
 type fieldAccum struct {
-	ids      map[string]uint32
-	terms    []string
-	counts   []uint32
-	touched  []uint32
-	hits     [][]uint32 // fixed-size chunks of (termID, docID, freq) triples, docID ascending
-	numHits  int
-	docLen   uint32
-	totalLen uint64
+	ids       map[string]uint32
+	terms     []string
+	termBytes int
+	counts    []uint32
+	touched   []uint32
+	hits      [][]uint32 // chunks of (termID, docID, freq) triples, docID ascending
+	free      [][]uint32 // full-size chunks kept from earlier runs
+	numHits   int
+	docLen    uint32
+	totalLen  uint64
 
-	// Filled by finalize: postings grouped by term ID as (docID, freq) pairs.
+	// Scratch reused by writeRun.
 	offsets []uint32
+	cursor  []uint32
 	pairs   []uint32
-	sorted  []uint32 // term IDs in ascending term order
+	sorted  []uint32
 }
 
 func newFieldAccum() fieldAccum {
@@ -47,16 +60,16 @@ func (fa *fieldAccum) bump(id uint32) {
 	fa.counts[id]++
 }
 
+// intern owns its copy of the term, so it never keeps a document body alive.
 func (fa *fieldAccum) intern(term string) uint32 {
 	id := uint32(len(fa.terms))
 	fa.ids[term] = id
 	fa.terms = append(fa.terms, term)
+	fa.termBytes += len(term)
 	fa.counts = append(fa.counts, 0)
 	return id
 }
 
-// addString counts one token occurrence. The token may share memory with the
-// source document text; documents outlive the build, so no copy is needed.
 func (fa *fieldAccum) addString(term string) {
 	fa.docLen++
 	if len(term) == 0 || len(term) > maxIndexedTermBytes {
@@ -64,13 +77,13 @@ func (fa *fieldAccum) addString(term string) {
 	}
 	id, ok := fa.ids[term]
 	if !ok {
-		id = fa.intern(term)
+		id = fa.intern(strings.Clone(term))
 	}
 	fa.bump(id)
 }
 
 // addBytes counts one token held in a reused scratch buffer; it allocates a
-// string only the first time this worker sees the term.
+// string only the first time this run sees the term.
 func (fa *fieldAccum) addBytes(term []byte) {
 	fa.docLen++
 	if len(term) == 0 || len(term) > maxIndexedTermBytes {
@@ -88,12 +101,7 @@ func (fa *fieldAccum) endDoc(docID uint32) uint32 {
 	for _, id := range fa.touched {
 		last := len(fa.hits) - 1
 		if last < 0 || len(fa.hits[last]) == hitChunkLen {
-			size := hitChunkLen
-			if last < 0 {
-				// Start small so tiny fields (titles, tags) stay cheap.
-				size = 3 * 256
-			}
-			fa.hits = append(fa.hits, make([]uint32, 0, size))
+			fa.hits = append(fa.hits, fa.newChunk(last < 0))
 			last++
 		} else if len(fa.hits[last]) == cap(fa.hits[last]) {
 			grown := make([]uint32, len(fa.hits[last]), min(2*cap(fa.hits[last]), hitChunkLen))
@@ -111,188 +119,328 @@ func (fa *fieldAccum) endDoc(docID uint32) uint32 {
 	return l
 }
 
-// finalize groups the flat hits by term (stable, so docIDs stay ascending),
-// sorts term IDs by term text, and releases the build-time scratch memory.
-func (fa *fieldAccum) finalize() {
+func (fa *fieldAccum) newChunk(first bool) []uint32 {
+	if n := len(fa.free); n > 0 {
+		c := fa.free[n-1]
+		fa.free = fa.free[:n-1]
+		return c
+	}
+	if first {
+		// Start small so tiny fields (titles, tags) stay cheap.
+		return make([]uint32, 0, 3*256)
+	}
+	return make([]uint32, 0, hitChunkLen)
+}
+
+// memory approximates the bytes the current run holds.
+func (fa *fieldAccum) memory() int {
+	return 12*fa.numHits + fa.termBytes + termOverhead*len(fa.terms)
+}
+
+func resized(s []uint32, n int) []uint32 {
+	if cap(s) < n {
+		return make([]uint32, n)
+	}
+	s = s[:n]
+	clear(s)
+	return s
+}
+
+// writeRun writes the collected postings to w as one run sorted by term and
+// resets the accumulator. Each entry is
+//
+//	uvarint term length | term | uvarint document count | uvarint postings length | postings
+//
+// with postings encoded as in the final segment: the document ID as a delta
+// from the previous one (from zero for the first), then the frequency.
+func (fa *fieldAccum) writeRun(w io.Writer) error {
 	nt := len(fa.terms)
-	offsets := make([]uint32, nt+1)
+	fa.offsets = resized(fa.offsets, nt+1)
 	for _, chunk := range fa.hits {
 		for i := 0; i < len(chunk); i += 3 {
-			offsets[chunk[i]+1]++
+			fa.offsets[chunk[i]+1]++
 		}
 	}
 	for t := range nt {
-		offsets[t+1] += offsets[t]
+		fa.offsets[t+1] += fa.offsets[t]
 	}
-	pairs := make([]uint32, 2*fa.numHits)
-	cursor := make([]uint32, nt)
-	copy(cursor, offsets[:nt])
-	for c, chunk := range fa.hits {
+	fa.pairs = resized(fa.pairs, 2*fa.numHits)
+	fa.cursor = resized(fa.cursor, nt)
+	copy(fa.cursor, fa.offsets[:nt])
+	for _, chunk := range fa.hits {
 		for i := 0; i < len(chunk); i += 3 {
-			tid := chunk[i]
-			at := 2 * cursor[tid]
-			pairs[at] = chunk[i+1]
-			pairs[at+1] = chunk[i+2]
-			cursor[tid]++
+			at := 2 * fa.cursor[chunk[i]]
+			fa.pairs[at] = chunk[i+1]
+			fa.pairs[at+1] = chunk[i+2]
+			fa.cursor[chunk[i]]++
 		}
-		fa.hits[c] = nil // release each chunk as soon as it is scattered
+		if cap(chunk) == hitChunkLen {
+			fa.free = append(fa.free, chunk[:0])
+		}
 	}
-	sorted := make([]uint32, nt)
-	for i := range sorted {
-		sorted[i] = uint32(i)
+	fa.sorted = resized(fa.sorted, nt)
+	for i := range fa.sorted {
+		fa.sorted[i] = uint32(i)
 	}
-	terms := fa.terms
-	sort.Slice(sorted, func(a, b int) bool { return terms[sorted[a]] < terms[sorted[b]] })
+	sort.Slice(fa.sorted, func(a, b int) bool { return fa.terms[fa.sorted[a]] < fa.terms[fa.sorted[b]] })
 
-	fa.offsets = offsets
-	fa.pairs = pairs
-	fa.sorted = sorted
-	fa.hits = nil
-	fa.counts = nil
-	fa.touched = nil
-	fa.ids = nil
-}
-
-// postingRun is one worker's (docID, freq) pairs for a term during the merge.
-type postingRun struct {
-	pairs []uint32
-	at    int
-}
-
-func (fa *fieldAccum) postingCount() int {
-	return len(fa.pairs) / 2
-}
-
-// encodeMergedField k-way merges the sorted per-worker vocabularies of one field
-// and writes the flat dictionary, term bytes and delta-varint postings. Each
-// worker's postings are ascending by docID, and a term's runs from different
-// workers are merged by docID.
-func encodeMergedField(shards []workerShard, field int) builtFieldData {
-	accs := make([]*fieldAccum, len(shards))
-	totalTerms := 0
-	totalPostings := 0
-	totalTermBytes := 0
-	for w := range shards {
-		fa := &shards[w].fields[field]
-		fa.finalize()
-		accs[w] = fa
-		totalTerms += len(fa.terms)
-		totalPostings += fa.postingCount()
-		for _, t := range fa.terms {
-			totalTermBytes += len(t)
+	var head, post []byte
+	for _, id := range fa.sorted {
+		pairs := fa.pairs[2*fa.offsets[id] : 2*fa.offsets[id+1]]
+		post = post[:0]
+		var prev uint32
+		for i := 0; i < len(pairs); i += 2 {
+			post = binary.AppendUvarint(post, uint64(pairs[i]-prev))
+			post = binary.AppendUvarint(post, uint64(pairs[i+1]))
+			prev = pairs[i]
+		}
+		term := fa.terms[id]
+		head = binary.AppendUvarint(head[:0], uint64(len(term)))
+		head = append(head, term...)
+		head = binary.AppendUvarint(head, uint64(len(pairs)/2))
+		head = binary.AppendUvarint(head, uint64(len(post)))
+		if _, err := w.Write(head); err != nil {
+			return err
+		}
+		if _, err := w.Write(post); err != nil {
+			return err
 		}
 	}
 
-	dictBytes := make([]byte, 0, (totalTerms+1)*dictEntrySize)
-	var termBuf bytes.Buffer
-	termBuf.Grow(totalTermBytes)
-	var postBuf bytes.Buffer
-	postBuf.Grow(totalPostings * 3)
-	var uv [binary.MaxVarintLen64]byte
-	var entry [dictEntrySize]byte
+	clear(fa.ids)
+	clear(fa.terms) // drop the strings, keep the slice
+	fa.terms = fa.terms[:0]
+	clear(fa.hits)
+	fa.hits = fa.hits[:0]
+	fa.counts = fa.counts[:0]
+	fa.termBytes, fa.numHits = 0, 0
+	return nil
+}
 
-	pos := make([]int, len(accs))
-	runs := make([]postingRun, 0, len(accs))
-	count := 0
+// runCursor walks one run term by term, and one term's postings by document.
+type runCursor struct {
+	r       *bufio.Reader
+	term    []byte
+	docs    uint64 // postings of the current term not read yet
+	postLen uint64
+	docID   uint32
+	freq    uint64
+}
+
+func corruptRun(err error) error {
+	return domain.WrapError(domain.ErrKindIndex, "read index build run", err)
+}
+
+// nextTerm moves to the next term; false means the run is exhausted.
+func (c *runCursor) nextTerm() (bool, error) {
+	n, err := binary.ReadUvarint(c.r)
+	if err == io.EOF {
+		return false, nil
+	}
+	if err != nil {
+		return false, corruptRun(err)
+	}
+	if n > maxIndexedTermBytes {
+		return false, corruptRun(io.ErrUnexpectedEOF)
+	}
+	if uint64(cap(c.term)) < n {
+		c.term = make([]byte, maxIndexedTermBytes)
+	}
+	c.term = c.term[:n]
+	if _, err := io.ReadFull(c.r, c.term); err != nil {
+		return false, corruptRun(err)
+	}
+	if c.docs, err = binary.ReadUvarint(c.r); err != nil {
+		return false, corruptRun(err)
+	}
+	if c.postLen, err = binary.ReadUvarint(c.r); err != nil {
+		return false, corruptRun(err)
+	}
+	c.docID = 0
+	return true, nil
+}
+
+// nextDoc moves to the current term's next posting.
+func (c *runCursor) nextDoc() (bool, error) {
+	if c.docs == 0 {
+		return false, nil
+	}
+	delta, err := binary.ReadUvarint(c.r)
+	if err != nil {
+		return false, corruptRun(err)
+	}
+	if c.freq, err = binary.ReadUvarint(c.r); err != nil {
+		return false, corruptRun(err)
+	}
+	c.docID += uint32(delta)
+	c.docs--
+	return true, nil
+}
+
+func byTerm(a, b *runCursor) bool { return bytes.Compare(a.term, b.term) < 0 }
+func byDoc(a, b *runCursor) bool  { return a.docID < b.docID }
+
+// siftDown restores the min-heap property of h below i.
+func siftDown(h []*runCursor, i int, less func(a, b *runCursor) bool) {
 	for {
-		// Pick the smallest pending term across workers.
-		best := ""
-		found := false
-		for w, fa := range accs {
-			if pos[w] >= len(fa.sorted) {
-				continue
-			}
-			t := fa.terms[fa.sorted[pos[w]]]
-			if !found || t < best {
-				best = t
-				found = true
-			}
+		c := 2*i + 1
+		if c >= len(h) {
+			return
 		}
-		if !found {
+		if c+1 < len(h) && less(h[c+1], h[c]) {
+			c++
+		}
+		if !less(h[c], h[i]) {
+			return
+		}
+		h[i], h[c] = h[c], h[i]
+		i = c
+	}
+}
+
+func heapify(h []*runCursor, less func(a, b *runCursor) bool) {
+	for i := len(h)/2 - 1; i >= 0; i-- {
+		siftDown(h, i, less)
+	}
+}
+
+func heapPop(h []*runCursor, less func(a, b *runCursor) bool) []*runCursor {
+	last := len(h) - 1
+	h[0] = h[last]
+	h = h[:last]
+	siftDown(h, 0, less)
+	return h
+}
+
+func heapPush(h []*runCursor, c *runCursor, less func(a, b *runCursor) bool) []*runCursor {
+	h = append(h, c)
+	for i := len(h) - 1; i > 0; {
+		p := (i - 1) / 2
+		if !less(h[i], h[p]) {
 			break
 		}
+		h[i], h[p] = h[p], h[i]
+		i = p
+	}
+	return h
+}
 
-		tOff := uint32(termBuf.Len())
-		_, _ = termBuf.WriteString(best)
-		pOff := uint32(postBuf.Len())
-		// Gather this term's per-worker posting runs (each ascending by docID).
-		runs = runs[:0]
-		for w, fa := range accs {
-			if pos[w] >= len(fa.sorted) {
-				continue
-			}
-			tid := fa.sorted[pos[w]]
-			if fa.terms[tid] != best {
-				continue
-			}
-			pos[w]++
-			lo, hi := fa.offsets[tid], fa.offsets[tid+1]
-			if lo < hi {
-				runs = append(runs, postingRun{pairs: fa.pairs[2*lo : 2*hi]})
-			}
+type builtField struct {
+	dict, terms, posts pieces
+	dictCount          uint32
+}
+
+// mergeRuns k-way merges the sorted runs of one field into its flat
+// dictionary, term bytes and delta-varint postings. Runs of different workers
+// cover interleaved documents, so a term's postings are merged by document ID.
+func mergeRuns(s *scratch, runs []pieces) (builtField, error) {
+	dict, terms, posts := newPieceWriter(s), newPieceWriter(s), newPieceWriter(s)
+	h := make([]*runCursor, 0, len(runs))
+	for _, run := range runs {
+		c := &runCursor{r: bufio.NewReaderSize(&spanReader{s: s, spans: run.spans}, 16<<10)}
+		ok, err := c.nextTerm()
+		if err != nil {
+			return builtField{}, err
 		}
-		var prev, df uint32
-		emit := func(docID, freq uint32) {
-			k1 := binary.PutUvarint(uv[:], uint64(docID-prev))
-			_, _ = postBuf.Write(uv[:k1])
-			k2 := binary.PutUvarint(uv[:], uint64(freq))
-			_, _ = postBuf.Write(uv[:k2])
-			prev = docID
-			df++
+		if ok {
+			h = append(h, c)
 		}
-		if len(runs) == 1 {
-			p := runs[0].pairs
-			for i := 0; i < len(p); i += 2 {
-				emit(p[i], p[i+1])
+	}
+	heapify(h, byTerm)
+
+	addEntry := func(termLen int, docs uint64) error {
+		if terms.out.size > math.MaxUint32 || posts.out.size > math.MaxUint32 {
+			return errSegmentTooLarge()
+		}
+		var e [dictEntrySize]byte
+		binary.LittleEndian.PutUint32(e[0:4], uint32(terms.out.size))
+		binary.LittleEndian.PutUint16(e[4:6], uint16(termLen))
+		binary.LittleEndian.PutUint32(e[8:12], uint32(docs))
+		binary.LittleEndian.PutUint32(e[12:16], uint32(posts.out.size))
+		_, err := dict.Write(e[:])
+		return err
+	}
+
+	var count uint32
+	var buf []byte
+	same := make([]*runCursor, 0, len(h))
+	byDocHeap := make([]*runCursor, 0, len(h))
+	for len(h) > 0 {
+		same = append(same[:0], h[0])
+		h = heapPop(h, byTerm)
+		docs := same[0].docs
+		for len(h) > 0 && bytes.Equal(h[0].term, same[0].term) {
+			docs += h[0].docs
+			same = append(same, h[0])
+			h = heapPop(h, byTerm)
+		}
+		if err := addEntry(len(same[0].term), docs); err != nil {
+			return builtField{}, err
+		}
+		count++
+		if _, err := terms.Write(same[0].term); err != nil {
+			return builtField{}, err
+		}
+		if len(same) == 1 {
+			// One run holds every posting, already in the final encoding.
+			if _, err := io.CopyN(posts, same[0].r, int64(same[0].postLen)); err != nil {
+				return builtField{}, corruptRun(err)
 			}
 		} else {
-			// Workers take interleaved doc chunks, so k-way merge the runs by docID.
-			for {
-				bi := -1
-				var bd uint32
-				for r := range runs {
-					if runs[r].at < len(runs[r].pairs) {
-						if d := runs[r].pairs[runs[r].at]; bi < 0 || d < bd {
-							bi, bd = r, d
-						}
-					}
+			byDocHeap = byDocHeap[:0]
+			for _, c := range same {
+				ok, err := c.nextDoc()
+				if err != nil {
+					return builtField{}, err
 				}
-				if bi < 0 {
-					break
+				if ok {
+					byDocHeap = append(byDocHeap, c)
 				}
-				run := &runs[bi]
-				emit(bd, run.pairs[run.at+1])
-				run.at += 2
+			}
+			heapify(byDocHeap, byDoc)
+			var prev uint32
+			for len(byDocHeap) > 0 {
+				c := byDocHeap[0]
+				buf = binary.AppendUvarint(buf[:0], uint64(c.docID-prev))
+				buf = binary.AppendUvarint(buf, c.freq)
+				prev = c.docID
+				if _, err := posts.Write(buf); err != nil {
+					return builtField{}, err
+				}
+				ok, err := c.nextDoc()
+				if err != nil {
+					return builtField{}, err
+				}
+				if ok {
+					siftDown(byDocHeap, 0, byDoc)
+				} else {
+					byDocHeap = heapPop(byDocHeap, byDoc)
+				}
 			}
 		}
-
-		entry = [dictEntrySize]byte{}
-		binary.LittleEndian.PutUint32(entry[0:4], tOff)
-		binary.LittleEndian.PutUint16(entry[4:6], uint16(len(best)))
-		binary.LittleEndian.PutUint32(entry[8:12], df)
-		binary.LittleEndian.PutUint32(entry[12:16], pOff)
-		dictBytes = append(dictBytes, entry[:]...)
-		count++
+		for _, c := range same {
+			ok, err := c.nextTerm()
+			if err != nil {
+				return builtField{}, err
+			}
+			if ok {
+				h = heapPush(h, c, byTerm)
+			}
+		}
 	}
-
 	// Sentinel entry at index count holds total termLen & postLen for O(1) slice end lookup.
-	entry = [dictEntrySize]byte{}
-	binary.LittleEndian.PutUint32(entry[0:4], uint32(termBuf.Len()))
-	binary.LittleEndian.PutUint32(entry[12:16], uint32(postBuf.Len()))
-	dictBytes = append(dictBytes, entry[:]...)
-
-	// Release per-worker postings as soon as this field is encoded.
-	for _, fa := range accs {
-		fa.pairs = nil
-		fa.offsets = nil
-		fa.sorted = nil
-		fa.terms = nil
+	if err := addEntry(0, 0); err != nil {
+		return builtField{}, err
 	}
 
-	return builtFieldData{
-		dictBytes: dictBytes,
-		termBytes: termBuf.Bytes(),
-		postBytes: postBuf.Bytes(),
-		dictCount: uint32(count),
+	out := builtField{dictCount: count}
+	var err error
+	if out.dict, err = dict.finish(); err != nil {
+		return out, err
 	}
+	if out.terms, err = terms.finish(); err != nil {
+		return out, err
+	}
+	out.posts, err = posts.finish()
+	return out, err
 }

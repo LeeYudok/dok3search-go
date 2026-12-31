@@ -34,7 +34,7 @@ func TestActivateStateWriteFailureKeepsPreviousGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prep, err := mgr.PrepareGeneration([]domain.Document{doc("a"), doc("b")}, st.CurrentSequence())
+	prep, err := mgr.PrepareGeneration([]domain.Document{doc("a"), doc("b")}, nil, st.CurrentSequence())
 	if err != nil {
 		t.Fatal(err)
 	}

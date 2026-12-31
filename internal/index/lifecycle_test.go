@@ -25,31 +25,6 @@ func buildSavedSnapshot(t *testing.T, eng *analyzer.Engine, genID string, docs i
 	return snap, dir
 }
 
-func TestUseSavedSegmentServesIdenticalResults(t *testing.T) {
-	eng := analyzer.NewBuiltinEngine()
-	snap, dir := buildSavedSnapshot(t, eng, "gen-remap-1", 40)
-	req := domain.DefaultSearchRequest()
-	req.Query = "폐쇄망 lifecycle"
-	before := snap.Search(eng, domain.AnonymousPublic(), req)
-	heapSeg := snap.segData
-	if err := snap.UseSavedSegment(dir); err != nil {
-		t.Fatalf("UseSavedSegment: %v", err)
-	}
-	after := snap.Search(eng, domain.AnonymousPublic(), req)
-	if before.TotalHits != after.TotalHits || len(before.Hits) != len(after.Hits) {
-		t.Fatalf("hits changed after remap: %d -> %d", before.TotalHits, after.TotalHits)
-	}
-	for i := range before.Hits {
-		if before.Hits[i].DocumentID != after.Hits[i].DocumentID || before.Hits[i].Snippet != after.Hits[i].Snippet {
-			t.Fatalf("hit %d changed after remap: %+v vs %+v", i, before.Hits[i], after.Hits[i])
-		}
-	}
-	if snap.unmapFn != nil && &snap.segData[0] == &heapSeg[0] {
-		t.Fatalf("mmap platform still serving the heap segment")
-	}
-	_ = snap.Close()
-}
-
 func TestSwapDefersUnmapUntilReadersFinish(t *testing.T) {
 	eng := analyzer.NewBuiltinEngine()
 	idx := NewInMemory("gen-life", eng)

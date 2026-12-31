@@ -46,14 +46,17 @@ pnpm --dir frontend test
 
 ## Memory Tuning
 
-The server uses the Go runtime defaults (`GOGC=100`), which favor indexing speed. A full re-index briefly holds the whole document corpus in memory, so peak RSS during a rebuild is about twice its live data. On memory-constrained hosts, set the standard Go runtime limit instead of changing code:
+A re-index keeps only document metadata in memory. Parsed text waits in a compressed temporary file under `DOK3_DATA_DIR`, and postings are written to disk as sorted runs and merged, so plan for free disk space of about twice the data directory while a job runs.
+
+Indexing 27,961 Markdown files (206 MB) with 4 cores on macOS arm64 peaked at 0.69 GB of resident memory, including the memory-mapped index file (0.25 GB). Version 0.4.0 peaked at 2.94 GB on the same job. On memory-constrained hosts, set the standard Go runtime limits; indexing takes longer:
 
 ```bat
-:: Windows cmd.exe: keep the heap near 500 MiB while indexing (GC works harder only near the limit)
+:: Windows cmd.exe
 set GOMEMLIMIT=500MiB
+set GOMAXPROCS=2
 ```
 
-`GOMEMLIMIT` is a soft limit: it never fails allocations, it only makes the garbage collector run more often as the heap approaches it. On the reference corpus in [BENCHMARK.md](BENCHMARK.md#5-m12-indexing-memory--gc-overhaul), `GOMEMLIMIT=500MiB` cut the cold-index peak RSS from 870 MB to 560 MB for a 5–20% longer build. `GOGC=25` gives a similar result by making every collection more aggressive.
+`GOMEMLIMIT` is a soft limit: it never fails allocations, it only makes the garbage collector run more often as the heap approaches it.
 
 ## OCR (On-Prem Vision Model)
 

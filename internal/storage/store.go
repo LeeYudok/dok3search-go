@@ -213,16 +213,13 @@ func (s *Store) ListDocuments() []domain.Document {
 	return out
 }
 
-// SelectDocuments returns the documents accepted by keep with full bodies and
-// sections, sorted by ID, plus their stored original file names. Unlike
-// ListDocuments it reports a body pack read failure instead of returning
-// documents with empty bodies, and it reads only the pack blocks that hold
-// accepted documents, one block at a time.
-func (s *Store) SelectDocuments(keep func(domain.Document) bool) ([]domain.Document, map[string]string, error) {
+// SelectDocuments returns the documents accepted by keep, sorted by ID, plus
+// their stored original file names. A persistent store returns metadata only;
+// read the bodies with BodyLoader or a BodyStash.
+func (s *Store) SelectDocuments(keep func(domain.Document) bool) ([]domain.Document, map[string]string) {
 	s.mu.RLock()
 	out := make([]domain.Document, 0)
 	names := make(map[string]string)
-	refs := make(map[string]bodyRef)
 	for id, d := range s.docs {
 		if !keep(d) {
 			continue
@@ -231,89 +228,12 @@ func (s *Store) SelectDocuments(keep func(domain.Document) bool) ([]domain.Docum
 		if n := s.filenames[id]; n != "" {
 			names[id] = n
 		}
-		if ref, ok := s.bodyIndex[id]; ok && d.Body == "" {
-			refs[id] = ref
-		}
 	}
-	root := s.root
-	bodyStart := s.bodyStart
-	bodyOffsets := s.bodyOffsets
 	s.mu.RUnlock()
-
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].ID < out[j].ID
 	})
-	if root == "" || len(refs) == 0 || len(bodyOffsets) < 2 {
-		return out, names, nil
-	}
-	pos := make(map[string]int, len(out))
-	for i := range out {
-		pos[out[i].ID] = i
-	}
-	byBlock := make(map[uint32][]string)
-	for id, ref := range refs {
-		byBlock[ref.blockIdx] = append(byBlock[ref.blockIdx], id)
-	}
-	blocks := make([]uint32, 0, len(byBlock))
-	for b := range byBlock {
-		blocks = append(blocks, b)
-	}
-	sort.Slice(blocks, func(i, j int) bool { return blocks[i] < blocks[j] })
-	packPath := filepath.Join(root, "documents_bodies.pack")
-	for _, b := range blocks {
-		entries, err := readBodyPackBlock(packPath, bodyStart, bodyOffsets, b)
-		if err != nil {
-			return nil, nil, err
-		}
-		found := make(map[string]storedBodyEntry, len(entries))
-		for _, e := range entries {
-			found[e.ID] = e
-		}
-		for _, id := range byBlock[b] {
-			e, ok := found[id]
-			if !ok {
-				return nil, nil, domain.NewError(domain.ErrKindStorage, "body pack is missing document "+id)
-			}
-			d := &out[pos[id]]
-			d.Body = e.Body
-			d.Markdown = e.Markdown
-			d.Sections = e.Sections
-		}
-	}
-	return out, names, nil
-}
-
-// GetDocumentStrict is GetDocument for rebuilds: it reports a body pack read
-// failure or a missing body entry instead of returning the document with an
-// empty body.
-func (s *Store) GetDocumentStrict(id string) (domain.Document, bool, error) {
-	s.mu.RLock()
-	d, ok := s.docs[id]
-	if !ok {
-		s.mu.RUnlock()
-		return domain.Document{}, false, nil
-	}
-	root := s.root
-	ref, hasRef := s.bodyIndex[id]
-	bodyStart := s.bodyStart
-	bodyOffsets := s.bodyOffsets
-	s.mu.RUnlock()
-	if root == "" || !hasRef || d.Body != "" || len(bodyOffsets) < 2 {
-		return d, true, nil
-	}
-	entries, err := readBodyPackBlock(filepath.Join(root, "documents_bodies.pack"), bodyStart, bodyOffsets, ref.blockIdx)
-	if err != nil {
-		return domain.Document{}, true, err
-	}
-	for _, e := range entries {
-		if e.ID == id {
-			d.Body = e.Body
-			d.Markdown = e.Markdown
-			d.Sections = e.Sections
-			return d, true, nil
-		}
-	}
-	return domain.Document{}, true, domain.NewError(domain.ErrKindStorage, "body pack is missing document "+id)
+	return out, names
 }
 
 // GetDocumentMeta returns a document's metadata without reading its body,
@@ -396,10 +316,8 @@ func (s *Store) UpsertDocument(doc domain.Document, originalBytes []byte, filena
 	s.filenames[doc.ID] = filename
 
 	if s.root != "" {
-		fullDocs := s.loadAllFullDocsLocked()
-		fullDocs[doc.ID] = doc
 		s.docs[doc.ID] = stripHeavyFields(doc)
-		if err := s.persistAllLocked(fullDocs); err != nil {
+		if err := s.persistAllLocked(&doc); err != nil {
 			return 0, err
 		}
 		if err := s.appendJournalLocked(JournalEntry{
@@ -427,12 +345,19 @@ func (s *Store) ReplaceAllBatch(docs []domain.Document, originals map[string][]b
 // in-memory state is updated. If afterCommit returns an error, the on-disk
 // pack, metadata, and journal are rolled back and in-memory state stays intact.
 func (s *Store) ReplaceAllBatchWithHook(docs []domain.Document, originals map[string][]byte, filenames map[string]string, afterCommit func() error) (uint64, error) {
+	return s.ReplaceAllLoaded(docs, nil, originals, filenames, afterCommit)
+}
+
+// ReplaceAllLoaded is ReplaceAllBatchWithHook for documents whose bodies are
+// not in memory: load (BodyStash.Load) fills them in a few at a time.
+func (s *Store) ReplaceAllLoaded(docs []domain.Document, load func(*domain.Document) error, originals map[string][]byte, filenames map[string]string, afterCommit func() error) (uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	type origTask struct {
 		hash string
-		data []byte
+		data []byte // nil: the body of doc, loaded when it is written
+		doc  int
 	}
 	var origTasks []origTask
 	seenHash := make(map[string]bool, len(docs))
@@ -455,8 +380,17 @@ func (s *Store) ReplaceAllBatchWithHook(docs []domain.Document, originals map[st
 				doc.RevisionID = "sha256:" + doc.ContentHash
 			}
 		} else {
-			if raw == nil {
-				raw = []byte(doc.Body)
+			var data []byte
+			if raw != nil {
+				data = raw
+			} else {
+				full := *doc
+				if load != nil {
+					if err := load(&full); err != nil {
+						return 0, err
+					}
+				}
+				raw = []byte(full.Body)
 			}
 			hash := SHA256Hex(raw)
 			doc.ContentHash = hash
@@ -466,7 +400,7 @@ func (s *Store) ReplaceAllBatchWithHook(docs []domain.Document, originals map[st
 			if s.root != "" {
 				if !seenHash[hash] {
 					seenHash[hash] = true
-					origTasks = append(origTasks, origTask{hash: hash, data: raw})
+					origTasks = append(origTasks, origTask{hash: hash, data: data, doc: i})
 				}
 			} else {
 				s.originalsMem[hash] = append([]byte(nil), raw...)
@@ -497,7 +431,7 @@ func (s *Store) ReplaceAllBatchWithHook(docs []domain.Document, originals map[st
 	if s.root != "" && len(origTasks) > 0 {
 		// Each blob is written, fsynced and renamed: the cost is I/O latency, not CPU,
 		// so overlap more writes than there are cores.
-		workers := max(runtime.NumCPU()*4, 16)
+		workers := max(runtime.GOMAXPROCS(0)*4, 16)
 		if workers > len(origTasks) {
 			workers = len(origTasks)
 		}
@@ -517,7 +451,18 @@ func (s *Store) ReplaceAllBatchWithHook(docs []domain.Document, originals map[st
 			go func() {
 				defer wg.Done()
 				for t := range jobs {
-					if err := s.writeOriginalLocked(t.hash, t.data); err != nil {
+					data, err := t.data, error(nil)
+					if data == nil {
+						full := sortedDocs[t.doc]
+						if load != nil {
+							err = load(&full)
+						}
+						data = []byte(full.Body)
+					}
+					if err == nil {
+						err = s.writeOriginalLocked(t.hash, data)
+					}
+					if err != nil {
 						errMu.Lock()
 						if firstErr == nil {
 							firstErr = err
@@ -539,16 +484,11 @@ func (s *Store) ReplaceAllBatchWithHook(docs []domain.Document, originals map[st
 		packPath := filepath.Join(s.root, "documents_bodies.pack")
 		metaPath := filepath.Join(s.root, "documents_meta.json.gz")
 
-		packBytes, idx, offs, start, err := encodeBodyPack(sortedDocs)
-		if err != nil {
-			return 0, err
-		}
 		metaBytes, err := encodeMetaBytes(nextSeq, nextDocs, nextNames, s.classifications)
 		if err != nil {
 			return 0, err
 		}
-
-		packTmp, err := stageTempFile(packPath, packBytes)
+		packTmp, idx, offs, start, err := stageBodyPack(packPath, sortedDocs, load)
 		if err != nil {
 			return 0, err
 		}
@@ -559,14 +499,8 @@ func (s *Store) ReplaceAllBatchWithHook(docs []domain.Document, originals map[st
 		}
 
 		packBackup := ""
-		if oldPack, err := os.ReadFile(packPath); err == nil {
-			if bak, bErr := stageTempFile(packPath, oldPack); bErr == nil {
-				packBackup = bak
-			} else {
-				_ = os.Remove(packTmp)
-				_ = os.Remove(metaTmp)
-				return 0, bErr
-			}
+		if bak, err := stageCopy(packPath, packPath); err == nil {
+			packBackup = bak
 		} else if !errors.Is(err, os.ErrNotExist) {
 			_ = os.Remove(packTmp)
 			_ = os.Remove(metaTmp)
@@ -704,18 +638,13 @@ func (s *Store) DeleteDocument(id string) (bool, uint64, error) {
 	if _, ok := s.docs[id]; !ok {
 		return false, s.seq, nil
 	}
-	var fullDocs map[string]domain.Document
-	if s.root != "" {
-		fullDocs = s.loadAllFullDocsLocked()
-		delete(fullDocs, id)
-	}
 	delete(s.docs, id)
 	delete(s.filenames, id)
 	delete(s.classifications, id)
 	s.seq++
 
 	if s.root != "" {
-		if err := s.persistAllLocked(fullDocs); err != nil {
+		if err := s.persistAllLocked(nil); err != nil {
 			return false, 0, err
 		}
 		if err := s.appendJournalLocked(JournalEntry{
@@ -930,38 +859,30 @@ func stripHeavyFields(d domain.Document) domain.Document {
 	return d
 }
 
-func (s *Store) loadAllFullDocsLocked() map[string]domain.Document {
-	full := make(map[string]domain.Document, len(s.docs))
-	for id, d := range s.docs {
-		full[id] = d
-	}
-	if s.root != "" && len(s.bodyIndex) > 0 && len(s.bodyOffsets) > 1 {
-		packPath := filepath.Join(s.root, "documents_bodies.pack")
-		if bodies, err := readAllBodyPack(packPath, s.bodyStart, s.bodyOffsets); err == nil {
-			for id, d := range full {
-				if e, ok := bodies[id]; ok {
-					d.Body = e.Body
-					d.Markdown = e.Markdown
-					d.Sections = e.Sections
-					full[id] = d
-				}
-			}
-		}
-	}
-	return full
-}
-
-func (s *Store) persistAllLocked(fullDocs map[string]domain.Document) error {
-	sorted := make([]domain.Document, 0, len(fullDocs))
-	for _, d := range fullDocs {
+// persistAllLocked rewrites the body pack and metadata. changed is the document
+// whose body differs from the current pack, if any.
+func (s *Store) persistAllLocked(changed *domain.Document) error {
+	sorted := make([]domain.Document, 0, len(s.docs))
+	for _, d := range s.docs {
 		sorted = append(sorted, d)
 	}
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
 
+	stored := s.packReaderLocked().load
 	packPath := filepath.Join(s.root, "documents_bodies.pack")
-	idx, offs, start, err := writeBodyPack(packPath, sorted)
+	tmp, idx, offs, start, err := stageBodyPack(packPath, sorted, func(d *domain.Document) error {
+		if changed != nil && d.ID == changed.ID {
+			d.Body, d.Markdown, d.Sections = changed.Body, changed.Markdown, changed.Sections
+			return nil
+		}
+		return stored(d)
+	})
 	if err != nil {
 		return err
+	}
+	if err := renameWithRetry(tmp, packPath); err != nil {
+		_ = os.Remove(tmp)
+		return domain.WrapError(domain.ErrKindStorage, "rename temp file", err)
 	}
 	s.bodyIndex = idx
 	s.bodyOffsets = offs
