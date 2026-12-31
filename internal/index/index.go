@@ -152,6 +152,8 @@ func (s *Snapshot) release() {
 
 // Index provides lock-free concurrent search over atomic Snapshots and serialized commits.
 type Index struct {
+	vectors Vectors // set once before serving
+
 	engine  *analyzer.Engine
 	snap    atomic.Pointer[Snapshot]
 	writeMu sync.Mutex
@@ -233,6 +235,9 @@ func (idx *Index) Close() {
 func (idx *Index) swap(s *Snapshot) {
 	if old := idx.snap.Swap(s); old != nil && old != s {
 		old.release()
+	}
+	if idx.vectors != nil {
+		idx.vectors.Changed()
 	}
 }
 
@@ -385,7 +390,7 @@ func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs [
 			secEncoded[i] = encodeDocSectionsRaw(storedSections)
 
 			// Quantize 128-dim unit embedding to int8 (128 bytes/doc).
-			vec := eng.EmbedText(doc.Title + " " + doc.Summary + " " + snippetSrc)
+			vec := eng.EmbedText(storedDocs[i].EmbeddingText())
 			eb := embedBytes[i*analyzer.EmbeddingDim : (i+1)*analyzer.EmbeddingDim]
 			for d := range analyzer.EmbeddingDim {
 				q := int(math.Round(float64(vec[d]) * 127.0))

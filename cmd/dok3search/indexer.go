@@ -65,7 +65,14 @@ func scanCacheVersionForExt(ext, nkBin string, ocrOn bool) int {
 	return ver
 }
 
-func collectLocalMarkdownAssets(absRoot, docAbsPath, mdText string) map[string][]byte {
+func readSourceFile(root *os.Root, absPath, relSlash string) ([]byte, error) {
+	if root == nil {
+		return os.ReadFile(absPath)
+	}
+	return fs.ReadFile(root.FS(), relSlash)
+}
+
+func collectLocalMarkdownAssets(absRoot, docAbsPath, mdText string, root *os.Root) map[string][]byte {
 	docDir := filepath.Dir(docAbsPath)
 	matches := reMarkdownImage.FindAllStringSubmatch(mdText, -1)
 	if len(matches) == 0 {
@@ -123,14 +130,19 @@ func collectLocalMarkdownAssets(absRoot, docAbsPath, mdText string) map[string][
 				continue
 			}
 		}
-		info, err := os.Stat(targetAbs)
+		var info fs.FileInfo
+		if root != nil {
+			info, err = root.Stat(relToRoot)
+		} else {
+			info, err = os.Stat(targetAbs)
+		}
 		if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxAssetFileBytes {
 			continue
 		}
 		if totalBytes+info.Size() > maxAssetTotalBytes {
 			continue
 		}
-		data, err := os.ReadFile(targetAbs)
+		data, err := readSourceFile(root, targetAbs, filepath.ToSlash(relToRoot))
 		if err != nil || int64(len(data)) > maxAssetFileBytes || totalBytes+int64(len(data)) > maxAssetTotalBytes {
 			continue
 		}
@@ -155,15 +167,31 @@ type scanResult struct {
 // When putOriginal is non-nil, each file's original bytes are persisted as soon
 // as the file is parsed and are not kept in scanResult.Originals, so a scan holds
 // at most one file's raw bytes per worker instead of the whole corpus.
-func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag string, reg *parser.Registry, extra map[string]bool, prevCache map[string]cachedFileEntry, full bool, llm *classifier.OfflineLLMClassifier, existingDoc func(docID string) (domain.Document, bool), putOriginal func(raw []byte) (string, error)) (scanResult, error) {
+func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry, extra map[string]bool, prevCache map[string]cachedFileEntry, full bool, llm *classifier.OfflineLLMClassifier, existingDoc func(docID string) (domain.Document, bool), putOriginal func(raw []byte) (string, error)) (scanResult, error) {
 	res := scanResult{
 		Originals: make(map[string][]byte),
 		Filenames: make(map[string]string),
 		NextCache: make(map[string]cachedFileEntry),
 	}
-	absRoot, err := filepath.Abs(rootDir)
+	absRoot, err := filepath.Abs(src.Path)
 	if err != nil {
-		return res, fmt.Errorf("resolve source dir %s: %w", rootDir, err)
+		return res, fmt.Errorf("resolve source dir %s: %w", src.Path, err)
+	}
+	var root *os.Root
+	if live {
+		info, err := os.Lstat(absRoot)
+		if os.IsNotExist(err) || (err == nil && !info.IsDir()) {
+			res.Changed = true
+			return res, nil
+		}
+		if err != nil {
+			return res, err
+		}
+		root, err = os.OpenRoot(absRoot)
+		if err != nil {
+			return res, err
+		}
+		defer root.Close()
 	}
 	nkBin := resolveNarakBin()
 	var paths []string
@@ -172,9 +200,12 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 			res.Skipped = append(res.Skipped, fmt.Sprintf("%s: %v", path, walkErr))
 			return nil
 		}
+		if live && d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
 		if d.IsDir() {
 			name := d.Name()
-			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "target" || name == "vendor" {
+			if excludedDirectory(name) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -213,7 +244,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 			continue
 		}
 		relSlash := filepath.ToSlash(rel)
-		docID := sourceID + ":" + relSlash
+		docID := src.SourceID + ":" + relSlash
 		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(relSlash), "."))
 		wantVer := scanCacheVersionForExt(ext, nkBin, reg.OCREnabled())
 		fm := fileMeta{
@@ -221,7 +252,13 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 			relSlash: relSlash,
 			docID:    docID,
 		}
-		if info, statErr := os.Stat(absPath); statErr == nil {
+		var info fs.FileInfo
+		if root != nil {
+			info, err = root.Lstat(rel)
+		} else {
+			info, err = os.Stat(absPath)
+		}
+		if err == nil {
 			fm.hasStat = true
 			fm.modTimeNano = info.ModTime().UnixNano()
 			fm.size = info.Size()
@@ -347,7 +384,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 					}
 				}
 
-				raw, err := os.ReadFile(fm.absPath)
+				raw, err := readSourceFile(root, fm.absPath, fm.relSlash)
 				if err != nil {
 					reason := fmt.Sprintf("%s: %v", fm.relSlash, err)
 					slots[idx] = parseSlot{
@@ -383,25 +420,8 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 				}
 
 				ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(fm.relSlash), "."))
-				cat, topic := classifyByPath(fm.relSlash, ext, defaultCategory)
-				subTag := inferSubdirTag(fm.relSlash)
-				tag := defaultTag
-				if (tag == "" || tag == "local") && subTag != "" {
-					tag = subTag
-				} else if tag == "" {
-					tag = inferTagFromPath(fm.relSlash, cat)
-				}
-				tags := appendUniqueTag(nil, tag)
-				if defaultTag != "" {
-					tags = appendUniqueTag(tags, defaultTag)
-				}
-				if subTag != "" {
-					tags = appendUniqueTag(tags, subTag)
-				}
-				if topic != nil && *topic != "" {
-					tags = appendUniqueTag(tags, *topic)
-				}
-
+				cat, topic := classifyByPath(fm.relSlash, ext, src.DefaultCategory)
+				tag, tags := localTags(fm.relSlash, cat, src.DefaultTag, topic)
 				var hash string
 				if putOriginal != nil {
 					h, err := putOriginal(raw)
@@ -419,7 +439,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 				if isMarkdownExt(ext) {
 					s := string(raw)
 					mdPtr = &s
-					if localAssets := collectLocalMarkdownAssets(absRoot, fm.absPath, s); len(localAssets) > 0 {
+					if localAssets := collectLocalMarkdownAssets(absRoot, fm.absPath, s, root); len(localAssets) > 0 {
 						if rawAssets == nil {
 							rawAssets = localAssets
 						} else {
@@ -460,8 +480,8 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 				doc := domain.Document{
 					ID:          fm.docID,
 					RevisionID:  "sha256:" + hash,
-					SourceID:    sourceID,
-					Source:      sourceLabel,
+					SourceID:    src.SourceID,
+					Source:      src.Label,
 					Title:       parsed.Title,
 					Summary:     parsed.Summary,
 					Category:    cat,
@@ -473,7 +493,7 @@ func scanDirectory(sourceID, sourceLabel, rootDir, defaultCategory, defaultTag s
 					Version:     "v1",
 					SourceURI:   "file:///" + fm.relSlash,
 					SamplePath:  &sp,
-					AclScope:    domain.PublicScope(),
+					AclScope:    localScope(src),
 					ContentHash: hash,
 					Body:        parsed.NormalizedText,
 					Markdown:    mdPtr,
@@ -882,7 +902,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 			prevCache = nil
 		}
 
-		sr, err := scanDirectory(src.SourceID, src.Label, src.Path, src.DefaultCategory, src.DefaultTag, a.reg, extensionSet(src.ExtraExtensions), prevCache, mode == domain.IndexJobFull, a.llm, a.cachedDocument, a.svc.Store().PutOriginal)
+		sr, err := scanDirectory(src, a.svc.LiveEnabled(), a.reg, extensionSet(src.ExtraExtensions), prevCache, mode == domain.IndexJobFull, a.llm, a.cachedDocument, a.svc.Store().PutOriginal)
 		if err != nil {
 			return fail(err)
 		}
@@ -1337,6 +1357,9 @@ func (a *adminRuntime) CreateSource(req domain.CreateSourceRequest) (domain.Regi
 	if kind == "" {
 		kind = domain.SourceLocalDir
 	}
+	if kind != domain.SourceLocalDir && req.AclScope != nil {
+		return domain.RegisteredSource{}, domain.NewError(domain.ErrKindInvalidInput, "acl_scope requires local_dir")
+	}
 	if kind != domain.SourceLocalDir && len(req.ExtraExtensions) > 0 {
 		return domain.RegisteredSource{}, domain.NewError(domain.ErrKindInvalidInput, "extra_extensions is only supported for local_dir sources")
 	}
@@ -1371,6 +1394,7 @@ func (a *adminRuntime) CreateSource(req domain.CreateSourceRequest) (domain.Regi
 	src := domain.RegisteredSource{
 		SourceID:        id,
 		Label:           label,
+		AclScope:        req.AclScope,
 		Path:            req.Path,
 		Kind:            kind,
 		Relational:      req.Relational,
@@ -1379,6 +1403,9 @@ func (a *adminRuntime) CreateSource(req domain.CreateSourceRequest) (domain.Regi
 		ExtraExtensions: extra,
 		ManagedByEnv:    false,
 		CreatedAtMs:     uint64(time.Now().UnixMilli()),
+	}
+	if kind == domain.SourceLocalDir && overlapsOtherScope(src, a.ListSources()) {
+		return domain.RegisteredSource{}, domain.NewError(domain.ErrKindInvalidInput, "local folders with different ACL scopes must be disjoint")
 	}
 	a.mu.Lock()
 	if _, exists := a.sources[id]; exists {
@@ -1612,4 +1639,26 @@ func (a *adminRuntime) DeleteDocument(id string) (bool, error) {
 	a.persistSourcesLocked()
 	a.mu.Unlock()
 	return true, nil
+}
+
+func localTags(rel, cat, defaultTag string, topic *string) (string, []string) {
+	subTag := inferSubdirTag(rel)
+	tag := defaultTag
+	if (tag == "" || tag == "local") && subTag != "" {
+		tag = subTag
+	} else if tag == "" {
+		tag = inferTagFromPath(rel, cat)
+	}
+	tags := appendUniqueTag(nil, tag)
+	if defaultTag != "" {
+		tags = appendUniqueTag(tags, defaultTag)
+	}
+	if subTag != "" {
+		tags = appendUniqueTag(tags, subTag)
+	}
+	if topic != nil && *topic != "" {
+		tags = appendUniqueTag(tags, *topic)
+	}
+
+	return tag, tags
 }

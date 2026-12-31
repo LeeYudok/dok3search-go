@@ -1,0 +1,9 @@
+# id	tag	terms	question	must (all regexes)	gold
+1	nginx	client_max_body_size	nginx에서 client_max_body_size의 기본값과 이를 넘었을 때 반환하는 HTTP 상태 코드는?	1\s?m(?i:b)?|1\s?M ;; 413	nginx/http/ngx_http_core_module.md
+2	nginx	proxy_read_timeout	nginx proxy_read_timeout의 기본값은? 전체 응답 전송 시간에 적용되나, 연속한 두 읽기 사이에 적용되나?	60 ;; 사이|간격|연속	nginx/http/ngx_http_proxy_module.md
+3	tomcat9	connectionTimeout	Tomcat 9 HTTP Connector의 connectionTimeout 기본값과, 함께 배포되는 표준 server.xml에 설정된 값은?	60,?000|60\s?초 ;; 20,?000|20\s?초	tomcat9/config/http.md
+4	tomcat9	maxThreads executor	Tomcat 9 HTTP Connector에서 maxThreads의 기본값은? executor를 연결하면 JMX에 어떤 값으로 표시되나?	200 ;; -1	tomcat9/config/http.md
+5	postgresql18	autovacuum_naptime	PostgreSQL 18 autovacuum_naptime의 기본값과 단위를 생략했을 때의 단위는?	1\s?min|1\s?분|60\s?초 ;; 초|second	postgresql18/runtime-config-vacuum.md
+6	postgresql18	NULLS NOT DISTINCT	PostgreSQL 18에서 (product_no) 열의 NULL 중복까지 막는 테이블 제약 구문은?	UNIQUE\s+NULLS\s+NOT\s+DISTINCT\s*\(\s*product_no\s*\)	postgresql18/ddl-constraints.md|postgresql18/sql-createtable.md
+7	postgresql18	max_wal_size	PostgreSQL 18 max_wal_size의 기본값은? 이 값을 절대 넘지 않는 상한인가?	1\s?GB ;; 넘을 수|초과할 수|soft|소프트|아니	postgresql18/runtime-config-wal.md
+8	tomcat9	maxPostSize	Tomcat 9 HTTP Connector의 maxPostSize 기본값과 제한을 끄는 방법은?	2,?097,?152|2\s?Mi?B ;; 0보다 작|음수|-1|less than zero	tomcat9/config/http.md

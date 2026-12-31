@@ -21,6 +21,10 @@ type cachedCorpora struct {
 
 // Service coordinates search, document/section reading, corpora catalog, and mutations.
 type Service struct {
+	live LiveSearch
+
+	ASTGrepPath string // Set once before serving requests.
+
 	idx   *index.Index
 	store *storage.Store
 
@@ -28,15 +32,17 @@ type Service struct {
 	cacheGenID string
 	corporaBy  map[string]cachedCorpora
 	recsByKey  map[string][]domain.RecommendedTerm
+	productsBy map[string]domain.ProductTags
 }
 
 // NewService creates a SearchService over idx and store.
 func NewService(idx *index.Index, store *storage.Store) *Service {
 	return &Service{
-		idx:       idx,
-		store:     store,
-		corporaBy: make(map[string]cachedCorpora),
-		recsByKey: make(map[string][]domain.RecommendedTerm),
+		idx:        idx,
+		store:      store,
+		corporaBy:  make(map[string]cachedCorpora),
+		recsByKey:  make(map[string][]domain.RecommendedTerm),
+		productsBy: make(map[string]domain.ProductTags),
 	}
 }
 
@@ -70,7 +76,110 @@ func (s *Service) Search(principal domain.Principal, req domain.SearchRequest) (
 	if utf8.RuneCountInString(req.Query) > maxQueryChars {
 		return domain.SearchResponse{}, domain.NewError(domain.ErrKindInvalidInput, fmt.Sprintf("query exceeds maximum length of %d characters", maxQueryChars))
 	}
-	return s.idx.Search(principal, req), nil
+	if req.Fusion != "" && req.Fusion != domain.FusionScore && req.Fusion != domain.FusionRRF {
+		return domain.SearchResponse{}, domain.NewError(domain.ErrKindInvalidInput, `fusion must be "score" or "rrf"`)
+	}
+	original := req.Query
+	scope := s.applyAutoScope(principal, &req)
+	resp := s.searchQuestion(principal, req)
+	resp.Query = original
+	resp.AutoScope = scope
+	return resp, nil
+}
+
+// applyAutoScope limits req to the product version named in its query. It
+// returns the outcome to report, or nil when there is nothing to report.
+func (s *Service) applyAutoScope(principal domain.Principal, req *domain.SearchRequest) *domain.AutoScope {
+	// On by default (#51). A version always has a digit, so other queries skip
+	// the lookup; ident mode matches one literal token and is left alone.
+	asked := req.AutoScope != nil
+	if asked && !*req.AutoScope || !asked && (req.SearchMode == domain.ModeIdent || !strings.ContainsAny(req.Query, "0123456789")) {
+		return nil
+	}
+	scope := s.resolveAutoScope(principal, *req)
+	if scope.Status == domain.AutoScopeApplied {
+		req.Query = scope.Query
+		req.Filters.Tags = []string{scope.Tag}
+	} else if !asked {
+		return nil
+	}
+	return &scope
+}
+
+// enoughHits is the number of exact hits above which a question is not rewritten.
+const enoughHits = 3
+
+// searchQuestion runs req as written and, when a Korean question finds fewer
+// than enoughHits documents, retries with extracted terms, broadening only
+// while nothing is found (#52).
+func (s *Service) searchQuestion(principal domain.Principal, req domain.SearchRequest) domain.SearchResponse {
+	if req.Live && s.live != nil {
+		return s.idx.SearchWithChanges(principal, req, s.live.Changes)
+	}
+	keyword := req.SearchMode == "" || req.SearchMode == domain.ModeKeyword
+	if req.QueryRewrite == nil || !*req.QueryRewrite || !keyword {
+		return s.idx.Search(principal, req)
+	}
+	queries := analyzer.QuestionQueries(req.Query)
+	if len(queries) == 0 {
+		return s.idx.Search(principal, req)
+	}
+	// Typo matching would hide that the words themselves were not found.
+	strict := req
+	off := false
+	strict.Fuzzy = &off
+	asWritten := s.idx.Search(principal, strict)
+	if asWritten.TotalHits >= enoughHits {
+		return asWritten
+	}
+	for n, q := range queries {
+		if q == strings.TrimSpace(req.Query) {
+			if asWritten.TotalHits > 0 {
+				return asWritten
+			}
+			continue
+		}
+		next := strict
+		next.Query = q
+		resp := s.idx.Search(principal, next)
+		if resp.TotalHits > 0 && resp.TotalHits >= asWritten.TotalHits {
+			resp.QueryRewrite = &domain.QueryRewrite{Query: q, Searches: n + 1}
+			return resp
+		}
+	}
+	if asWritten.TotalHits > 0 {
+		return asWritten
+	}
+	return s.idx.Search(principal, req)
+}
+
+// resolveAutoScope maps the product version named in the query to a tag the
+// caller may see. Filters chosen by the caller always win.
+func (s *Service) resolveAutoScope(principal domain.Principal, req domain.SearchRequest) domain.AutoScope {
+	hasSource := req.Filters.SourceID != nil && *req.Filters.SourceID != ""
+	if len(req.Filters.Tags) > 0 || hasSource || len(domain.ParseQueryOperators(req.Query).PathTerms) > 0 {
+		return domain.AutoScope{Status: domain.AutoScopeExplicit, Candidates: []string{}}
+	}
+	return s.productTags(principal).Resolve(req.Query)
+}
+
+// productTags returns the caller's versioned product tags, cached per snapshot generation.
+func (s *Service) productTags(principal domain.Principal) domain.ProductTags {
+	genID := s.idx.SnapshotMeta().GenerationID
+	key := principalScopeKey(principal)
+	s.cacheMu.RLock()
+	tags, ok := s.productsBy[key]
+	ok = ok && s.cacheGenID == genID
+	s.cacheMu.RUnlock()
+	if ok {
+		return tags
+	}
+	tags = domain.NewProductTags(s.store.ListDocumentMetas(), principal)
+	s.cacheMu.Lock()
+	s.syncCacheGen(genID)
+	s.productsBy[key] = tags
+	s.cacheMu.Unlock()
+	return tags
 }
 
 // GetDocument returns full document detail if authorized.
@@ -203,6 +312,7 @@ func (s *Service) syncCacheGen(genID string) {
 		s.cacheGenID = genID
 		clear(s.corporaBy)
 		clear(s.recsByKey)
+		clear(s.productsBy)
 	}
 }
 

@@ -1,0 +1,12 @@
+[
+ {"file":"nested.json","body":"{\"app\":{\"nodes\":[{\"port\":8080}]},\"other\":{\"port\":99}}","status":"value","value":8080},
+ {"file":"array.yaml","body":"app:\n  nodes:\n    - port: 443\n    - port: 80","status":"value","value":443},
+ {"file":"comment.yml","body":"app:\n  nodes:\n    - name: demo\n      # port: 80","status":"missing"},
+ {"file":"parent.json","body":"{\"app\":{\"nodes\":[{}]},\"other\":{\"port\":80}}","status":"missing"},
+ {"file":"null.yaml","body":"app: {nodes: [{port: null}]}","status":"null","value":null},
+ {"file":"absent.json","body":"{\"app\":{\"nodes\":[]}}","status":"missing"},
+ {"file":"wrong.json","body":"{\"app\":{\"nodes\":{\"port\":80}}}","status":"type_mismatch"},
+ {"file":"many.yml","body":"app: {nodes: [{port: 1}]}\n---\napp: {nodes: [{port: 2}]}","status":"multiple_documents"},
+ {"file":"broken.json","body":"{\"port\":INVALID_CANARY","status":"parse_error"},
+ {"file":"masked.yaml","body":"app: {nodes: [{port: [{password: MASK_CANARY, accessToken: MASK_CANARY, secret: MASK_CANARY, apiKey: MASK_CANARY, credentials: [MASK_CANARY], url: 'https://demo:MASK_CANARY@example.invalid', ok: true}]}]}","status":"value","value":[{"password":"***","accessToken":"***","secret":"***","apiKey":"***","credentials":"***","url":"***","ok":true}]}
+]

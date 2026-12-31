@@ -15,9 +15,11 @@ Machine-readable metadata lives in `AGENTS.yaml`. Keep `AGENTS.md` and `AGENTS.y
   - `internal/connectors`: read-only SQL guard, 5-dialect relational adapters (pure-Go PostgreSQL v3 & MySQL HandshakeV10 wire drivers, SQLite CLI), Git & SVN connectors.
   - `internal/classifier`: offline OpenAI-compatible LLM classifier with strict `http://` loopback/RFC1918 SSRF guard.
   - `internal/ocr`: on-prem OpenAI-compatible vision model OCR client (same SSRF guard) implementing `parser.OCREngine`, with a content-addressed disk cache; the parser only extracts page images and never touches the network.
+  - `internal/embedding`: optional on-prem OpenAI-compatible embedding client (same SSRF guard) implementing `index.Vectors`, with an append-only vector cache; it fills vectors in the background.
   - `internal/agent`: MCP (`--mcp-stdio`, `POST/GET /mcp`), ACP (`--acp-stdio`, `POST /acp`), A2A (`/.well-known/agent.json`, `POST /a2a`), and `/llms.txt`.
   - `internal/auth`, `internal/api`: HTTP adapter layer (`net/http`, `compress/gzip` allowed; routes through `internal/search`).
   - `cmd/`, `scripts/`: CLI (`--windows-service`, `--mcp-stdio`, `--acp-stdio`, `--compile-kodic`) and verification tools.
+  - Optional live search uses `DOK3_LIVE_FD` and `DOK3_LIVE_RG` in `cmd/dok3search` through the `internal/search` port.
 - Forbidden in `internal/` non-test files: `any` in type positions, `interface{}`, `panic(...)`, `func init()`.
 - Empty slices in JSON DTOs must serialize as `[]` (never `null`).
 - Windows-safe atomic file replacement: always `Sync()` then `Close()` before `os.Rename()`, with retry on `os.ErrPermission`.

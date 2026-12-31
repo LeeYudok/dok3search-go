@@ -1,0 +1,39 @@
+# split	kind	query	human	tag	gold
+dev	ident	ConcurrentHashMap의 computeIfAbsent에서 매핑 함수가 null을 반환하면 어떻게 되나요?	ConcurrentHashMap computeIfAbsent null	java8	java8/api/java/util/concurrent/ConcurrentHashMap.md
+dev	ident	executor를 연결하면 maxThreads 값은 무시되나?	maxThreads executor	tomcat9	tomcat9/config/http.md
+dev	ident	client_max_body_size의 기본값이 얼마인지 알려줘	client_max_body_size	nginx	nginx/http/ngx_http_core_module.md
+dev	ident	VACUUM FREEZE는 언제 써야 하나요?	VACUUM FREEZE	postgresql18	postgresql18/sql-vacuum.md|postgresql18/routine-vacuuming.md
+dev	error	에러 코드 40P01은 무슨 뜻인가요?	40P01	postgresql18	postgresql18/errcodes-appendix.md
+dev	error	서버를 띄우면 EADDRINUSE 오류가 나는데 원인이 뭐야?	EADDRINUSE	node26	node26/errors.md
+dev	phrase	"NULLS NOT DISTINCT"를 UNIQUE 제약에 쓰는 방법	"NULLS NOT DISTINCT" UNIQUE	postgresql18	postgresql18/ddl-constraints.md|postgresql18/sql-createtable.md
+dev	korean	고루틴은 채널로 어떻게 통신하나요?	고루틴 채널	go	go/effective-go/concurrency.md
+dev	korean	가상 환경을 만드는 방법을 알려주세요	가상 환경	python3.14	python3.14/ko/tutorial/venv.txt|python3.14/ko/library/venv.txt
+dev	plain	thread pool에서 idle thread를 몇 개까지 유지하나요?	thread pool idle	tomcat9	tomcat9/config/executor.md|tomcat9/config/http.md
+test	ident	proxy_read_timeout은 전체 응답 시간에 적용되나요?	proxy_read_timeout	nginx	nginx/http/ngx_http_proxy_module.md
+test	ident	limit_req_zone으로 요청 속도를 제한하려면 어떻게 설정하지?	limit_req_zone	nginx	nginx/http/ngx_http_limit_req_module.md
+test	ident	autovacuum_naptime을 줄이면 무엇이 달라지나요?	autovacuum_naptime	postgresql18	postgresql18/runtime-config-vacuum.md
+test	ident	SELECT에서 SKIP LOCKED를 쓰면 잠긴 행은 어떻게 처리되나요?	SELECT SKIP LOCKED	postgresql18	postgresql18/sql-select.md
+test	ident	effective_cache_size가 실제 메모리를 할당하는지 궁금합니다	effective_cache_size	postgresql18	postgresql18/runtime-config-query.md
+test	ident	RemoteIpValve를 쓰면 X-Forwarded-For 헤더를 어떻게 읽나요?	RemoteIpValve X-Forwarded-For	tomcat9	tomcat9/config/valve.md
+test	ident	jdbc-pool에서 removeAbandoned는 어떤 역할을 하나요?	removeAbandoned	tomcat9	tomcat9/jdbc-pool.md
+test	ident	connectionTimeout의 단위와 기본값은 무엇인가요?	connectionTimeout	tomcat9	tomcat9/config/http.md
+test	ident	--max-old-space-size 옵션으로 힙 크기를 늘리는 방법	--max-old-space-size	node26	node26/cli.md
+test	ident	AsyncLocalStorage의 enterWith와 run은 무엇이 다른가요?	AsyncLocalStorage enterWith run	node26	node26/async_context.md
+test	ident	HashMap은 스레드에 안전한가요?	HashMap synchronized	java8	java8/api/java/util/HashMap.md
+test	ident	CompletableFuture.thenCombine은 두 작업이 모두 끝나야 실행되나요?	CompletableFuture thenCombine	java8	java8/api/java/util/concurrent/CompletableFuture.md
+test	ident	ThreadPoolExecutor의 CallerRunsPolicy는 작업을 버리나요?	ThreadPoolExecutor CallerRunsPolicy	java11	java11/api/java/util/concurrent/ThreadPoolExecutor.md|java11/api/java/util/concurrent/ThreadPoolExecutor.CallerRunsPolicy.md
+test	ident	jq에서 --raw-output을 주면 따옴표가 없어지나요?	raw-output	jq	jq/manual.md
+test	ident	asyncio의 TaskGroup에서 한 작업이 실패하면 나머지는 취소되나요?	asyncio TaskGroup cancelled	python3.14	python3.14/library/asyncio-task.txt|python3.14/ko/library/asyncio-task.txt
+test	error	SQLSTATE 57014가 발생하는 이유를 설명해줘	57014	postgresql18	postgresql18/errcodes-appendix.md
+test	error	ERR_REQUIRE_ESM 에러는 왜 나는 거야?	ERR_REQUIRE_ESM	node26	node26/errors.md
+test	error	ConcurrentModificationException이 단일 스레드에서도 발생할 수 있나요?	ConcurrentModificationException	java8	java8/api/java/util/ConcurrentModificationException.md
+test	phrase	"could not serialize access" 오류가 나면 재시도해야 하나요?	"could not serialize access"	postgresql18	postgresql18/transaction-iso.md|postgresql18/mvcc-serialization-failure-handling.md
+test	phrase	"FOR UPDATE"와 "SKIP LOCKED"를 함께 쓰는 예제가 있나요?	"FOR UPDATE" "SKIP LOCKED"	postgresql18	postgresql18/sql-select.md
+test	korean	리스트 컴프리헨션은 어떻게 작성하나요?	리스트 컴프리헨션	python3.14	python3.14/ko/tutorial/datastructures.txt
+test	korean	스냅샷을 끄는 방법이 궁금해요	스냅샷	opencode	opencode/ko/snapshots.mdx
+test	korean	권한을 설정하는 방법을 알려줘	권한 설정	opencode	opencode/ko/permissions.mdx
+test	korean	defer는 함수에서 언제 실행되나요?	defer 함수	go	go/effective-go/functions.md
+test	plain	rootless 컨테이너에서 subuid 범위가 부족하면 어떻게 하나요?	rootless subuid	podman	podman/rootless.md|podman/troubleshooting.md
+test	plain	logical replication에서 row filter를 지정하는 방법은?	logical replication row filter	postgresql18	postgresql18/logical-replication-row-filter.md
+test	plain	upstream에서 keepalive 연결 수를 정하려면?	upstream keepalive	nginx	nginx/http/ngx_http_upstream_module.md
+test	plain	WebSocket을 proxy 할 때 Upgrade 헤더가 필요한가요?	WebSocket proxy Upgrade	nginx	nginx/http/websocket.md

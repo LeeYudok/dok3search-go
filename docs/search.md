@@ -20,6 +20,48 @@ curl -sS "$api/search" --json '{
 
 응답에 문자열 `next_cursor`가 있으면 같은 검색 요청의 `cursor`에 넣어 다음 페이지를 읽을 수도 있다. 검색 조건이 달라지면 커서를 새로 받는다. 섹션 조회에 쓰는 숫자 커서와 구분한다.
 
+## 질문에 적은 제품과 버전으로 범위 좁히기
+
+`JDK 8 Optional`처럼 제품과 버전을 함께 적으면 버전이 붙은 폴더 태그(`java8`)를 찾아 그 안에서만 검색한다. 검색어에서는 제품과 버전을 뺀다. 이렇게 좁혔으면 응답의 `auto_scope`에 `status: "applied"`와 고른 `tag`, 실제 검색어 `query`가 나온다. `auto_scope: false`를 보내면 질문을 그대로 검색한다.
+
+직접 지정한 `tags`, `source_id`, `path:`가 있으면 그 조건만 쓴다. 다음 경우에는 임의로 고르지 않고 전체에서 찾는다. `auto_scope: true`를 보내면 이유와 후보 태그(`candidates`)를 함께 받는다.
+
+| `status` | 예 |
+|---|---|
+| `version_missing` | `Java Optional` |
+| `version_not_registered` | 태그에 17이 없는데 `JDK 17 Optional` |
+| `ambiguous` | `JDK 8과 11 Optional`, `JDK 8 이상 Optional` |
+| `not_mentioned` | `Optional` |
+| `explicit_filter` | 태그나 경로를 직접 지정한 요청 |
+
+물어본 버전에 없는 API는 결과가 없거나 적을 수 있다. 다른 버전도 보려면 `auto_scope: false`로 다시 찾는다. 측정 결과는 [평가 기록](../eval/scope/README.md)에 있다.
+
+## 한국어 문장으로 묻기
+
+`query_rewrite: true`를 보내면 질문을 먼저 그대로 검색한다. 결과가 3건보다 적으면 조사와 질문 표현을 빼고 다시 찾는다. 그래도 없으면 한국어 낱말, 일반 영어 낱말 순서로 줄인다. 식별자, 옵션, 오류 코드, `path:` 같은 연산자, 큰따옴표로 묶은 구문은 빼지 않는다.
+
+<!-- check: rewrite -->
+```sh
+curl -sS "$api/search" --json '{"query":"quartzengine은 언제 재시작하나요?","query_rewrite":true}'
+```
+
+검색어를 바꿨으면 응답의 `query_rewrite`에 실제 검색어 `query`와 추가 검색 횟수 `searches`가 나온다. 키워드 검색에서만 동작하며 기본은 꺼져 있다. 원 질문으로 찾던 문서를 놓치는 경우가 있어서다. [평가 기록](../eval/rewrite/README.md)에서 사례를 볼 수 있다.
+
+## 임베딩 모델로 찾기
+
+`search_mode: semantic`은 뜻이 가까운 문서를 찾고 `hybrid`는 키워드 결과와 합친다. 기본은 내장 해시 임베딩이며 품질이 낮아 키워드 검색보다 나은 점이 거의 없다. [설정](configuration.md)에 로컬 임베딩 서버를 지정하면 그 모델을 쓴다. [평가 기록](../eval/embedding/README.md)에서 두 방식의 차이를 볼 수 있다.
+
+서버는 색인한 모든 문서의 제목, 요약, 본문 앞 1,200자를 임베딩 서버로 보낸다. 비공개 문서도 포함하므로 믿을 수 있는 사내 서버만 지정한다. 벡터는 뒤에서 채우며, 다음부터는 바뀐 문서만 보낸다. 데이터 폴더의 `vectors/`에 모델과 차원마다 파일을 따로 둔다. 쓰지 않는 파일은 서버를 멈추고 지워도 된다. 표준 입출력 모드에서는 해시 임베딩만 쓴다.
+
+응답의 `embedding.used`가 `model`이면 모델을 썼다. 쓸 수 없으면 `semantic`은 해시 임베딩(`hash`), `hybrid`는 키워드(`keyword`)만 쓰고 `reason`에 이유를 적는다.
+
+| `reason` | 의미 |
+|---|---|
+| `indexing` | 벡터가 없는 문서가 10%를 넘는다 |
+| `timeout`, `unavailable` | 5초 안에 답이 없거나 서버 오류다 |
+| `paused` | 실패한 뒤 30초 동안 서버에 묻지 않는다 |
+| `rejected` | 서버가 질문을 거부했다 |
+
 ## 구문과 코드 검색
 
 큰따옴표로 묶은 문구는 구문 검색에 쓴다. 경로는 `path:`, 확장자는 `ext:`, 코드 심벌은 `sym:` 또는 `symbol:`로 제한한다. 예를 들어 Go 코드에서 서버 실행 함수를 찾으려면 `path:cmd ext:go sym:runServer`를 쓴다. 아래 요청은 실습 문서 한 건을 찾는다.

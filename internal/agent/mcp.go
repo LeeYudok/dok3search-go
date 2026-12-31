@@ -109,7 +109,7 @@ func (s *MCPServer) HandleMessageFor(principal domain.Principal, rawLine string)
 	case "tools/list":
 		return jsonRPCOk(rawID, struct {
 			Tools []ToolDefinition `json:"tools"`
-		}{Tools: ToolDefinitions()}), true
+		}{Tools: s.tools()}), true
 	case "tools/call":
 		return s.handleToolsCall(principal, rawID, params), true
 	default:
@@ -273,7 +273,7 @@ func (s *MCPServer) handleDiscover(id, params json.RawMessage) JSONRPCResponse {
 		Capabilities:      caps{Tools: toolsCap{ListChanged: false}},
 		Transport:         transportInfo{Kind: "stdio", Stateless: true},
 		ServerInfo:        serverInfo{Name: s.serverName, Version: s.serverVersion},
-		Tools:             ToolDefinitions(),
+		Tools:             s.tools(),
 	})
 }
 
@@ -309,6 +309,9 @@ func mcpToolError(id json.RawMessage, err error) JSONRPCResponse {
 }
 
 type commonSearchArgs struct {
+	Live bool            `json:"live"`
+	Call json.RawMessage `json:"call"`
+
 	Query           string   `json:"query"`
 	Endpoint        string   `json:"endpoint"`
 	ErrorCode       string   `json:"error_code"`
@@ -323,6 +326,9 @@ type commonSearchArgs struct {
 	Limit           int      `json:"limit"`
 	IncludeSnippets *bool    `json:"include_snippets"`
 	RequestedScope  *string  `json:"requested_scope"`
+	AutoScope       *bool    `json:"auto_scope"`
+	QueryRewrite    *bool    `json:"query_rewrite"`
+	MaxTokens       *int     `json:"max_tokens"`
 }
 
 func (s *MCPServer) handleToolsCall(principal domain.Principal, id, params json.RawMessage) JSONRPCResponse {
@@ -339,6 +345,11 @@ func (s *MCPServer) handleToolsCall(principal domain.Principal, id, params json.
 	}
 
 	switch p.Name {
+	case "kb_get_config":
+		if parsers := configuredParsers(); parsers.configured() {
+			return s.callConfig(principal, id, args, parsers)
+		}
+		return jsonRPCErr(id, JSONRPCInvalidParams, "unknown tool: "+p.Name, nil)
 	case "kb_search":
 		return s.callSearch(principal, id, args, "")
 	case "kb_search_api":
@@ -393,6 +404,7 @@ func (s *MCPServer) callSearch(principal domain.Principal, id, rawArgs json.RawM
 	}
 
 	req := domain.SearchRequest{
+		Live:  preset == "" && a.Live,
 		Query: strings.Join(parts, " "),
 		Filters: domain.SearchFilters{
 			Category: a.Category,
@@ -403,6 +415,8 @@ func (s *MCPServer) callSearch(principal domain.Principal, id, rawArgs json.RawM
 		Page:            a.Page,
 		Limit:           a.Limit,
 		IncludeSnippets: a.IncludeSnippets,
+		AutoScope:       a.AutoScope,
+		QueryRewrite:    a.QueryRewrite,
 	}
 	if a.RequestedScope != nil && strings.TrimSpace(*a.RequestedScope) != "" {
 		sc, err := domain.ParseAclScope(*a.RequestedScope)
@@ -410,6 +424,21 @@ func (s *MCPServer) callSearch(principal domain.Principal, id, rawArgs json.RawM
 			return jsonRPCErr(id, JSONRPCInvalidParams, err.Error(), nil)
 		}
 		req.RequestedScope = &sc
+	}
+	if a.MaxTokens != nil {
+		pack, err := s.search.SearchEvidence(principal, req, *a.MaxTokens)
+		if err != nil {
+			return mcpToolError(id, err)
+		}
+		return mcpToolSuccess(id, pack)
+	}
+	if preset == "code" && a.Call != nil {
+		dec := json.NewDecoder(bytes.NewReader(rawArgs))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&a); err != nil {
+			return jsonRPCErr(id, JSONRPCInvalidParams, "unknown call search argument", nil)
+		}
+		return s.callSites(principal, id, req, a)
 	}
 	resp, err := s.search.Search(principal, req)
 	if err != nil {
