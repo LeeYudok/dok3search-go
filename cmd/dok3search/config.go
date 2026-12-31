@@ -32,6 +32,7 @@ type ServerConfig struct {
 	SynonymsPath         string
 	ASTGrepPath          string
 	Embedding            embedding.Config
+	Log                  LogConfig
 	ClassifierEndpoint   string
 	ClassifierModel      string
 	OCR                  OCRConfig
@@ -154,6 +155,12 @@ func LoadConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
 		return ServerConfig{}, err
 	}
 	if cfg.Embedding, err = loadEmbeddingConfig(getenv); err != nil {
+		return ServerConfig{}, err
+	}
+	if cfg.Log, err = loadLogConfig(getenv); err != nil {
+		return ServerConfig{}, err
+	}
+	if err = checkLogLocation(cfg.Log.File, cfg.SourceDir); err != nil {
 		return ServerConfig{}, err
 	}
 	if cfg.EnableAdmin, err = parseStrictBool(getenv("DOK3_ENABLE_ADMIN"), false); err != nil {

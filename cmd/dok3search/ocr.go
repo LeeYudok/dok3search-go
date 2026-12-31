@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -33,6 +32,6 @@ func buildParserRegistry(cfg ServerConfig) (*parser.Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(os.Stderr, "dok3search: OCR enabled (model %s at %s)\n", client.Model(), client.Endpoint())
+	logTo(os.Stderr, "INFO", "dok3search: OCR enabled (model %s at %s)", client.Model(), client.Endpoint())
 	return parser.NewRegistryWithOCR(client, cfg.OCR.MaxPages), nil
 }
