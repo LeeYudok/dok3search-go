@@ -63,9 +63,18 @@ func configPayload(t *testing.T, r JSONRPCResponse) configResult {
 	return result
 }
 
+// allowSlowParsers keeps a slow first start of jq or yq on a busy machine from
+// failing tests that check values. The limit itself is tested with runParser.
+func allowSlowParsers(t *testing.T) {
+	old := configTimeout
+	configTimeout = 30 * time.Second
+	t.Cleanup(func() { configTimeout = old })
+}
+
 const portSegments = `["app","nodes",0,"port"]`
 
 func TestConfigFixtures(t *testing.T) {
+	allowSlowParsers(t)
 	f := fixtures(t)
 	s := NewMCPServer(configService(f), domain.AnonymousPublic())
 	for _, row := range f {
@@ -183,6 +192,7 @@ func TestConfigLiteralAndMask(t *testing.T) {
 }
 
 func TestConfigYAMLBoundaries(t *testing.T) {
+	allowSlowParsers(t)
 	file, err := exec.LookPath("yq")
 	if err != nil {
 		t.Skip("yq unavailable")
