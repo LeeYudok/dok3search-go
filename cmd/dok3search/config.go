@@ -6,13 +6,17 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
 	"github.com/LeeYudok/dok3search-go/internal/auth"
+	"github.com/LeeYudok/dok3search-go/internal/embedding"
 )
 
 // ServerConfig holds runtime configuration loaded from DOK3_* environment variables.
 type ServerConfig struct {
+	LiveFD               string
+	LiveRG               string
 	Bind                 string
 	Port                 int
 	SourceDir            string
@@ -26,6 +30,8 @@ type ServerConfig struct {
 	DictPath             string
 	UserDictPath         string
 	SynonymsPath         string
+	ASTGrepPath          string
+	Embedding            embedding.Config
 	ClassifierEndpoint   string
 	ClassifierModel      string
 	OCR                  OCRConfig
@@ -44,6 +50,34 @@ type OCRConfig struct {
 	TimeoutSecs int
 	Concurrency int
 	MaxPages    int
+}
+
+func loadEmbeddingConfig(getenv func(string) string) (embedding.Config, error) {
+	c := embedding.Config{
+		Endpoint: strings.TrimSpace(getenv("DOK3_EMBEDDING_ENDPOINT")),
+		Model:    strings.TrimSpace(getenv("DOK3_EMBEDDING_MODEL")),
+		APIKey:   strings.TrimSpace(getenv("DOK3_EMBEDDING_API_KEY")),
+	}
+	secs := 0
+	for _, f := range []struct {
+		name string
+		dst  *int
+	}{{"DOK3_EMBEDDING_DIMENSIONS", &c.Dimensions}, {"DOK3_EMBEDDING_TIMEOUT_SECS", &secs}} {
+		raw := strings.TrimSpace(getenv(f.name))
+		if raw == "" {
+			continue
+		}
+		v, err := strconv.Atoi(raw)
+		if err != nil || v <= 0 {
+			return embedding.Config{}, fmt.Errorf("invalid %s %q (want a positive integer)", f.name, raw)
+		}
+		*f.dst = v
+	}
+	c.Timeout = time.Duration(secs) * time.Second
+	if c.Endpoint == "" && c != (embedding.Config{}) {
+		return embedding.Config{}, fmt.Errorf("DOK3_EMBEDDING_* settings require DOK3_EMBEDDING_ENDPOINT")
+	}
+	return c, nil
 }
 
 func loadOCRConfig(getenv func(string) string) (OCRConfig, error) {
@@ -80,6 +114,8 @@ func loadOCRConfig(getenv func(string) string) (OCRConfig, error) {
 // LoadConfigFromEnv loads and validates ServerConfig from environment variables.
 func LoadConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
 	cfg := ServerConfig{
+		LiveFD:             strings.TrimSpace(getenv("DOK3_LIVE_FD")),
+		LiveRG:             strings.TrimSpace(getenv("DOK3_LIVE_RG")),
 		Bind:               strings.TrimSpace(getenv("DOK3_BIND")),
 		Port:               8080,
 		SourceDir:          strings.TrimSpace(getenv("DOK3_SOURCE_DIR")),
@@ -89,6 +125,7 @@ func LoadConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
 		DictPath:           strings.TrimSpace(getenv("DOK3_DICT_PATH")),
 		UserDictPath:       strings.TrimSpace(getenv("DOK3_USER_DICT_PATH")),
 		SynonymsPath:       strings.TrimSpace(getenv("DOK3_SYNONYMS_PATH")),
+		ASTGrepPath:        strings.TrimSpace(getenv("DOK3_AST_GREP_PATH")),
 		ClassifierEndpoint: strings.TrimSpace(getenv("DOK3_CLASSIFIER_ENDPOINT")),
 		ClassifierModel:    strings.TrimSpace(getenv("DOK3_CLASSIFIER_MODEL")),
 		FastStartup:        true,
@@ -114,6 +151,9 @@ func LoadConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
 
 	var err error
 	if cfg.OCR, err = loadOCRConfig(getenv); err != nil {
+		return ServerConfig{}, err
+	}
+	if cfg.Embedding, err = loadEmbeddingConfig(getenv); err != nil {
 		return ServerConfig{}, err
 	}
 	if cfg.EnableAdmin, err = parseStrictBool(getenv("DOK3_ENABLE_ADMIN"), false); err != nil {

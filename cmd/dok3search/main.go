@@ -16,6 +16,7 @@ import (
 	"github.com/LeeYudok/dok3search-go/internal/api"
 	"github.com/LeeYudok/dok3search-go/internal/classifier"
 	"github.com/LeeYudok/dok3search-go/internal/domain"
+	"github.com/LeeYudok/dok3search-go/internal/embedding"
 	"github.com/LeeYudok/dok3search-go/internal/index"
 	"github.com/LeeYudok/dok3search-go/internal/indexmgr"
 	"github.com/LeeYudok/dok3search-go/internal/search"
@@ -118,8 +119,10 @@ func runStdioAgent(cliMode string, cfg ServerConfig) error {
 		defer mgr.Close()
 		idx = mgr.Index()
 		svc := search.NewService(idx, st)
+		svc.ASTGrepPath = cfg.ASTGrepPath
+		rt := newAdminRuntime(svc, mgr, reg, cfg.DataDir, cfg.SourceDir, 0, nil)
+		rt.configureLive(cfg)
 		if cfg.SourceDir != "" && !recovered {
-			rt := newAdminRuntime(svc, mgr, reg, cfg.DataDir, cfg.SourceDir, 0, nil)
 			if _, err := rt.SyncAll("startup", domain.IndexJobFull); err != nil {
 				return err
 			}
@@ -130,8 +133,10 @@ func runStdioAgent(cliMode string, cfg ServerConfig) error {
 	st = storage.NewInMemoryStore(nil)
 	idx = index.NewInMemory("gen-memory-000001", eng)
 	svc := search.NewService(idx, st)
+	svc.ASTGrepPath = cfg.ASTGrepPath
 	if cfg.SourceDir != "" {
 		rt := newAdminRuntime(svc, nil, reg, "", cfg.SourceDir, 0, nil)
+		rt.configureLive(cfg)
 		if _, err := rt.SyncAll("startup", domain.IndexJobFull); err != nil {
 			return err
 		}
@@ -237,7 +242,16 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 	}
 
 	svc := search.NewService(idx, st)
+	svc.ASTGrepPath = cfg.ASTGrepPath
 	adminRT := newAdminRuntime(svc, mgr, reg, cfg.DataDir, cfg.SourceDir, cfg.RefreshIntervalSecs, llm)
+	adminRT.configureLive(cfg)
+	if cfg.Embedding.Endpoint != "" {
+		vectors, err := embedding.Start(idx, cfg.DataDir, cfg.Embedding, func(msg string) { fmt.Fprintln(os.Stderr, msg) })
+		if err != nil {
+			return err
+		}
+		defer vectors.Close()
+	}
 
 	bgSyncDone := make(chan struct{})
 	if cfg.SourceDir != "" {

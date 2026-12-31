@@ -106,7 +106,7 @@ func TestFields(t *testing.T) {
 	b.WriteString("`searchAPIPayload`와 `searchAPIResponse`는 각각 `SearchRequest`와 `SearchResponse`의 필드를 같은 깊이에 포함한다. 문서 조회는 `DocumentDetail`, 문서 저장은 `Document`를 반환한다. [갱신 방법](development.md)을 따른다.\n")
 	for _, source := range []struct{ title, path string }{
 		{"HTTP 요청과 응답", "api/router.go"}, {"검색과 파일", "domain/search.go"}, {"문서와 인용", "domain/document.go"}, {"관리", "domain/admin.go"},
-		{"JSON-RPC와 도구", "agent/protocol.go"}, {"MCP", "agent/mcp.go"}, {"ACP", "agent/acp.go"}, {"A2A", "agent/a2a.go"},
+		{"JSON-RPC와 도구", "agent/protocol.go"}, {"MCP", "agent/mcp.go"}, {"MCP 설정 조회", "agent/config.go"}, {"ACP", "agent/acp.go"}, {"A2A", "agent/a2a.go"},
 	} {
 		path := "internal/" + source.path
 		file, err := parser.ParseFile(token.NewFileSet(), path, read(t, path), 0)

@@ -117,13 +117,21 @@ type ListCategoriesResult struct {
 	Snapshot       domain.SearchSnapshotMeta   `json:"snapshot"`
 }
 
-// ToolDefinitions returns all 7 SSOT MCP tool definitions matching dok3search.
+// ToolDefinitions returns the base tools and any configured parser tool.
 func ToolDefinitions() []ToolDefinition {
-	return []ToolDefinition{
+	return toolDefinitions(false)
+}
+
+func toolDefinitions(calls bool) []ToolDefinition {
+	callProperty := ""
+	if calls {
+		callProperty = `"call":{"type":"string","description":"Filter the candidate page for Java or Go receiver.method calls","pattern":"^[A-Za-z_][A-Za-z_0-9]{0,127}\\.[A-Za-z_][A-Za-z_0-9]{0,127}$"},`
+	}
+	tools := []ToolDefinition{
 		{
 			Name:        "kb_search",
 			Description: "Air-gapped web_search replacement. Search authorized docs and source code with filters and inline operators (path:<dir>, ext:<ext>, sym:<name>).",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string"},"category":{"type":"string"},"language":{"type":"string"},"source_id":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"page":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100},"include_snippets":{"type":"boolean"},"requested_scope":{"type":"string"}},"required":[],"additionalProperties":false}`),
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string"},"category":{"type":"string"},"language":{"type":"string"},"source_id":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"page":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100},"include_snippets":{"type":"boolean"},"auto_scope":{"type":"boolean","description":"Limit the search to the product version named in query, e.g. JDK 8 -> tag java8. Default true. Ignored when tags, source_id or path is set."},"query_rewrite":{"type":"boolean","description":"When a Korean question finds too little, retry with extracted terms. Identifiers, codes and quoted phrases are kept. Default false."},"max_tokens":{"type":"integer","minimum":200,"maximum":32000,"description":"Return section text packed into about this many tokens instead of the hit list; 2000 is recommended. Continue a cut section with kb_get_section and next_cursor."},"requested_scope":{"type":"string"}},"required":[],"additionalProperties":false}`),
 		},
 		{
 			Name:        "kb_get_document",
@@ -138,17 +146,17 @@ func ToolDefinitions() []ToolDefinition {
 		{
 			Name:        "kb_search_api",
 			Description: "Search REST/API contracts, endpoints, and schema specifications.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"endpoint":{"type":"string"},"category":{"type":"string"},"language":{"type":"string"},"source_id":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"page":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100},"include_snippets":{"type":"boolean"},"requested_scope":{"type":"string"}},"required":[],"additionalProperties":false}`),
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"endpoint":{"type":"string"},"category":{"type":"string"},"language":{"type":"string"},"source_id":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"page":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100},"include_snippets":{"type":"boolean"},"auto_scope":{"type":"boolean","description":"Limit the search to the product version named in query, e.g. JDK 8 -> tag java8. Default true. Ignored when tags, source_id or path is set."},"query_rewrite":{"type":"boolean","description":"When a Korean question finds too little, retry with extracted terms. Identifiers, codes and quoted phrases are kept. Default false."},"max_tokens":{"type":"integer","minimum":200,"maximum":32000,"description":"Return section text packed into about this many tokens instead of the hit list; 2000 is recommended. Continue a cut section with kb_get_section and next_cursor."},"requested_scope":{"type":"string"}},"required":[],"additionalProperties":false}`),
 		},
 		{
 			Name:        "kb_search_error",
 			Description: "Search error codes, diagnostics, recovery guides, and troubleshooting runbooks.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"error_code":{"type":"string"},"query":{"type":"string"},"category":{"type":"string"},"language":{"type":"string"},"source_id":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"page":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100},"include_snippets":{"type":"boolean"},"requested_scope":{"type":"string"}},"required":[],"additionalProperties":false}`),
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"error_code":{"type":"string"},"query":{"type":"string"},"category":{"type":"string"},"language":{"type":"string"},"source_id":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"page":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100},"include_snippets":{"type":"boolean"},"auto_scope":{"type":"boolean","description":"Limit the search to the product version named in query, e.g. JDK 8 -> tag java8. Default true. Ignored when tags, source_id or path is set."},"query_rewrite":{"type":"boolean","description":"When a Korean question finds too little, retry with extracted terms. Identifiers, codes and quoted phrases are kept. Default false."},"max_tokens":{"type":"integer","minimum":200,"maximum":32000,"description":"Return section text packed into about this many tokens instead of the hit list; 2000 is recommended. Continue a cut section with kb_get_section and next_cursor."},"requested_scope":{"type":"string"}},"required":[],"additionalProperties":false}`),
 		},
 		{
 			Name:        "kb_search_code",
 			Description: "Search source code symbols, definitions, file paths, and programming examples.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"symbol":{"type":"string"},"query":{"type":"string"},"path":{"type":"string"},"ext":{"type":"string"},"category":{"type":"string"},"language":{"type":"string"},"source_id":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"page":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100},"include_snippets":{"type":"boolean"},"requested_scope":{"type":"string"}},"required":[],"additionalProperties":false}`),
+			InputSchema: json.RawMessage(`{"type":"object","properties":{` + callProperty + `"symbol":{"type":"string"},"query":{"type":"string"},"path":{"type":"string"},"ext":{"type":"string"},"category":{"type":"string"},"language":{"type":"string"},"source_id":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"page":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100},"include_snippets":{"type":"boolean"},"auto_scope":{"type":"boolean","description":"Limit the search to the product version named in query, e.g. JDK 8 -> tag java8. Default true. Ignored when tags, source_id or path is set."},"query_rewrite":{"type":"boolean","description":"When a Korean question finds too little, retry with extracted terms. Identifiers, codes and quoted phrases are kept. Default false."},"max_tokens":{"type":"integer","minimum":200,"maximum":32000,"description":"Return section text packed into about this many tokens instead of the hit list; 2000 is recommended. Continue a cut section with kb_get_section and next_cursor."},"requested_scope":{"type":"string"}},"required":[],"additionalProperties":false}`),
 		},
 		{
 			Name:        "kb_list_categories",
@@ -156,4 +164,8 @@ func ToolDefinitions() []ToolDefinition {
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"language":{"type":"string"},"source_id":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"requested_scope":{"type":"string"}},"required":[],"additionalProperties":false}`),
 		},
 	}
+	if configuredParsers().available() {
+		tools = append(tools, configTool)
+	}
+	return tools
 }
