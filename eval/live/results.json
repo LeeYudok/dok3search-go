@@ -1,0 +1,2162 @@
+[
+  {
+    "Run": 0,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 1055,
+    "ElapsedUS": 1096,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 0,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 38970,
+    "ElapsedUS": 40073,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 0,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 29566,
+    "ElapsedUS": 69650,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 0,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 406,
+    "ElapsedUS": 117782,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 0,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 37395,
+    "ElapsedUS": 155184,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 0,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 6235,
+    "ElapsedUS": 161433,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 1,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 47917,
+    "ElapsedUS": 47924,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 1,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 40600,
+    "ElapsedUS": 88539,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 1,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 1226,
+    "ElapsedUS": 89778,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 1,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 46889,
+    "ElapsedUS": 189462,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 1,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 9000,
+    "ElapsedUS": 198479,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 1,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 262,
+    "ElapsedUS": 198750,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 2,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 41360,
+    "ElapsedUS": 41380,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 2,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 441,
+    "ElapsedUS": 41840,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 2,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 45452,
+    "ElapsedUS": 87298,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 2,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 10629,
+    "ElapsedUS": 147034,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 2,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 399,
+    "ElapsedUS": 147446,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 2,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 47634,
+    "ElapsedUS": 195086,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 3,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 459,
+    "ElapsedUS": 467,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 3,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 39772,
+    "ElapsedUS": 40246,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 3,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 32761,
+    "ElapsedUS": 73019,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 3,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 404,
+    "ElapsedUS": 119922,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 3,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 35122,
+    "ElapsedUS": 155051,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 3,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 6694,
+    "ElapsedUS": 161758,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 4,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 34441,
+    "ElapsedUS": 34449,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 4,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 29215,
+    "ElapsedUS": 63678,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 4,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 764,
+    "ElapsedUS": 64452,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 4,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 33756,
+    "ElapsedUS": 155619,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 4,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 7344,
+    "ElapsedUS": 162977,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 4,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 271,
+    "ElapsedUS": 163269,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 5,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 33955,
+    "ElapsedUS": 33962,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 5,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 560,
+    "ElapsedUS": 34539,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 5,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 42390,
+    "ElapsedUS": 76938,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 5,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 9806,
+    "ElapsedUS": 140829,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 5,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 403,
+    "ElapsedUS": 141245,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 5,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 41041,
+    "ElapsedUS": 182295,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 6,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 643,
+    "ElapsedUS": 658,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 6,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 43180,
+    "ElapsedUS": 43844,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 6,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 38765,
+    "ElapsedUS": 82622,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 6,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 664,
+    "ElapsedUS": 122976,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 6,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 49265,
+    "ElapsedUS": 172249,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 6,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 9193,
+    "ElapsedUS": 181457,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 7,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 42546,
+    "ElapsedUS": 42559,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 7,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 34639,
+    "ElapsedUS": 77214,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 7,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 945,
+    "ElapsedUS": 78172,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 7,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 42853,
+    "ElapsedUS": 174614,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 7,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 8313,
+    "ElapsedUS": 182937,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 7,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 444,
+    "ElapsedUS": 183391,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 8,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 32020,
+    "ElapsedUS": 32030,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 8,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 321,
+    "ElapsedUS": 32365,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 8,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 37263,
+    "ElapsedUS": 69634,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 8,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 8826,
+    "ElapsedUS": 130090,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 8,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 200,
+    "ElapsedUS": 130300,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 8,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 36733,
+    "ElapsedUS": 167038,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 9,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 622,
+    "ElapsedUS": 635,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 9,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 38741,
+    "ElapsedUS": 39382,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 9,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 31159,
+    "ElapsedUS": 70557,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 9,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 544,
+    "ElapsedUS": 124440,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 9,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 36766,
+    "ElapsedUS": 161212,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 9,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 8245,
+    "ElapsedUS": 169472,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 10,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 41565,
+    "ElapsedUS": 41581,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 10,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 36328,
+    "ElapsedUS": 77927,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 10,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 460,
+    "ElapsedUS": 78411,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 10,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 39838,
+    "ElapsedUS": 170836,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 10,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 8631,
+    "ElapsedUS": 179488,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 10,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 317,
+    "ElapsedUS": 179831,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 11,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 31660,
+    "ElapsedUS": 31668,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 11,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 399,
+    "ElapsedUS": 32092,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 11,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 38178,
+    "ElapsedUS": 70277,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 11,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 8969,
+    "ElapsedUS": 132970,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 11,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 241,
+    "ElapsedUS": 133223,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 11,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 37542,
+    "ElapsedUS": 170771,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 12,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 671,
+    "ElapsedUS": 678,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 12,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 37196,
+    "ElapsedUS": 37881,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 12,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 32306,
+    "ElapsedUS": 70211,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 12,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 505,
+    "ElapsedUS": 122688,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 12,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 34080,
+    "ElapsedUS": 156773,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 12,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 8950,
+    "ElapsedUS": 165739,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 13,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 34995,
+    "ElapsedUS": 35001,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 13,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 26027,
+    "ElapsedUS": 61038,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 13,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 263,
+    "ElapsedUS": 61311,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 13,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 30893,
+    "ElapsedUS": 141131,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 13,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 6497,
+    "ElapsedUS": 147640,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 13,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 200,
+    "ElapsedUS": 147851,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 14,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 26466,
+    "ElapsedUS": 26470,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 14,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 226,
+    "ElapsedUS": 26706,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 14,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 29372,
+    "ElapsedUS": 56084,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 14,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 6667,
+    "ElapsedUS": 109780,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 14,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 288,
+    "ElapsedUS": 110076,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 14,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 29632,
+    "ElapsedUS": 139716,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 15,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 484,
+    "ElapsedUS": 490,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 15,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 30256,
+    "ElapsedUS": 30751,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 15,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 23379,
+    "ElapsedUS": 54143,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 15,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 347,
+    "ElapsedUS": 108396,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 15,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 35210,
+    "ElapsedUS": 143610,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 15,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 8614,
+    "ElapsedUS": 152237,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 16,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 37821,
+    "ElapsedUS": 37827,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 16,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 32059,
+    "ElapsedUS": 69895,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 16,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 375,
+    "ElapsedUS": 70282,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 16,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 40159,
+    "ElapsedUS": 160168,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 16,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 8244,
+    "ElapsedUS": 168425,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 16,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 441,
+    "ElapsedUS": 168877,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 17,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 32152,
+    "ElapsedUS": 32161,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 17,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 426,
+    "ElapsedUS": 32599,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 17,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 37955,
+    "ElapsedUS": 70557,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 17,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 9253,
+    "ElapsedUS": 130213,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 17,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 383,
+    "ElapsedUS": 130607,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 17,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 36859,
+    "ElapsedUS": 167473,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 18,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 685,
+    "ElapsedUS": 695,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 18,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 39078,
+    "ElapsedUS": 39779,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 18,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 32113,
+    "ElapsedUS": 71911,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 18,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 670,
+    "ElapsedUS": 123735,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  },
+  {
+    "Run": 18,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 38332,
+    "ElapsedUS": 162073,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 18,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 8307,
+    "ElapsedUS": 170401,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 19,
+    "Mode": "direct",
+    "Phase": "immediate",
+    "LatencyUS": 37678,
+    "ElapsedUS": 37685,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 19,
+    "Mode": "combined",
+    "Phase": "immediate",
+    "LatencyUS": 32040,
+    "ElapsedUS": 69737,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/modified",
+      "to.txt/live/new",
+      "stable.txt/index/current"
+    ]
+  },
+  {
+    "Run": 19,
+    "Mode": "index",
+    "Phase": "immediate",
+    "LatencyUS": 278,
+    "ElapsedUS": 70030,
+    "Missing": 3,
+    "Duplicates": 0,
+    "Deleted": 2,
+    "Forbidden": 0,
+    "Unexpected": 3,
+    "Hits": [
+      "from.txt//",
+      "gone.txt//",
+      "stable.txt//",
+      "stale.txt//"
+    ]
+  },
+  {
+    "Run": 19,
+    "Mode": "direct",
+    "Phase": "after",
+    "LatencyUS": 38064,
+    "ElapsedUS": 159437,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/live/new",
+      "edit.txt/live/new",
+      "stable.txt/live/new",
+      "to.txt/live/new"
+    ]
+  },
+  {
+    "Run": 19,
+    "Mode": "combined",
+    "Phase": "after",
+    "LatencyUS": 8480,
+    "ElapsedUS": 167926,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt/index/current",
+      "edit.txt/index/current",
+      "stable.txt/index/current",
+      "to.txt/index/current"
+    ]
+  },
+  {
+    "Run": 19,
+    "Mode": "index",
+    "Phase": "after",
+    "LatencyUS": 269,
+    "ElapsedUS": 168221,
+    "Missing": 0,
+    "Duplicates": 0,
+    "Deleted": 0,
+    "Forbidden": 0,
+    "Unexpected": 0,
+    "Hits": [
+      "created.txt//",
+      "edit.txt//",
+      "stable.txt//",
+      "to.txt//"
+    ]
+  }
+]

@@ -1,0 +1,63 @@
+# split	kind	query	terms	tag	gold
+dev	common	JDK 8 ConcurrentHashMap computeIfAbsent	ConcurrentHashMap computeIfAbsent	java8	java8/api/java/util/concurrent/ConcurrentHashMap.md
+dev	common	Java 11 CompletableFuture thenCombine	CompletableFuture thenCombine	java11	java11/api/java/util/concurrent/CompletableFuture.md
+dev	common	JDK25에서 ReentrantLock tryLock	ReentrantLock tryLock	java25	java25/api/java/util/concurrent/locks/ReentrantLock.md
+dev	common	Collectors groupingBy (Java 8)	Collectors groupingBy	java8	java8/api/java/util/stream/Collectors.md
+dev	specific	JDK 11 Files readString	Files readString	java11	java11/api/java/nio/file/Files.md
+dev	specific	Java 25 Thread ofVirtual	Thread ofVirtual	java25	java25/api/java/lang/Thread.md
+dev	specific	JDK 1.8 JAXBContext newInstance	JAXBContext newInstance	java8	java8/api/javax/xml/bind/JAXBContext.md
+dev	absent	JDK 8 HttpClient sendAsync	HttpClient sendAsync	java8	-
+dev	absent	Java 11 StructuredTaskScope fork	StructuredTaskScope fork	java11	-
+dev	other	Tomcat 9 maxThreads executor	maxThreads executor	tomcat9	tomcat9/config/http.md
+dev	other	PostgreSQL 18 VACUUM FREEZE	VACUUM FREEZE	postgresql18	postgresql18/sql-vacuum.md
+dev	noscope	Java ConcurrentHashMap computeIfAbsent	Java ConcurrentHashMap computeIfAbsent	-	-
+dev	noscope	JDK 17 HexFormat	JDK 17 HexFormat	-	-
+dev	noscope	JDK 8과 11 Optional	JDK 8과 11 Optional	-	-
+dev	noscope	JDK 8 이상 Optional	JDK 8 이상 Optional	-	-
+dev	noscope	delta compression	delta compression	-	-
+dev	noscope	ConcurrentHashMap computeIfAbsent	ConcurrentHashMap computeIfAbsent	-	-
+test	common	JDK 8 LongAdder sumThenReset	LongAdder sumThenReset	java8	java8/api/java/util/concurrent/atomic/LongAdder.md
+test	common	JDK 11에서 Matcher appendReplacement	Matcher appendReplacement	java11	java11/api/java/util/regex/Matcher.md
+test	common	java25 Base64 getUrlEncoder	Base64 getUrlEncoder	java25	java25/api/java/util/Base64.md
+test	common	OpenJDK 8 ThreadPoolExecutor CallerRunsPolicy	ThreadPoolExecutor CallerRunsPolicy	java8	java8/api/java/util/concurrent/ThreadPoolExecutor.md
+test	common	ScheduledThreadPoolExecutor scheduleAtFixedRate JDK 11	ScheduledThreadPoolExecutor scheduleAtFixedRate	java11	java11/api/java/util/concurrent/ScheduledThreadPoolExecutor.md
+test	common	Java SE 25 Semaphore tryAcquire	Semaphore tryAcquire	java25	java25/api/java/util/concurrent/Semaphore.md
+test	common	jdk-8 BitSet nextClearBit	BitSet nextClearBit	java8	java8/api/java/util/BitSet.md
+test	common	Java 11의 StringJoiner setEmptyValue	StringJoiner setEmptyValue	java11	java11/api/java/util/StringJoiner.md
+test	common	JDK 25용 Locale forLanguageTag	Locale forLanguageTag	java25	java25/api/java/util/Locale.md
+test	common	Java 8 버전 LocalDate plusMonths	LocalDate plusMonths	java8	java8/api/java/time/LocalDate.md
+test	common	JDK11 ExecutorService invokeAny	ExecutorService invokeAny	java11	java11/api/java/util/concurrent/ExecutorService.md
+test	common	Java 25.0.5 ThreadLocal withInitial	ThreadLocal withInitial	java25	java25/api/java/lang/ThreadLocal.md
+test	specific	JDK 11 Optional ifPresentOrElse	Optional ifPresentOrElse	java11	java11/api/java/util/Optional.md
+test	specific	Java 11 InputStream transferTo	InputStream transferTo	java11	java11/api/java/io/InputStream.md
+test	specific	JDK 11 VarHandle compareAndSet	VarHandle compareAndSet	java11	java11/api/java/lang/invoke/VarHandle.md
+test	specific	Java 25 Files mismatch	Files mismatch	java25	java25/api/java/nio/file/Files.md
+test	specific	JDK 25 RandomGenerator nextInt	RandomGenerator nextInt	java25	java25/api/java/util/random/RandomGenerator.md
+test	specific	JDK 25에서 Collectors teeing	Collectors teeing	java25	java25/api/java/util/stream/Collectors.md
+test	specific	JDK 25 StructuredTaskScope fork	StructuredTaskScope fork	java25	java25/api/java/util/concurrent/StructuredTaskScope.md
+test	specific	JDK 11에서 LocalDate datesUntil	LocalDate datesUntil	java11	java11/api/java/time/LocalDate.md
+test	specific	Java 11 SubmissionPublisher offer	SubmissionPublisher offer	java11	java11/api/java/util/concurrent/SubmissionPublisher.md
+test	specific	JDK 8 PostConstruct injection	PostConstruct injection	java8	java8/api/javax/annotation/PostConstruct.md
+test	absent	JDK 8 ProcessHandle descendants	ProcessHandle descendants	java8	-
+test	absent	JDK 8에서 StackWalker getCallerClass	StackWalker getCallerClass	java8	-
+test	absent	Java 8 HexFormat formatHex	HexFormat formatHex	java8	-
+test	absent	Java 11 ScopedValue where	ScopedValue where	java11	-
+test	absent	JDK 11 Gatherers windowFixed	Gatherers windowFixed	java11	-
+test	absent	JDK 25 JAXBContext createUnmarshaller	JAXBContext createUnmarshaller	java25	-
+test	other	Python 3.14 TaskGroup create_task	TaskGroup create_task	python3.14	python3.14/library/asyncio-task.txt
+test	other	Node.js 26 AsyncLocalStorage enterWith	AsyncLocalStorage enterWith	node26	node26/async_context.md
+test	other	postgres 18 MERGE WHEN NOT MATCHED BY SOURCE	MERGE WHEN NOT MATCHED BY SOURCE	postgresql18	postgresql18/sql-merge.md
+test	other	PostgreSQL 18.7 row filter publication	row filter publication	postgresql18	postgresql18/logical-replication-row-filter.md
+test	other	Tomcat 9.0 RewriteValve RewriteCond	RewriteValve RewriteCond	tomcat9	tomcat9/rewrite.md
+test	noscope	JDK Matcher appendReplacement	JDK Matcher appendReplacement	-	-
+test	noscope	Java 21 StructuredTaskScope	Java 21 StructuredTaskScope	-	-
+test	noscope	JDK 8, 25 BitSet	JDK 8, 25 BitSet	-	-
+test	noscope	JDK 11부터 Optional	JDK 11부터 Optional	-	-
+test	noscope	Tomcat 9 JDK 8 classloader	Tomcat 9 JDK 8 classloader	-	-
+test	noscope	Python 3 TaskGroup	Python 3 TaskGroup	-	-
+test	noscope	Tomcat 10 RewriteValve	Tomcat 10 RewriteValve	-	-
+test	noscope	node tree	node tree	-	-
+test	noscope	go channel	go channel	-	-
+test	noscope	java 8080 port	java 8080 port	-	-
+test	noscope	"JDK 8" release	"JDK 8" release	-	-
+test	noscope	Java 8~11 Locale	Java 8~11 Locale	-	-

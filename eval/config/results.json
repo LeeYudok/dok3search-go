@@ -1,0 +1,472 @@
+{
+  "arch": "arm64",
+  "go": "go1.27.5",
+  "os": "darwin",
+  "samples": [
+    {
+      "method": "string",
+      "search_ns": 18365500,
+      "fetch_ns": 0,
+      "extract_ns": 0,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "match",
+        "broken.json": "match",
+        "comment.yml": "match",
+        "many.yml": "match",
+        "masked.yaml": "match",
+        "nested.json": "match",
+        "null.yaml": "match",
+        "parent.json": "match",
+        "wrong.json": "match"
+      },
+      "TP": 4,
+      "FP": 5,
+      "FN": 0
+    },
+    {
+      "method": "fd_rg",
+      "search_ns": 21088875,
+      "fetch_ns": 349166,
+      "extract_ns": 78117416,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "value",
+        "broken.json": "parse_error",
+        "comment.yml": "missing",
+        "many.yml": "multiple_documents",
+        "masked.yaml": "value",
+        "nested.json": "value",
+        "null.yaml": "null",
+        "parent.json": "missing",
+        "wrong.json": "type_mismatch"
+      },
+      "TP": 4,
+      "FP": 0,
+      "FN": 0
+    },
+    {
+      "method": "index",
+      "search_ns": 34042,
+      "fetch_ns": 17667,
+      "extract_ns": 47120876,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "value",
+        "broken.json": "parse_error",
+        "comment.yml": "missing",
+        "many.yml": "multiple_documents",
+        "masked.yaml": "value",
+        "nested.json": "value",
+        "null.yaml": "null",
+        "parent.json": "missing",
+        "wrong.json": "type_mismatch"
+      },
+      "TP": 4,
+      "FP": 0,
+      "FN": 0
+    },
+    {
+      "method": "string",
+      "search_ns": 6920500,
+      "fetch_ns": 0,
+      "extract_ns": 0,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "match",
+        "broken.json": "match",
+        "comment.yml": "match",
+        "many.yml": "match",
+        "masked.yaml": "match",
+        "nested.json": "match",
+        "null.yaml": "match",
+        "parent.json": "match",
+        "wrong.json": "match"
+      },
+      "TP": 4,
+      "FP": 5,
+      "FN": 0
+    },
+    {
+      "method": "fd_rg",
+      "search_ns": 14816334,
+      "fetch_ns": 352958,
+      "extract_ns": 46200252,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "value",
+        "broken.json": "parse_error",
+        "comment.yml": "missing",
+        "many.yml": "multiple_documents",
+        "masked.yaml": "value",
+        "nested.json": "value",
+        "null.yaml": "null",
+        "parent.json": "missing",
+        "wrong.json": "type_mismatch"
+      },
+      "TP": 4,
+      "FP": 0,
+      "FN": 0
+    },
+    {
+      "method": "index",
+      "search_ns": 17583,
+      "fetch_ns": 20459,
+      "extract_ns": 46980417,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "value",
+        "broken.json": "parse_error",
+        "comment.yml": "missing",
+        "many.yml": "multiple_documents",
+        "masked.yaml": "value",
+        "nested.json": "value",
+        "null.yaml": "null",
+        "parent.json": "missing",
+        "wrong.json": "type_mismatch"
+      },
+      "TP": 4,
+      "FP": 0,
+      "FN": 0
+    },
+    {
+      "method": "string",
+      "search_ns": 5925834,
+      "fetch_ns": 0,
+      "extract_ns": 0,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "match",
+        "broken.json": "match",
+        "comment.yml": "match",
+        "many.yml": "match",
+        "masked.yaml": "match",
+        "nested.json": "match",
+        "null.yaml": "match",
+        "parent.json": "match",
+        "wrong.json": "match"
+      },
+      "TP": 4,
+      "FP": 5,
+      "FN": 0
+    },
+    {
+      "method": "fd_rg",
+      "search_ns": 13774625,
+      "fetch_ns": 327709,
+      "extract_ns": 46418000,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "value",
+        "broken.json": "parse_error",
+        "comment.yml": "missing",
+        "many.yml": "multiple_documents",
+        "masked.yaml": "value",
+        "nested.json": "value",
+        "null.yaml": "null",
+        "parent.json": "missing",
+        "wrong.json": "type_mismatch"
+      },
+      "TP": 4,
+      "FP": 0,
+      "FN": 0
+    },
+    {
+      "method": "index",
+      "search_ns": 23000,
+      "fetch_ns": 18375,
+      "extract_ns": 46718333,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "value",
+        "broken.json": "parse_error",
+        "comment.yml": "missing",
+        "many.yml": "multiple_documents",
+        "masked.yaml": "value",
+        "nested.json": "value",
+        "null.yaml": "null",
+        "parent.json": "missing",
+        "wrong.json": "type_mismatch"
+      },
+      "TP": 4,
+      "FP": 0,
+      "FN": 0
+    },
+    {
+      "method": "string",
+      "search_ns": 7625875,
+      "fetch_ns": 0,
+      "extract_ns": 0,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "match",
+        "broken.json": "match",
+        "comment.yml": "match",
+        "many.yml": "match",
+        "masked.yaml": "match",
+        "nested.json": "match",
+        "null.yaml": "match",
+        "parent.json": "match",
+        "wrong.json": "match"
+      },
+      "TP": 4,
+      "FP": 5,
+      "FN": 0
+    },
+    {
+      "method": "fd_rg",
+      "search_ns": 15230792,
+      "fetch_ns": 318169,
+      "extract_ns": 45303542,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "value",
+        "broken.json": "parse_error",
+        "comment.yml": "missing",
+        "many.yml": "multiple_documents",
+        "masked.yaml": "value",
+        "nested.json": "value",
+        "null.yaml": "null",
+        "parent.json": "missing",
+        "wrong.json": "type_mismatch"
+      },
+      "TP": 4,
+      "FP": 0,
+      "FN": 0
+    },
+    {
+      "method": "index",
+      "search_ns": 16042,
+      "fetch_ns": 17623,
+      "extract_ns": 47574000,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "value",
+        "broken.json": "parse_error",
+        "comment.yml": "missing",
+        "many.yml": "multiple_documents",
+        "masked.yaml": "value",
+        "nested.json": "value",
+        "null.yaml": "null",
+        "parent.json": "missing",
+        "wrong.json": "type_mismatch"
+      },
+      "TP": 4,
+      "FP": 0,
+      "FN": 0
+    },
+    {
+      "method": "string",
+      "search_ns": 6976666,
+      "fetch_ns": 0,
+      "extract_ns": 0,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "match",
+        "broken.json": "match",
+        "comment.yml": "match",
+        "many.yml": "match",
+        "masked.yaml": "match",
+        "nested.json": "match",
+        "null.yaml": "match",
+        "parent.json": "match",
+        "wrong.json": "match"
+      },
+      "TP": 4,
+      "FP": 5,
+      "FN": 0
+    },
+    {
+      "method": "fd_rg",
+      "search_ns": 16407375,
+      "fetch_ns": 420083,
+      "extract_ns": 46116210,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "value",
+        "broken.json": "parse_error",
+        "comment.yml": "missing",
+        "many.yml": "multiple_documents",
+        "masked.yaml": "value",
+        "nested.json": "value",
+        "null.yaml": "null",
+        "parent.json": "missing",
+        "wrong.json": "type_mismatch"
+      },
+      "TP": 4,
+      "FP": 0,
+      "FN": 0
+    },
+    {
+      "method": "index",
+      "search_ns": 20708,
+      "fetch_ns": 11874,
+      "extract_ns": 46296668,
+      "candidates": [
+        "array.yaml",
+        "broken.json",
+        "comment.yml",
+        "many.yml",
+        "masked.yaml",
+        "nested.json",
+        "null.yaml",
+        "parent.json",
+        "wrong.json"
+      ],
+      "status": {
+        "array.yaml": "value",
+        "broken.json": "parse_error",
+        "comment.yml": "missing",
+        "many.yml": "multiple_documents",
+        "masked.yaml": "value",
+        "nested.json": "value",
+        "null.yaml": "null",
+        "parent.json": "missing",
+        "wrong.json": "type_mismatch"
+      },
+      "TP": 4,
+      "FP": 0,
+      "FN": 0
+    }
+  ]
+}
