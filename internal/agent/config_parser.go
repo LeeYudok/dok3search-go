@@ -29,6 +29,9 @@ func (p configParsers) available() bool { return executable(p.jq) || executable(
 
 const configLimit = 1 << 20
 
+// configTimeout bounds one parser run. Tests of the parsed values raise it.
+var configTimeout = 2 * time.Second
+
 type configOutput struct {
 	buf      bytes.Buffer
 	overflow bool
@@ -66,7 +69,7 @@ func (p configParsers) extract(ext, body string, segments []json.RawMessage) con
 	if strings.EqualFold(ext, ".json") && !json.Valid([]byte(body)) {
 		return configResult{Status: "parse_error"}
 	}
-	data, status := runParser(file, args, body, 2*time.Second)
+	data, status := runParser(file, args, body, configTimeout)
 	if status != "" {
 		return configResult{Status: status}
 	}
