@@ -71,13 +71,14 @@ check '.[0].total_hits==1 and (.[1].terms|length>0) and (.[2].recommendations|ty
 example rest mutation
 check '.[0].id=="manual-demo" and .[2].tags==["demo"]'
 example agents stdio
-check 'length==9 and all(.[]; .error==null and .result.isError!=true) and .[0].result.protocolVersion=="2025-11-25" and (.[1].result.tools|length==7) and .[2].result.structuredContent.total_hits==1 and
+check 'length==10 and all(.[]; .error==null and .result.isError!=true) and .[0].result.protocolVersion=="2025-11-25" and (.[1].result.tools|length==8) and .[2].result.structuredContent.total_hits==1 and
     .[3].result.structuredContent.citation.section=="runbook" and
     .[4].result.structuredContent.sections[0].section_id=="runbook" and
     .[5].result.structuredContent.total_documents==1 and
-    all(.[6:][]; .result.structuredContent.total_hits==1)'
+    all(.[6:9][]; .result.structuredContent.total_hits==1) and
+    (.[9].result.structuredContent|.document_id=="local-markdown:runbook.md" and .format=="markdown" and .returned_chars==20 and .next_start_index==20)'
 example agents acp
-check '.[0].search.total_hits>0 and .[1].document.title=="Runbook" and .[2].section.citation.section=="runbook"'
+check '.[0].search.total_hits>0 and .[1].document.title=="Runbook" and .[2].section.citation.section=="runbook" and .[3].fetch.document_id=="local-markdown:runbook.md" and .[3].fetch.next_start_index==20'
 example rest audit
 check '.[0].status=="ready" and .[1].total_documents>=2 and .[2].state=="succeeded"'
 example rest cleanup
@@ -93,7 +94,7 @@ for route in api/v1/auth/me mcp; do
     [[ $status == 401 ]] || { echo "$route: expected 401, got $status"; exit 1; }
 done
 example agents http
-check '(.[0].result.tools|length==7) and .[1].name=="dok3search" and .[2].result.status.state=="completed" and .[2].result.artifacts[0].parts[0].data.total_hits>0'
+check '(.[0].result.tools|length==8) and .[1].name=="dok3search" and .[2].result.status.state=="completed" and .[2].result.artifacts[0].parts[0].data.total_hits>0'
 curl -s "$base/llms.txt" > "$work/llms"
 test -s "$work/llms"
 status=$(command curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $MCP_KEY" "$base/mcp")

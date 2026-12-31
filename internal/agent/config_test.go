@@ -130,11 +130,11 @@ func TestConfigGuard(t *testing.T) {
 	t.Setenv("DOK3_JQ_PATH", "")
 	t.Setenv("DOK3_YQ_PATH", "")
 	s := NewMCPServer(testSearchService(t), domain.AnonymousPublic())
-	if len(ToolDefinitions()) != 7 || configCall(s, "{}").Error == nil {
+	if len(ToolDefinitions()) != 8 || configCall(s, "{}").Error == nil {
 		t.Fatal("enabled by default")
 	}
 	t.Setenv("DOK3_JQ_PATH", filepath.Join(t.TempDir(), "missing"))
-	if len(ToolDefinitions()) != 7 {
+	if len(ToolDefinitions()) != 8 {
 		t.Fatal("listed missing tool")
 	}
 	file, err := os.Executable()

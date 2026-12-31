@@ -33,10 +33,11 @@ DOK3_SOURCE_DIR="$lab/input" "$lab/server" --mcp-stdio <<'JSONL'
 {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"kb_search_api","arguments":{"endpoint":"quartzengine"}}}
 {"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"kb_search_error","arguments":{"error_code":"quartzengine"}}}
 {"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"kb_search_code","arguments":{"path":"runbook","ext":"md","query":"quartzengine"}}}
+{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"kb_fetch","arguments":{"url":"file:///runbook.md","max_chars":20}}}
 JSONL
 ```
 
-실습은 기본 도구 7개를 호출한다. 마지막 세 요청은 같은 실습 문서에서 인수 처리 방식을 확인한다. 실제 API 검색에는 경로를, 오류 검색에는 오류 코드를 넣는다.
+실습은 기본 도구 8개를 호출한다. 7–9번 요청은 같은 실습 문서에서 인수 처리 방식을 확인한다. 실제 API 검색에는 경로를, 오류 검색에는 오류 코드를 넣는다.
 
 한 줄에 JSON 하나를 보낸다. 알림에는 응답이 없다. `id`로 응답을 대응시키고 `error`와 `result.isError`를 먼저 본다. `result.structuredContent`가 있으면 사용하고, 필요하면 `result.content[].text`의 JSON을 읽는다.
 
@@ -49,9 +50,12 @@ JSONL
 | `kb_list_categories` | `source_id` 등으로 분류 목록을 좁힌다 |
 | `kb_get_document` | `document_id`가 필수다. `toc_only:true`로 목차를 먼저 본다 |
 | `kb_get_section` | `document_id`와 `section_id`가 필수다. `cursor`로 이어 읽는다 |
+| `kb_fetch` | `url`이 필수다. 웹 페이지처럼 문서 전체를 쪽 단위로 읽는다 |
 | `kb_get_config` | 선택 도구다. `document_id` 또는 정확한 상대 경로 `path`와 구조 경로 `segments`를 받는다 |
 
-검색 도구는 `category`, `language`, `source_id`, `tags`를 `arguments` 바로 아래에 둔다. `limit`은 1–100이다. `kb_get_document`는 기본 16,000자까지 반환한다. 긴 문서는 목차에서 섹션을 골라 이어 읽는다. 문서와 섹션의 `max_chars`는 1–100,000이다. 전체 스키마는 [도구 정의](../internal/agent/protocol.go)를 참조한다.
+검색 도구는 `category`, `language`, `source_id`, `tags`를 `arguments` 바로 아래에 둔다. `limit`은 1–100이다. `kb_get_document`는 기본 16,000자까지 반환한다. 긴 문서는 목차에서 섹션을 골라 이어 읽는다. 문서와 섹션의 `max_chars`는 1–100,000이다.
+
+`kb_fetch`는 웹 검색 뒤 페이지를 읽는 도구를 대신한다. `url`에는 문서 ID, 검색 결과나 문서의 `source_uri`(`file:///runbook.md`, `api://...`), 소스 기준 상대 경로 중 하나를 넣는다. Markdown 원문이 있으면 Markdown(`format:"markdown"`)을, 없으면 본문 텍스트를 돌려준다. 기본 16,000자씩 읽으며, 응답의 `next_start_index`를 다음 요청의 `start_index`로 넘기다 `null`이 되면 끝이다. 첫 쪽에만 목차(`sections`)가 붙는다. 같은 경로가 여러 소스에 있으면 후보 문서 ID를 알려 주는 오류를 반환하므로 그중 하나로 다시 요청한다. 권한이 없는 문서는 경로나 `source_uri`로 찾지 않는다. DB 행처럼 파일 경로가 없는 문서는 `document_id`로 읽는다. 전체 스키마는 [도구 정의](../internal/agent/protocol.go)를 참조한다.
 
 ### JSON·YAML 설정 조회
 
@@ -131,9 +135,10 @@ MCP는 위 JSONL의 요청을 한 건씩 POST한다. 인증한 `GET /mcp`는 405
 curl -sS "$base/acp" --json '{"action":"search","query":"quartzengine","limit":1}'
 curl -sS "$base/acp" --json '{"action":"get_document","document_id":"local-markdown:runbook.md","toc_only":true}'
 curl -sS "$base/acp" --json '{"action":"get_section","document_id":"local-markdown:runbook.md","section_id":"runbook"}'
+curl -sS "$base/acp" --json '{"action":"fetch","url":"runbook.md","max_chars":20}'
 ```
 
-응답의 `kind`에 따라 `search`, `document`, `section`을 읽는다. 표준 입출력에서도 [같은 요청 형식](../internal/agent/acp.go)을 한 줄씩 보낸다. 표준 입출력 응답은 `ok`를 확인한 뒤 `data` 또는 `error`를 읽는다.
+응답의 `kind`에 따라 `search`, `document`, `section`, `fetch`를 읽는다. 표준 입출력에서도 [같은 요청 형식](../internal/agent/acp.go)을 한 줄씩 보낸다. 표준 입출력 응답은 `ok`를 확인한 뒤 `data` 또는 `error`를 읽는다.
 
 ---
 

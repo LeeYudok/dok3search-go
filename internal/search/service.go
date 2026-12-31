@@ -33,6 +33,8 @@ type Service struct {
 	corporaBy  map[string]cachedCorpora
 	recsByKey  map[string][]domain.RecommendedTerm
 	productsBy map[string]domain.ProductTags
+
+	fetches fetchCache
 }
 
 // NewService creates a SearchService over idx and store.

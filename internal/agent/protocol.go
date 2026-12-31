@@ -117,7 +117,8 @@ type ListCategoriesResult struct {
 	Snapshot       domain.SearchSnapshotMeta   `json:"snapshot"`
 }
 
-// ToolDefinitions returns the base tools and any configured parser tool.
+// ToolDefinitions returns the 7 tools matching dok3search, kb_fetch and any
+// configured parser tool.
 func ToolDefinitions() []ToolDefinition {
 	return toolDefinitions(false)
 }
@@ -137,6 +138,11 @@ func toolDefinitions(calls bool) []ToolDefinition {
 			Name:        "kb_get_document",
 			Description: "Retrieve document metadata, section/symbol TOC with line ranges, and bounded single-copy body (default max_chars=16000).",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"document_id":{"type":"string"},"toc_only":{"type":"boolean"},"max_chars":{"type":"integer","minimum":1,"maximum":100000}},"required":["document_id"],"additionalProperties":false}`),
+		},
+		{
+			Name:        "kb_fetch",
+			Description: "Air-gapped read_url/web_fetch replacement. Read an authorized document by document_id, source_uri (file:///..., api://...) or source-relative path, page by page: pass next_start_index back as start_index until it is null. Returns Markdown when available.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"url":{"type":"string"},"start_index":{"type":"integer","minimum":0},"max_chars":{"type":"integer","minimum":1,"maximum":100000}},"required":["url"],"additionalProperties":false}`),
 		},
 		{
 			Name:        "kb_get_section",

@@ -316,6 +316,16 @@ func (s *Store) GetDocumentStrict(id string) (domain.Document, bool, error) {
 	return domain.Document{}, true, domain.NewError(domain.ErrKindStorage, "body pack is missing document "+id)
 }
 
+// GetDocumentMeta returns a document's metadata without reading its body,
+// Markdown or sections from the body pack (they are empty for a persistent
+// store), plus the store's mutation sequence at the time of the read.
+func (s *Store) GetDocumentMeta(id string) (domain.Document, uint64, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	d, ok := s.docs[id]
+	return d, s.seq, ok
+}
+
 // GetDocument fetches a document by ID without ACL filtering (callers enforce ACL).
 func (s *Store) GetDocument(id string) (domain.Document, bool) {
 	s.mu.RLock()

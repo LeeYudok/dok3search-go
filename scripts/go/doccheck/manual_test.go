@@ -105,7 +105,7 @@ func TestFields(t *testing.T) {
 	b.WriteString("이 표는 Go 구조체에서 생성한다. 각 행은 한 객체의 필드와 Go 자료형을 선언 순서로 보여 준다. `[]`는 배열, `*`는 포인터다. `?`는 직렬화할 때 빈 값을 생략할 수 있다는 뜻이다. 요청의 필수 여부는 [API 안내](rest.md)를 참조한다. `AclScope`는 문자열이고 `json.RawMessage`는 요청이나 응답에 따라 구조가 달라지는 JSON이다.\n\n")
 	b.WriteString("`searchAPIPayload`와 `searchAPIResponse`는 각각 `SearchRequest`와 `SearchResponse`의 필드를 같은 깊이에 포함한다. 문서 조회는 `DocumentDetail`, 문서 저장은 `Document`를 반환한다. [갱신 방법](development.md)을 따른다.\n")
 	for _, source := range []struct{ title, path string }{
-		{"HTTP 요청과 응답", "api/router.go"}, {"검색과 파일", "domain/search.go"}, {"문서와 인용", "domain/document.go"}, {"관리", "domain/admin.go"},
+		{"HTTP 요청과 응답", "api/router.go"}, {"검색과 파일", "domain/search.go"}, {"문서와 인용", "domain/document.go"}, {"문서 가져오기", "domain/fetch.go"}, {"관리", "domain/admin.go"},
 		{"JSON-RPC와 도구", "agent/protocol.go"}, {"MCP", "agent/mcp.go"}, {"MCP 설정 조회", "agent/config.go"}, {"ACP", "agent/acp.go"}, {"A2A", "agent/a2a.go"},
 	} {
 		path := "internal/" + source.path
