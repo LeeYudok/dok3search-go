@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,19 +32,47 @@ func AtomicWrite(path string, data []byte) error {
 }
 
 func stageTempFile(path string, data []byte) (string, error) {
+	return stageTemp(path, func(f *os.File) error {
+		_, err := f.Write(data)
+		return err
+	})
+}
+
+// stageCopy stages a copy of src next to path without loading it into memory.
+func stageCopy(path, src string) (string, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	return stageTemp(path, func(f *os.File) error {
+		_, err := io.Copy(f, in)
+		return err
+	})
+}
+
+// createTemp creates a uniquely named temp file for path; CleanupStaleTemps
+// removes leftovers of an interrupted run.
+func createTemp(path string) (*os.File, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", domain.WrapError(domain.ErrKindStorage, "create dir", err)
+		return nil, domain.WrapError(domain.ErrKindStorage, "create dir", err)
 	}
-	base := filepath.Base(path)
-	seq := tmpSeq.Add(1)
-	tmp := filepath.Join(dir, fmt.Sprintf(".%s.tmp.%d.%d", base, os.Getpid(), seq))
-
-	f, err := os.Create(tmp)
+	f, err := os.Create(filepath.Join(dir, fmt.Sprintf(".%s.tmp.%d.%d", filepath.Base(path), os.Getpid(), tmpSeq.Add(1))))
 	if err != nil {
-		return "", domain.WrapError(domain.ErrKindStorage, "create temp file", err)
+		return nil, domain.WrapError(domain.ErrKindStorage, "create temp file", err)
 	}
-	if _, err := f.Write(data); err != nil {
+	return f, nil
+}
+
+// stageTemp writes, fsyncs and closes a temp file for path and returns its name.
+func stageTemp(path string, write func(f *os.File) error) (string, error) {
+	f, err := createTemp(path)
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	if err := write(f); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmp)
 		return "", domain.WrapError(domain.ErrKindStorage, "write temp file", err)

@@ -186,7 +186,7 @@ func TestScanDirectoryOCRsCachedSkippedPDF(t *testing.T) {
 	}
 	scan := func(reg *parser.Registry, prev map[string]cachedFileEntry) scanResult {
 		t.Helper()
-		res, err := scanDirectory(domain.RegisteredSource{SourceID: "s", Label: "s", Path: src}, false, reg, nil, prev, false, nil, nil, nil)
+		res, err := scanDirectory(domain.RegisteredSource{SourceID: "s", Label: "s", Path: src}, false, reg, nil, prev, false, nil, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

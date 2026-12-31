@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"math"
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 
 	"github.com/LeeYudok/dok3search-go/internal/domain"
 )
@@ -170,127 +172,97 @@ func decodeBodyBlock(compressed []byte) ([]storedBodyEntry, error) {
 	return out, nil
 }
 
-func encodeBodyPack(docs []domain.Document) ([]byte, map[string]bodyRef, []uint32, int64, error) {
+// stageBodyPack writes the body pack for docs (sorted by ID) to a temp file for
+// path. load, when not nil, fills in bodies the caller kept out of memory; only
+// a few blocks are held at a time.
+func stageBodyPack(path string, docs []domain.Document, load func(*domain.Document) error) (string, map[string]bodyRef, []uint32, int64, error) {
 	n := len(docs)
 	blockCount := (n + bodyPackBlockSize - 1) / bodyPackBlockSize
 	index := make(map[string]bodyRef, n)
-	var idxBuf bytes.Buffer
-	var tmp [binary.MaxVarintLen64]byte
-
+	var idxBytes []byte
 	for i := range docs {
-		bIdx := uint32(i / bodyPackBlockSize)
-		eIdx := uint16(i % bodyPackBlockSize)
-		id := docs[i].ID
-		index[id] = bodyRef{blockIdx: bIdx, entryIdx: eIdx}
-
-		k := binary.PutUvarint(tmp[:], uint64(len(id)))
-		_, _ = idxBuf.Write(tmp[:k])
-		_, _ = idxBuf.WriteString(id)
-		k = binary.PutUvarint(tmp[:], uint64(bIdx))
-		_, _ = idxBuf.Write(tmp[:k])
-		k = binary.PutUvarint(tmp[:], uint64(eIdx))
-		_, _ = idxBuf.Write(tmp[:k])
+		ref := bodyRef{blockIdx: uint32(i / bodyPackBlockSize), entryIdx: uint16(i % bodyPackBlockSize)}
+		index[docs[i].ID] = ref
+		idxBytes = binary.AppendUvarint(idxBytes, uint64(len(docs[i].ID)))
+		idxBytes = append(idxBytes, docs[i].ID...)
+		idxBytes = binary.AppendUvarint(idxBytes, uint64(ref.blockIdx))
+		idxBytes = binary.AppendUvarint(idxBytes, uint64(ref.entryIdx))
 	}
-
-	compBlocks := make([][]byte, blockCount)
-	if blockCount > 0 {
-		workers := runtime.NumCPU()
-		if workers > blockCount {
-			workers = blockCount
-		}
-		if workers < 1 {
-			workers = 1
-		}
-		var firstErr error
-		var errMu sync.Mutex
-		var wg sync.WaitGroup
-		jobs := make(chan int, blockCount)
-		for b := range blockCount {
-			jobs <- b
-		}
-		close(jobs)
-
-		for range workers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for b := range jobs {
-					start := b * bodyPackBlockSize
-					end := start + bodyPackBlockSize
-					if end > n {
-						end = n
-					}
-					entries := make([]storedBodyEntry, end-start)
-					for j := start; j < end; j++ {
-						entries[j-start] = storedBodyEntry{
-							ID:       docs[j].ID,
-							Body:     docs[j].Body,
-							Markdown: docs[j].Markdown,
-							Sections: docs[j].Sections,
-						}
-					}
-					cb, err := encodeBodyBlock(entries)
-					if err != nil {
-						errMu.Lock()
-						if firstErr == nil {
-							firstErr = err
-						}
-						errMu.Unlock()
-						return
-					}
-					compBlocks[b] = cb
-				}
-			}()
-		}
-		wg.Wait()
-		if firstErr != nil {
-			return nil, nil, nil, 0, firstErr
-		}
-	}
-
 	offsets := make([]uint32, blockCount+1)
-	var totalBlockBytes uint32
-	for b := range blockCount {
-		offsets[b] = totalBlockBytes
-		totalBlockBytes += uint32(len(compBlocks[b]))
-	}
-	offsets[blockCount] = totalBlockBytes
+	tblStart := int64(20 + len(idxBytes))
+	blocksStart := tblStart + int64(len(offsets)*4)
 
-	idxBytes := idxBuf.Bytes()
-	headerLen := 8 + 4 + 4 + 4
-	tblBytesLen := (blockCount + 1) * 4
-	blocksStart := int64(headerLen + len(idxBytes) + tblBytesLen)
-
-	var out bytes.Buffer
-	out.Grow(int(blocksStart) + int(totalBlockBytes))
-	_, _ = out.Write(bodyPackMagic[:])
-	var hdr [12]byte
-	binary.LittleEndian.PutUint32(hdr[0:4], uint32(n))
-	binary.LittleEndian.PutUint32(hdr[4:8], uint32(blockCount))
-	binary.LittleEndian.PutUint32(hdr[8:12], uint32(len(idxBytes)))
-	_, _ = out.Write(hdr[:])
-	_, _ = out.Write(idxBytes)
-	var offBuf [4]byte
-	for _, off := range offsets {
-		binary.LittleEndian.PutUint32(offBuf[:], off)
-		_, _ = out.Write(offBuf[:])
-	}
-	for _, cb := range compBlocks {
-		_, _ = out.Write(cb)
+	encode := func(b int) ([]byte, error) {
+		lo := b * bodyPackBlockSize
+		hi := min(lo+bodyPackBlockSize, n)
+		entries := make([]storedBodyEntry, 0, hi-lo)
+		for _, d := range docs[lo:hi] {
+			if load != nil {
+				if err := load(&d); err != nil {
+					return nil, err
+				}
+			}
+			entries = append(entries, storedBodyEntry{ID: d.ID, Body: d.Body, Markdown: d.Markdown, Sections: d.Sections})
+		}
+		return encodeBodyBlock(entries)
 	}
 
-	return out.Bytes(), index, offsets, blocksStart, nil
-}
-
-func writeBodyPack(path string, docs []domain.Document) (map[string]bodyRef, []uint32, int64, error) {
-	raw, index, offsets, blocksStart, err := encodeBodyPack(docs)
+	tmp, err := stageTemp(path, func(f *os.File) error {
+		hdr := append(make([]byte, 0, tblStart), bodyPackMagic[:]...)
+		hdr = binary.LittleEndian.AppendUint32(hdr, uint32(n))
+		hdr = binary.LittleEndian.AppendUint32(hdr, uint32(blockCount))
+		hdr = binary.LittleEndian.AppendUint32(hdr, uint32(len(idxBytes)))
+		if _, err := f.WriteAt(append(hdr, idxBytes...), 0); err != nil {
+			return err
+		}
+		// Compress a window of blocks in parallel, then write it in order.
+		window := 4 * runtime.GOMAXPROCS(0)
+		comp := make([][]byte, window)
+		errs := make([]error, window)
+		var at int64
+		for lo := 0; lo < blockCount; lo += window {
+			hi := min(lo+window, blockCount)
+			var next atomic.Int64
+			var wg sync.WaitGroup
+			for range min(runtime.GOMAXPROCS(0), hi-lo) {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for {
+						i := int(next.Add(1)) - 1
+						if i >= hi-lo {
+							return
+						}
+						comp[i], errs[i] = encode(lo + i)
+					}
+				}()
+			}
+			wg.Wait()
+			for i := range hi - lo {
+				if errs[i] != nil {
+					return errs[i]
+				}
+				if _, err := f.WriteAt(comp[i], blocksStart+at); err != nil {
+					return err
+				}
+				at += int64(len(comp[i]))
+				if at > math.MaxUint32 {
+					return domain.NewError(domain.ErrKindStorage, "body pack would exceed the 4 GiB format limit")
+				}
+				offsets[lo+i+1] = uint32(at)
+			}
+		}
+		tbl := make([]byte, 0, len(offsets)*4)
+		for _, off := range offsets {
+			tbl = binary.LittleEndian.AppendUint32(tbl, off)
+		}
+		_, err := f.WriteAt(tbl, tblStart)
+		return err
+	})
 	if err != nil {
-		return nil, nil, 0, err
+		return "", nil, nil, 0, err
 	}
-	if err := AtomicWrite(path, raw); err != nil {
-		return nil, nil, 0, err
-	}
-	return index, offsets, blocksStart, nil
+	return tmp, index, offsets, blocksStart, nil
 }
 
 func readBodyPackHeader(path string) (map[string]bodyRef, []uint32, int64, error) {

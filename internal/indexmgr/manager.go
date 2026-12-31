@@ -110,12 +110,22 @@ func (m *Manager) ActiveGeneration() (string, uint64) {
 
 // RebuildAndActivate builds a new Blue-Green generation from store, persists it, and activates it atomically.
 func (m *Manager) RebuildAndActivate() (GenerationRecord, error) {
-	return m.RebuildAndActivateDocs(m.store.ListDocuments())
+	load := m.store.BodyLoader()
+	return m.rebuildAndActivate(m.store.ListDocumentMetas(), func(d *domain.Document) error {
+		// A damaged body must not stop the server from starting: the document
+		// stays findable by its title and metadata.
+		_ = load(d)
+		return nil
+	})
 }
 
 // RebuildAndActivateDocs builds a new Blue-Green generation from the provided document slice without re-reading bodies from disk.
 func (m *Manager) RebuildAndActivateDocs(docs []domain.Document) (GenerationRecord, error) {
-	prep, err := m.PrepareGeneration(docs, m.store.CurrentSequence())
+	return m.rebuildAndActivate(docs, nil)
+}
+
+func (m *Manager) rebuildAndActivate(docs []domain.Document, load index.LoadBody) (GenerationRecord, error) {
+	prep, err := m.PrepareGeneration(docs, load, m.store.CurrentSequence())
 	if err != nil {
 		return GenerationRecord{}, err
 	}
@@ -134,21 +144,19 @@ type PreparedGeneration struct {
 // PrepareGeneration builds docs into a new generation directory without
 // activating it, so a caller can replace the document store in between and
 // still back out (Discard) when that fails. seq is the store sequence the
-// generation will represent once activated.
-func (m *Manager) PrepareGeneration(docs []domain.Document, seq uint64) (*PreparedGeneration, error) {
+// generation will represent once activated. load reads the bodies of documents
+// that carry only metadata; it may be nil.
+func (m *Manager) PrepareGeneration(docs []domain.Document, load index.LoadBody, seq uint64) (*PreparedGeneration, error) {
 	m.mu.Lock()
 	nextEpoch := m.state.ActiveEpoch + 1
 	m.mu.Unlock()
 	genID := fmt.Sprintf("gen-%06d-%d-%d", nextEpoch, time.Now().UnixMilli(), m.prepSeq.Add(1))
-	snap := index.BuildSnapshot(genID, nextEpoch, seq, m.engine, docs)
 	genDir := filepath.Join(m.root, genID)
-	if err := snap.SaveToDir(genDir); err != nil {
+	snap, err := index.BuildSnapshotInDir(genDir, genID, nextEpoch, seq, m.engine, docs, load)
+	if err != nil {
 		_ = os.RemoveAll(genDir)
 		return nil, err
 	}
-	// Serve from the saved file's mmap instead of the heap-built copy; on
-	// failure the heap copy simply stays in use.
-	_ = snap.UseSavedSegment(genDir)
 	return &PreparedGeneration{snap: snap, dir: genDir, id: genID, epoch: nextEpoch, seq: seq}, nil
 }
 

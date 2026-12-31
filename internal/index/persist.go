@@ -2,10 +2,12 @@ package index
 
 import (
 	"bytes"
+	"compress/flate"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -49,31 +51,10 @@ func (s *Snapshot) SaveToDir(dir string) error {
 		return domain.WrapError(domain.ErrKindIndex, "create index dir", err)
 	}
 	dst := filepath.Join(dir, segmentFileName)
-	return atomicWriteIndexFile(dst, s.segData)
-}
-
-// UseSavedSegment switches a snapshot that has not been published yet from its
-// heap-built segment to a read-only mapping of the copy SaveToDir wrote, so the
-// heap copy can be collected and the pages are backed by the OS page cache.
-// Platforms without mmap keep the existing heap segment.
-func (s *Snapshot) UseSavedSegment(dir string) error {
-	raw, unmap, err := mapFileReadOnly(filepath.Join(dir, segmentFileName))
-	if err != nil {
+	return atomicWriteIndexFile(dst, func(w io.Writer) error {
+		_, err := w.Write(s.segData)
 		return err
-	}
-	if unmap == nil {
-		return nil
-	}
-	n := len(s.segData)
-	if len(raw) != n || n < segHeaderSize+4 ||
-		!bytes.Equal(raw[:segHeaderSize], s.segData[:segHeaderSize]) ||
-		!bytes.Equal(raw[n-4:], s.segData[n-4:]) {
-		_ = unmap()
-		return domain.NewError(domain.ErrKindIndex, "saved index segment does not match the built snapshot")
-	}
-	s.segData = raw
-	s.unmapFn = unmap
-	return nil
+	})
 }
 
 // Close releases any underlying OS mmap resources held by this Snapshot.
@@ -456,7 +437,13 @@ func encodeDocSectionsRaw(secs []StoredSection) []byte {
 	return w.buf.Bytes()
 }
 
-func encodeMetaSection(docs []StoredDoc) ([]byte, error) {
+// encodeMetaSection compresses the document metadata straight into the scratch.
+func encodeMetaSection(s *scratch, docs []StoredDoc) (pieces, error) {
+	out := newPieceWriter(s)
+	fw, err := flate.NewWriter(out, flate.BestSpeed)
+	if err != nil {
+		return pieces{}, err
+	}
 	var w segWriter
 	w.uvarint(uint64(len(docs)))
 	for i := range docs {
@@ -495,8 +482,19 @@ func encodeMetaSection(docs []StoredDoc) ([]byte, error) {
 			w.str(d.DefaultSectionID)
 		}
 		w.boolVal(d.HasSections)
+		if w.buf.Len() >= pieceSize {
+			if _, err := w.buf.WriteTo(fw); err != nil {
+				return pieces{}, err
+			}
+		}
 	}
-	return flateCompress(w.buf.Bytes())
+	if _, err := w.buf.WriteTo(fw); err != nil {
+		return pieces{}, err
+	}
+	if err := fw.Close(); err != nil {
+		return pieces{}, err
+	}
+	return out.finish()
 }
 
 func decodeMetaSection(comp []byte, expectedDocs int) ([]StoredDoc, error) {
@@ -687,19 +685,13 @@ func bodyEntryFromRaw(raw []byte, entryIdx int) (string, error) {
 	return r.str()
 }
 
-func flateCompress(raw []byte) ([]byte, error) {
-	c := getFlateCodec()
-	defer putFlateCodec(c)
-	return c.compress(raw)
-}
-
-func atomicWriteIndexFile(dst string, data []byte) error {
+func atomicWriteIndexFile(dst string, write func(io.Writer) error) error {
 	tmp := dst + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {
 		return domain.WrapError(domain.ErrKindIndex, "create temp index file", err)
 	}
-	if _, err := f.Write(data); err != nil {
+	if err := write(f); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmp)
 		return domain.WrapError(domain.ErrKindIndex, "write temp index file", err)

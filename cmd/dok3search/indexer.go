@@ -167,7 +167,7 @@ type scanResult struct {
 // When putOriginal is non-nil, each file's original bytes are persisted as soon
 // as the file is parsed and are not kept in scanResult.Originals, so a scan holds
 // at most one file's raw bytes per worker instead of the whole corpus.
-func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry, extra map[string]bool, prevCache map[string]cachedFileEntry, full bool, llm *classifier.OfflineLLMClassifier, existingDoc func(docID string) (domain.Document, bool), putOriginal func(raw []byte) (string, error)) (scanResult, error) {
+func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry, extra map[string]bool, prevCache map[string]cachedFileEntry, full bool, llm *classifier.OfflineLLMClassifier, existingDoc func(docID string) (domain.Document, bool), putOriginal func(raw []byte) (string, error), stash func(*domain.Document) error) (scanResult, error) {
 	res := scanResult{
 		Originals: make(map[string][]byte),
 		Filenames: make(map[string]string),
@@ -318,7 +318,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 	}
 
 	slots := make([]parseSlot, len(metas))
-	workers := runtime.NumCPU()
+	workers := runtime.GOMAXPROCS(0)
 	if putOriginal != nil {
 		// Workers also fsync each original blob; oversubscribe so parsing
 		// continues while some workers wait on the disk.
@@ -513,6 +513,13 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 						if len(clsRes.Keywords) > 0 {
 							doc.Keywords = clsRes.Keywords
 						}
+					}
+				}
+
+				if stash != nil {
+					if err := stash(&doc); err != nil {
+						slots[idx] = parseSlot{failed: fmt.Errorf("store text of %s: %w", fm.relSlash, err)}
+						continue
 					}
 				}
 
@@ -843,6 +850,29 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		return rec, err
 	}
 
+	// Collected documents keep only metadata in memory; their text waits in the
+	// stash until the index and the body pack are written.
+	store := a.svc.Store()
+	stash, err := store.NewBodyStash()
+	if err != nil {
+		return fail(err)
+	}
+	existingDoc := store.GetDocument
+	var stashDoc, loadBody func(*domain.Document) error
+	if stash != nil {
+		defer stash.Close()
+		stashDoc, loadBody = stash.Put, stash.Load
+		// An unchanged document whose stored text cannot be read is parsed again.
+		existingDoc = func(id string) (domain.Document, bool) {
+			d, _, ok := store.GetDocumentMeta(id)
+			if !ok || !stash.Readable(d) {
+				return domain.Document{}, false
+			}
+			stash.Keep(&d)
+			return d, true
+		}
+	}
+
 	var allDocs []domain.Document
 	allOriginals := make(map[string][]byte)
 	allFilenames := make(map[string]string)
@@ -857,7 +887,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 	anyChanged := mode == domain.IndexJobFull || a.svc.Index().DocCount() == 0
 	// stored marks the sources that still have documents in the store.
 	stored := make(map[string]bool)
-	for _, d := range a.svc.Store().ListDocumentMetas() {
+	for _, d := range store.ListDocumentMetas() {
 		stored[d.SourceID] = true
 	}
 
@@ -869,7 +899,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 			// the source again from the start. A table whose rows are all
 			// tombstoned is also re-read in full, which is correct but slower.
 			full := mode == domain.IndexJobFull || !stored[src.SourceID]
-			res, dbErr := a.syncRelationalSource(src, full)
+			res, dbErr := a.syncRelationalSource(src, full, stashDoc)
 			if dbErr != nil {
 				return fail(dbErr)
 			}
@@ -902,7 +932,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 			prevCache = nil
 		}
 
-		sr, err := scanDirectory(src, a.svc.LiveEnabled(), a.reg, extensionSet(src.ExtraExtensions), prevCache, mode == domain.IndexJobFull, a.llm, a.cachedDocument, a.svc.Store().PutOriginal)
+		sr, err := scanDirectory(src, a.svc.LiveEnabled(), a.reg, extensionSet(src.ExtraExtensions), prevCache, mode == domain.IndexJobFull, a.llm, existingDoc, store.PutOriginal, stashDoc)
 		if err != nil {
 			return fail(err)
 		}
@@ -935,7 +965,6 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		}
 		return registered[d.SourceID] && !rescanned[d.SourceID]
 	}
-	store := a.svc.Store()
 	if !anyChanged {
 		if len(dropIDs) > 0 {
 			anyChanged = true
@@ -1030,9 +1059,11 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		return rec, nil
 	}
 
-	carried, carriedNames, err := store.SelectDocuments(keep)
-	if err != nil {
-		return fail(err)
+	carried, carriedNames := store.SelectDocuments(keep)
+	if stash != nil {
+		for i := range carried {
+			stash.Keep(&carried[i])
+		}
 	}
 	allDocs = append(allDocs, carried...)
 	for id, name := range carriedNames {
@@ -1044,14 +1075,14 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		// store and activate it inside the commit hook: if either the store
 		// write or generation activation fails, the store, journal, served
 		// generation, and in-memory state all stay on the previous generation.
-		// ReplaceAllBatchWithHook bumps the store sequence by one.
-		prep, err := a.mgr.PrepareGeneration(allDocs, store.CurrentSequence()+1)
+		// ReplaceAllLoaded bumps the store sequence by one.
+		prep, err := a.mgr.PrepareGeneration(allDocs, loadBody, store.CurrentSequence()+1)
 		if err != nil {
 			return fail(err)
 		}
 		var gen indexmgr.GenerationRecord
 		activateCalled := false
-		if _, err := store.ReplaceAllBatchWithHook(allDocs, allOriginals, allFilenames, func() error {
+		if _, err := store.ReplaceAllLoaded(allDocs, loadBody, allOriginals, allFilenames, func() error {
 			activateCalled = true
 			var actErr error
 			gen, actErr = a.mgr.Activate(prep)
@@ -1067,7 +1098,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		rec.ActiveEpoch = gen.Epoch
 		rec.Rebuilt = true
 	} else {
-		if _, err := store.ReplaceAllBatch(allDocs, allOriginals, allFilenames); err != nil {
+		if _, err := store.ReplaceAllLoaded(allDocs, loadBody, allOriginals, allFilenames, nil); err != nil {
 			return fail(err)
 		}
 		idx := a.svc.Index()
@@ -1110,17 +1141,6 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 	return rec, nil
 }
 
-// cachedDocument loads a scan-cache hit for an incremental rescan. A body
-// that cannot be read makes the scanner re-parse the file instead of carrying
-// an empty body forward.
-func (a *adminRuntime) cachedDocument(id string) (domain.Document, bool) {
-	d, ok, err := a.svc.Store().GetDocumentStrict(id)
-	if err != nil || !ok {
-		return domain.Document{}, false
-	}
-	return d, true
-}
-
 // setDocumentCountsLocked sets every source's document_count from the store
 // (API documents with a source's ID count toward it). counts may be passed
 // when already known. Caller holds a.mu.
@@ -1149,7 +1169,7 @@ func extensionSet(exts []string) map[string]bool {
 	return out
 }
 
-func (a *adminRuntime) syncRelationalSource(src domain.RegisteredSource, full bool) (relationalResult, error) {
+func (a *adminRuntime) syncRelationalSource(src domain.RegisteredSource, full bool, stash func(*domain.Document) error) (relationalResult, error) {
 	if src.Relational == nil {
 		return relationalResult{}, domain.NewError(domain.ErrKindInvalidInput, "relational options required for DB source")
 	}
@@ -1227,6 +1247,13 @@ func (a *adminRuntime) syncRelationalSource(src domain.RegisteredSource, full bo
 		batch, err := adp.Collect(curPtr)
 		if err != nil {
 			return relationalResult{}, err
+		}
+		if stash != nil {
+			for i := range batch.Documents {
+				if err := stash(&batch.Documents[i]); err != nil {
+					return relationalResult{}, err
+				}
+			}
 		}
 		docs = append(docs, batch.Documents...)
 		deleted = append(deleted, batch.DeletedIDs...)
