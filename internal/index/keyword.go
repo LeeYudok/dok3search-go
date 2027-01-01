@@ -65,6 +65,15 @@ func (sc *scoreScratch) add(docID uint32, score float64) {
 	}
 }
 
+// raise sets the score of a document to score if it is lower.
+func (sc *scoreScratch) raise(docID uint32, score float64) {
+	if sc.seen[docID] != sc.gen {
+		sc.add(docID, score)
+	} else {
+		sc.scores[docID] = max(sc.scores[docID], score)
+	}
+}
+
 func (sc *scoreScratch) addAll(list []scoredDoc) {
 	for _, d := range list {
 		sc.add(d.docID, d.score)
@@ -230,13 +239,21 @@ type wordClause struct {
 	// Korean compound: all must occur.
 	stem    string
 	koParts []string
+	// dict are the parts a dictionary found in a Korean word: all must occur,
+	// each in Korean or in English.
+	dict     []analyzer.QueryPart
+	optional bool
 	// synonyms count only for a word that is found in no other form.
 	synonyms []string
 }
 
-func newWordClause(eng *analyzer.Engine, w string) wordClause {
-	c := wordClause{whole: strings.ToLower(w)}
+func newWordClause(eng *analyzer.Engine, q analyzer.QueryWord) wordClause {
+	w := q.Word
+	c := wordClause{whole: strings.ToLower(w), dict: q.Parts, optional: q.Optional}
 	c.synonyms = eng.Synonyms().Expand(c.whole)
+	if len(c.dict) > 0 {
+		return c
+	}
 	if comps := analyzer.IdentifierComponents(w); len(comps) > 1 {
 		for _, comp := range comps {
 			c.parts = append(c.parts, strings.ToLower(comp))
@@ -256,28 +273,23 @@ func newWordClause(eng *analyzer.Engine, w string) wordClause {
 
 // postings estimates the work of scoring the clause from its posting lists.
 func (s *Snapshot) postings(c wordClause) int {
-	count := func(term string) int {
-		n := 0
-		for _, field := range keywordFields {
-			for i := range s.parts {
-				df, _, _ := s.parts[i].lookupTerm(field, term)
-				n += int(df)
-			}
-		}
-		return n
-	}
 	rarest := func(terms []string) int {
 		n := 0
 		for i, t := range terms {
-			if df := count(t); i == 0 || df < n {
+			if df := s.termPostings(t); i == 0 || df < n {
 				n = df
 			}
 		}
 		return n
 	}
-	n := count(c.whole) + rarest(c.parts) + rarest(c.koParts)
+	n := s.termPostings(c.whole) + rarest(c.parts) + rarest(c.koParts)
 	if c.stem != "" {
-		n += count(c.stem)
+		n += s.termPostings(c.stem)
+	}
+	for i, p := range c.dict {
+		if df := s.partPostings(p); i == 0 || df < n {
+			n = df
+		}
 	}
 	return n
 }
@@ -295,6 +307,9 @@ func (s *Snapshot) scoreClause(sc *scoreScratch, c wordClause, allowed []bool) [
 		}
 		return sc.intersect(lists)
 	}
+	if len(c.dict) > 0 {
+		return s.scoreDictClause(sc, c, allowed)
+	}
 	parts, koParts := all(c.parts), all(c.koParts)
 	s.scoreWord(sc, c.whole, 1.0, allowed)
 	sc.addAll(parts)
@@ -303,6 +318,104 @@ func (s *Snapshot) scoreClause(sc *scoreScratch, c wordClause, allowed []bool) [
 	}
 	sc.addAll(koParts)
 	return sc.take()
+}
+
+// englishBoost ranks a document in the language of the query above one that has
+// only the English words for it.
+const englishBoost = 0.6
+
+func (s *Snapshot) scoreDictClause(sc *scoreScratch, c wordClause, allowed []bool) []scoredDoc {
+	// The rarest part comes first, so that the others only have to score the
+	// documents that are left.
+	order := make([]int, len(c.dict))
+	for i := range order {
+		order[i] = i
+	}
+	if len(order) > 1 {
+		cost := make([]int, len(order))
+		for i, p := range c.dict {
+			cost[i] = s.partPostings(p)
+		}
+		slices.SortStableFunc(order, func(a, b int) int { return cost[a] - cost[b] })
+	}
+	lists := make([][]scoredDoc, len(c.dict))
+	// The caller may use the mask of sc, so this one is separate.
+	var left []bool
+	for n, i := range order {
+		mask := allowed
+		if n > 0 {
+			if left == nil {
+				left = make([]bool, len(sc.scores))
+			} else {
+				clear(left)
+			}
+			for _, d := range lists[order[n-1]] {
+				left[d.docID] = true
+			}
+			mask = left
+		}
+		if lists[i] = s.scorePart(sc, c.dict[i], c.optional, mask); len(lists[i]) == 0 {
+			lists = nil
+			break
+		}
+	}
+	parts := sc.intersect(lists)
+	if len(c.dict) == 1 && c.dict[0].Text == c.whole {
+		return parts
+	}
+	s.scoreWord(sc, c.whole, 1.0, allowed)
+	sc.addAll(parts)
+	return sc.take()
+}
+
+// scorePart scores the documents with a part of a Korean word. The English forms
+// are one word to the reader, so only the best of them counts. Those of an
+// optional word are not looked up in the body, where words such as "use" are in
+// almost every document.
+func (s *Snapshot) scorePart(sc *scoreScratch, p analyzer.QueryPart, optional bool, allowed []bool) []scoredDoc {
+	fields := keywordFields[:]
+	if optional {
+		fields = fields[:len(fields)-1]
+	}
+	var best []scoredDoc
+	for _, en := range p.English {
+		for _, field := range fields {
+			s.scoreTerm(sc, field, en, englishBoost, allowed)
+		}
+		found := sc.take()
+		if len(best) == 0 {
+			best = found
+			continue
+		}
+		sc.addAll(best)
+		for _, d := range found {
+			sc.raise(d.docID, d.score)
+		}
+		best = sc.take()
+	}
+	s.scoreWord(sc, p.Text, 0.95, allowed)
+	sc.addAll(best)
+	return sc.take()
+}
+
+func (s *Snapshot) partPostings(p analyzer.QueryPart) int {
+	n := s.termPostings(p.Text)
+	for _, en := range p.English {
+		n += s.termPostings(en)
+	}
+	return n
+}
+
+// termPostings returns the number of postings of term in all keyword fields.
+func (s *Snapshot) termPostings(term string) int {
+	n := 0
+	for _, field := range keywordFields {
+		for i := range s.parts {
+			df, _, _ := s.parts[i].lookupTerm(field, term)
+			n += int(df)
+		}
+	}
+	return n
 }
 
 func (s *Snapshot) scoreSynonyms(sc *scoreScratch, c wordClause, allowed []bool) []scoredDoc {
@@ -315,21 +428,34 @@ func (s *Snapshot) scoreSynonyms(sc *scoreScratch, c wordClause, allowed []bool)
 // scoreWords returns the allowed documents that match every word. The rarest
 // words go first, so the common ones are scored only for the documents that
 // are still in question.
-func (s *Snapshot) scoreWords(eng *analyzer.Engine, sc *scoreScratch, words []string, allowed []bool) []scoredDoc {
+//
+// With relax, a query with Korean words that no document matches completely
+// returns the documents that match the most words.
+func (s *Snapshot) scoreWords(eng *analyzer.Engine, sc *scoreScratch, words []string, relax bool, allowed []bool) []scoredDoc {
 	type step struct {
 		clause wordClause
 		cost   int
 		word   int
 	}
-	steps := make([]step, len(words))
-	for i, w := range words {
-		steps[i] = step{clause: newWordClause(eng, w), word: i}
-		if len(words) > 1 {
-			steps[i].cost = s.postings(steps[i].clause)
+	var steps []step
+	var optional []wordClause
+	korean := false
+	query := eng.QueryWords(words)
+	for _, q := range query {
+		clause := newWordClause(eng, q)
+		korean = korean || len(q.Parts) > 0
+		if q.Optional {
+			optional = append(optional, clause)
+			continue
 		}
+		st := step{clause: clause, word: len(steps)}
+		if len(query) > 1 {
+			st.cost = s.postings(clause)
+		}
+		steps = append(steps, st)
 	}
 	slices.SortStableFunc(steps, func(a, b step) int { return a.cost - b.cost })
-	lists := make([][]scoredDoc, len(words))
+	lists := make([][]scoredDoc, len(steps))
 	var left []scoredDoc // documents that match all words so far
 	for i, st := range steps {
 		mask := allowed
@@ -348,13 +474,61 @@ func (s *Snapshot) scoreWords(eng *analyzer.Engine, sc *scoreScratch, words []st
 			sc.dropWithin(left)
 		}
 		if len(list) == 0 {
-			return nil
+			if !relax || !korean || len(steps) < 2 {
+				return nil
+			}
+			clauses := make([]wordClause, len(steps))
+			for _, st := range steps {
+				clauses[st.word] = st.clause
+			}
+			return s.scoreMostWords(sc, clauses, steps[0].word, lists[steps[0].word], allowed)
 		}
 		lists[st.word], left = list, list
 	}
 	// Scores are added in the order of the query, not of the steps: the sum of
 	// floating point numbers depends on it.
-	return sc.intersect(lists)
+	found := sc.intersect(lists)
+	if len(optional) == 0 || len(found) == 0 {
+		return found
+	}
+	mask := sc.keepWithin(found)
+	extra := make([][]scoredDoc, len(optional))
+	for i, c := range optional {
+		extra[i] = s.scoreClause(sc, c, mask)
+	}
+	sc.dropWithin(found)
+	sc.addAll(found)
+	for _, list := range extra {
+		sc.addAll(list)
+	}
+	return sc.take()
+}
+
+// scoreMostWords returns the allowed documents that match as many of the words as
+// any document does. The result of the word done is known already.
+func (s *Snapshot) scoreMostWords(sc *scoreScratch, words []wordClause, done int, known []scoredDoc, allowed []bool) []scoredDoc {
+	matched := make(map[uint32]int)
+	most := 0
+	lists := make([][]scoredDoc, len(words))
+	for i, c := range words {
+		if i == done {
+			lists[i] = known
+		} else {
+			lists[i] = s.scoreClause(sc, c, allowed)
+		}
+		for _, d := range lists[i] {
+			matched[d.docID]++
+			most = max(most, matched[d.docID])
+		}
+	}
+	for _, list := range lists {
+		for _, d := range list {
+			if matched[d.docID] == most {
+				sc.add(d.docID, d.score)
+			}
+		}
+	}
+	return sc.take()
 }
 
 func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, fuzzy bool, allowed []bool) []scoredDoc {
@@ -375,7 +549,7 @@ func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, f
 
 	words := analyzer.Words(freeQuery)
 	if len(words) > 0 {
-		if found := s.scoreWords(eng, sc, words, allowed); len(found) > 0 {
+		if found := s.scoreWords(eng, sc, words, fuzzy, allowed); len(found) > 0 {
 			return positive(found)
 		}
 	}

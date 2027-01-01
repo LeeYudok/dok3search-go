@@ -83,7 +83,7 @@ func NewEngine(profile Profile, kodic *KodicDictionary, synonyms *SynonymTable) 
 	}
 	ver := BuiltinAnalyzerVersion
 	if profile != ProfileBuiltin {
-		ver = 100
+		ver = 110
 		switch profile {
 		case ProfileLindera:
 			ver += 1
@@ -166,12 +166,40 @@ func (e *Engine) ForEachTerm(text string, splitIdentifiers bool, emit func(term 
 			}
 		})
 	})
-	if e != nil && e.kodic != nil && e.profile != ProfileBuiltin {
-		morphemes := e.kodic.Segment(text)
-		for _, t := range kodicTerms(morphemes, e.profile) {
+	if e.UsesDictionary() {
+		e.forEachDictionaryTerm(text, emit)
+	}
+}
+
+// forEachDictionaryTerm streams the dictionary terms of the Korean in text.
+// Other text has no use for the dictionary: its words are terms already.
+func (e *Engine) forEachDictionaryTerm(text string, emit func(term string)) {
+	for start := 0; start < len(text); {
+		end := nextSentenceBreak(text, start)
+		chunk := text[start:end]
+		start = end
+		if !strings.ContainsFunc(chunk, isHangulLetter) {
+			continue
+		}
+		morphemes := e.kodic.segmentSentence(chunk, 0)
+		korean := morphemes[:0]
+		for _, m := range morphemes {
+			// Keep a Latin word only if it is written together with Korean
+			// (nginx에서): it is not a word of its own then.
+			if !isAllASCII(m.Surface) || touchesHangul(chunk, m.Start, m.End) {
+				korean = append(korean, m)
+			}
+		}
+		for _, t := range kodicTerms(korean, e.profile) {
 			emit(t)
 		}
 	}
+}
+
+func touchesHangul(s string, start, end int) bool {
+	before, _ := utf8.DecodeLastRuneInString(s[:start])
+	after, _ := utf8.DecodeRuneInString(s[end:])
+	return isHangulLetter(before) || isHangulLetter(after)
 }
 
 // toLowerFast returns strings.ToLower(s), skipping the call when s has no
@@ -235,6 +263,12 @@ func SelectMatchedSectionID(eng *Engine, query string, sections []SectionCandida
 	qRunes := utf8.RuneCountInString(qLower)
 	analyzed := eng.AnalyzeText(trimmed, DefaultAnalyzeOptions())
 	queryTerms := uniqueStrings(analyzed.Terms)
+	// The terms of the dictionary are found as they are in the text, so the
+	// sections need no analysis, which is slow with a dictionary.
+	dictionary := eng.UsesDictionary()
+	if dictionary {
+		queryTerms = eng.MatchTerms(trimmed)
+	}
 
 	scores := make([]float32, len(nonEmpty))
 	for idx, cand := range nonEmpty {
@@ -261,7 +295,7 @@ func SelectMatchedSectionID(eng *Engine, query string, sections []SectionCandida
 				containsASCIIDigit(term)
 
 			hMatch := strings.Contains(hLower, term)
-			if !hMatch && !isAllASCII(term) {
+			if !hMatch && !dictionary && !isAllASCII(term) {
 				if hSet == nil {
 					hSet = toSet(eng.AnalyzeText(cand.Heading, AnalyzeOptions{SplitIdentifiers: true}).Terms)
 				}
@@ -276,7 +310,7 @@ func SelectMatchedSectionID(eng *Engine, query string, sections []SectionCandida
 			}
 
 			bMatch := strings.Contains(bLower, term)
-			if !bMatch && !isAllASCII(term) {
+			if !bMatch && !dictionary && !isAllASCII(term) {
 				if bSet == nil {
 					bSet = toSet(eng.AnalyzeText(cand.Body, AnalyzeOptions{SplitIdentifiers: true}).Terms)
 				}

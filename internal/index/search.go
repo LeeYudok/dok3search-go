@@ -241,7 +241,7 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 		end = totalHits
 	}
 
-	queryTerms := eng.NormalizeQueryTerms(freeQuery)
+	queryTerms := eng.MatchTerms(freeQuery)
 	hits := make([]domain.SearchHit, 0, end-start)
 	for _, c := range filtered[start:end] {
 		doc := docAt(c.docID)

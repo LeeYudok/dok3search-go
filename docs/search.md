@@ -47,6 +47,23 @@ curl -sS "$api/search" --json '{"query":"quartzengine은 언제 재시작하나�
 
 검색어를 바꿨으면 응답의 `query_rewrite`에 실제 검색어 `query`와 추가 검색 횟수 `searches`가 나온다. 키워드 검색에서만 동작하며 기본은 꺼져 있다. 원 질문으로 찾던 문서를 놓치는 경우가 있어서다. [평가 기록](../eval/rewrite/README.md)에서 사례를 볼 수 있다.
 
+## 한국어 사전으로 찾기
+
+[mecab-ko-dic](https://bitbucket.org/eunjeon/mecab-ko-dic)(Apache License 2.0) 2.1.1 원본을 변환해 서버에 지정한다. 사전 파일은 저장소와 실행 파일에 들어 있지 않다. 변환한 파일은 약 79MB다. 파일을 배포할 때는 원본의 `COPYING`을 함께 넣는다.
+
+```sh
+dok3search --compile-kodic ./mecab-ko-dic-2.1.1-20180720 ./ko-dic.bin
+DOK3_DICT_PATH=./ko-dic.bin DOK3_ANALYZER_PROFILE=nori-discard dok3search
+```
+
+사전을 켜면 질문을 다음과 같이 쓴다.
+
+- 조사와 어미를 뺀 명사는 문서에 모두 있어야 한다. 동사와 "방법" 같은 말은 순위에만 쓴다.
+- 모든 낱말이 든 문서가 없으면 가장 많은 낱말이 든 문서를 보여 준다. `fuzzy`를 `false`로 보내면 보여 주지 않는다.
+- [기술 용어](../internal/analyzer/glossary.txt)는 영어 표현으로도 찾는다. 같은 조건이면 한국어로 쓴 문서가 앞에 온다. "설정"처럼 흔한 낱말 하나만 넣으면 영어 문서까지 세므로 전체 결과 수가 크게 늘어난다.
+
+사전을 켜거나 끄면 처음 시작할 때 저장된 문서로 색인을 다시 만든다. 문서 75,158건에서 약 20초가 걸렸고 메모리는 최대 2.1GB였다. 한국어 질문으로 영어 문서를 찾는 기능은 용어 사전에 있는 낱말에서만 동작한다. 같은 문서에서 따로 만든 질문 40개 중 10개만 답이 10위 안에 들었으므로, 영어 매뉴얼은 영어 낱말로 찾는 편이 정확하다.
+
 ## 임베딩 모델로 찾기
 
 `search_mode: semantic`은 뜻이 가까운 문서를 찾고 `hybrid`는 키워드 결과와 합친다. 기본은 내장 해시 임베딩이며 품질이 낮아 키워드 검색보다 나은 점이 거의 없다. [설정](configuration.md)에 로컬 임베딩 서버를 지정하면 그 모델을 쓴다. [평가 기록](../eval/embedding/README.md)에서 두 방식의 차이를 볼 수 있다.

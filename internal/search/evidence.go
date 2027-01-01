@@ -63,7 +63,7 @@ func (s *Service) SearchEvidence(principal domain.Principal, req domain.SearchRe
 		Evidence: []domain.Evidence{}, NotIncluded: []domain.EvidenceRef{},
 		AutoScope: found.AutoScope, QueryRewrite: found.QueryRewrite,
 	}
-	terms := s.Engine().NormalizeQueryTerms(domain.ParseQueryOperators(found.Query).FreeQuery)
+	terms := s.Engine().MatchTerms(domain.ParseQueryOperators(found.Query).FreeQuery)
 	left := maxTokens - jsonTokens(out)
 	same := make(map[string]int)
 	for i, hit := range found.Hits {
