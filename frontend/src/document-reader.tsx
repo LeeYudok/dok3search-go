@@ -201,7 +201,7 @@ function MarkdownBody({ markdown, sections, samplePath, corpus, corpora, designD
           if (safeUrl.startsWith('#')) return section
           const params = new URLSearchParams({ category: linkedDoc.category })
           if (linkedDoc.topic) params.set('topic', linkedDoc.topic)
-          return '/docs/' + linkedDoc.id + '?' + params + section
+          return '/documents/' + linkedDoc.id + '?' + params + section
         }}
       >{markdown}</Markdown>
     </div>
@@ -642,7 +642,7 @@ export function DocumentPage({ id, corpora }: { id: string; corpora?: readonly R
                     { id: doc.formats.markdownId, label: 'Markdown' },
                     { id: doc.formats.yamlId, label: 'YAML' },
                   ].map((format) => (
-                    <a key={format.id} href={'/docs/' + format.id + window.location.search} aria-current={format.id === doc.id ? 'page' : undefined}>
+                    <a key={format.id} href={'/documents/' + format.id + window.location.search} aria-current={format.id === doc.id ? 'page' : undefined}>
                       {format.label}
                     </a>
                   ))}

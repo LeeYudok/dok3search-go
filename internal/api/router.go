@@ -45,6 +45,7 @@ type Config struct {
 	Mode             string
 	Auth             auth.Config
 	StaticDir        string
+	ManualDir        string // the built documentation site
 	Admin            AdminPorts
 	ExtraRoutes      func(mux *http.ServeMux)
 }
@@ -95,6 +96,9 @@ func NewHandler(cfg Config) http.Handler {
 	if cfg.ExtraRoutes != nil {
 		cfg.ExtraRoutes(mux)
 	}
+	mux.HandleFunc("GET /docs", s.handleOldDocumentPage)
+	mux.HandleFunc("GET /docs/{id...}", s.handleOldDocumentPage)
+	mux.HandleFunc("GET /docs/latest/{path...}", s.handleManual)
 	mux.HandleFunc("/", s.handleSPAFallback)
 
 	return s.wrapMiddleware(mux)
@@ -816,7 +820,7 @@ func (s *server) handleSPAFallback(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if !strings.HasPrefix(r.URL.Path, "/docs/") {
+		if !strings.HasPrefix(r.URL.Path, "/documents/") {
 			base := filepath.Base(cleanPath)
 			if strings.Contains(base, ".") {
 				http.NotFound(w, r)

@@ -2,7 +2,7 @@
 
 # 컨테이너와 Kubernetes에 배포하기
 
-저장소의 [Dockerfile](../Dockerfile)은 서버, 웹 화면, 문서 변환기 `nk`를 한 이미지에 넣는다. Windows에 직접 설치하려면 [Windows 배포](../deploy/windows/README.md)를 따른다.
+저장소의 [Dockerfile](../Dockerfile)은 서버, 웹 화면, 이 매뉴얼, 문서 변환기 `nk`를 한 이미지에 넣는다. Windows에 직접 설치하려면 [Windows 배포](../deploy/windows/README.md)를 따른다.
 
 ## 이미지 만들기
 
@@ -26,6 +26,8 @@ docker run -d --name dok3search -p 127.0.0.1:8080:8080 \
 | 포트 | `8080` |
 | 데이터 | `/data/go`. 색인과 본문을 저장하므로 볼륨을 연결한다 |
 | 기본 문서 | `/app/knowledge`. `DOK3_SOURCE_DIR`을 바꾸면 쓰지 않는다 |
+
+매뉴얼은 검색 화면과 같은 주소의 `/docs/latest/`에서 본다.
 
 컨테이너는 모든 주소에서 요청을 받으므로 관리 기능(`DOK3_ENABLE_ADMIN`)을 켤 수 없다. 문서는 연결한 폴더에서 바꾸고 주기 갱신으로 반영한다. 누구나 접근하는 망에 열기 전에 [보안](security.md)을 확인한다.
 
