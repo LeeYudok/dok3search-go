@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../dist')
-const base = (process.env.DOCS_BASE ?? '/dok3search-go').replace(/\/$/, '')
+const base = (process.env.DOCS_BASE ?? '/docs/latest').replace(/\/$/, '')
 const pages = readdirSync(dist, { recursive: true }).filter((f) => f.endsWith('.html'))
 const read = (file) => readFileSync(join(dist, file), 'utf8')
 const errors = []

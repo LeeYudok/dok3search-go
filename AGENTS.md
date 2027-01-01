@@ -34,6 +34,7 @@ Machine-readable metadata lives in `AGENTS.yaml`. Keep `AGENTS.md` and `AGENTS.y
 ## Documentation site (`website/`)
 
 - `docs/*.md` is the only source; `website/scripts/sync.mjs` copies it at build time. A new page also needs a link in `docs/index.md` and an entry in the sidebar of `website/astro.config.mjs`.
+- The Go server shows the built site at `/docs/latest/` (`internal/api/manual.go`), from `website/dist` or `DOK3_MANUAL_DIR`; the web UI shows documents at `/documents/<id>`.
 - The site loads nothing from other servers. Verify with `pnpm --dir website install --frozen-lockfile && pnpm --dir website run build` (CI job `docs`), which also checks links and headings.
 
 ## Verification

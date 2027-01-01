@@ -12,6 +12,15 @@ COPY frontend/ ./
 COPY docs/index.md /build/docs/index.md
 RUN pnpm run build
 
+# The documentation site. Its build checks links to other files of the repository.
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS manual
+ENV ASTRO_TELEMETRY_DISABLED=1
+WORKDIR /build
+COPY website/package.json website/pnpm-lock.yaml website/
+RUN corepack enable && cd website && pnpm install --frozen-lockfile
+COPY . .
+RUN cd website && pnpm run build
+
 FROM golang:1.26-bookworm@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0 AS backend
 WORKDIR /build
 COPY go.mod ./
@@ -44,12 +53,14 @@ WORKDIR /app
 COPY --from=backend /out/dok3search /usr/local/bin/dok3search
 COPY --from=narak /out/nk /usr/local/bin/nk
 COPY --chown=dok3:dok3 --from=frontend /build/frontend/dist /app/frontend/dist
+COPY --chown=dok3:dok3 --from=manual /build/website/dist /app/manual
 COPY --chown=dok3:dok3 frontend/src/samples /app/knowledge/samples
 COPY --chown=dok3:dok3 docs /app/knowledge/manual
-RUN chmod -R a+rX /app/knowledge /app/frontend/dist
+RUN chmod -R a+rX /app/knowledge /app/frontend/dist /app/manual
 ENV DOK3_BIND=0.0.0.0 \
     DOK3_PORT=8080 \
     DOK3_STATIC_DIR=/app/frontend/dist \
+    DOK3_MANUAL_DIR=/app/manual \
     DOK3_DESIGN_DIR=/app/knowledge/samples/design \
     DOK3_SOURCE_DIR=/app/knowledge \
     DOK3_DATA_DIR=/data/go \

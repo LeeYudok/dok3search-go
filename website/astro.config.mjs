@@ -4,7 +4,7 @@ import { defineConfig, passthroughImageService } from 'astro/config'
 // The pages come from ../docs; scripts/sync.mjs copies them before every build.
 export default defineConfig({
   site: process.env.DOCS_SITE ?? 'https://leeyudok.github.io',
-  base: process.env.DOCS_BASE ?? '/dok3search-go',
+  base: process.env.DOCS_BASE ?? '/docs/latest',
   trailingSlash: 'always',
   image: { service: passthroughImageService() },
   integrations: [

@@ -304,6 +304,7 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 		Mode:             mode,
 		Auth:             cfg.Auth,
 		StaticDir:        staticDir,
+		ManualDir:        resolveManualDir(cfg.ManualDir),
 		Admin:            adminPorts,
 		ExtraRoutes: func(mux *http.ServeMux) {
 			agent.MountRoutes(mux, agent.HTTPConfig{

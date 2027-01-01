@@ -127,17 +127,17 @@ func TestAPIEndpointsSecurityHeadersAndACL(t *testing.T) {
 		t.Fatalf("admin jobs status = %d, want 403", admResp.StatusCode)
 	}
 
-	// 6. Unknown /api/foo returns JSON 404; /docs/foo.md returns SPA index.html; /missing.js returns 404.
+	// 6. Unknown /api/foo returns JSON 404; /documents/foo.md returns SPA index.html; /missing.js returns 404.
 	api404, _ := http.Get(ts.URL + "/api/v1/nonexistent")
 	api404.Body.Close()
 	if api404.StatusCode != http.StatusNotFound {
 		t.Fatalf("/api 404 status = %d", api404.StatusCode)
 	}
 
-	spaDoc, _ := http.Get(ts.URL + "/docs/local-markdown:guide.md")
+	spaDoc, _ := http.Get(ts.URL + "/documents/local-markdown:guide.md")
 	spaDoc.Body.Close()
 	if spaDoc.StatusCode != http.StatusOK {
-		t.Fatalf("/docs/*.md SPA fallback status = %d, want 200", spaDoc.StatusCode)
+		t.Fatalf("/documents/*.md SPA fallback status = %d, want 200", spaDoc.StatusCode)
 	}
 
 	missingAsset, _ := http.Get(ts.URL + "/assets/missing.js")
