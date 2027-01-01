@@ -201,3 +201,44 @@ func TestKBFetchToolAndACPAction(t *testing.T) {
 		t.Fatal("llms.txt does not mention kb_fetch")
 	}
 }
+
+// Revision 2026-07-28 requires resultType in every result and caching hints in
+// tools/list and server/discover. Strict clients drop the connection otherwise.
+func TestMCPResultsCarryRequiredFields(t *testing.T) {
+	srv := NewMCPServer(testSearchService(t), domain.AnonymousPublic())
+	for _, c := range []struct {
+		name, method, params string
+		cacheable, isError   bool
+	}{
+		{"list", "tools/list", `{}`, true, false},
+		{"discover", "server/discover", `{}`, true, false},
+		{"call", "tools/call", `{"name":"kb_search","arguments":{"query":"E0382"}}`, false, false},
+		{"failed call", "tools/call", `{"name":"kb_get_document","arguments":{"document_id":"missing"}}`, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			resp, ok := srv.HandleMessage(`{"jsonrpc":"2.0","id":1,"method":"` + c.method + `","params":` + c.params + `}`)
+			if !ok || resp.Error != nil {
+				t.Fatalf("response = %+v, ok = %v", resp, ok)
+			}
+			var got struct {
+				ResultType string  `json:"resultType"`
+				TTLMs      *int    `json:"ttlMs"`
+				CacheScope *string `json:"cacheScope"`
+				IsError    bool    `json:"isError"`
+			}
+			if err := json.Unmarshal(resp.Result, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.ResultType != "complete" || got.IsError != c.isError {
+				t.Errorf("resultType = %q, isError = %v", got.ResultType, got.IsError)
+			}
+			if c.cacheable && (got.TTLMs == nil || *got.TTLMs < 0 || got.CacheScope == nil || *got.CacheScope != "private") {
+				t.Errorf("caching hints missing: %s", resp.Result)
+			}
+		})
+	}
+	// Clients of earlier revisions may reject fields in an empty result.
+	if resp, _ := srv.HandleMessage(`{"jsonrpc":"2.0","id":1,"method":"ping"}`); string(resp.Result) != "{}" {
+		t.Errorf("ping result = %s, want {}", resp.Result)
+	}
+}

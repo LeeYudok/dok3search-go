@@ -98,17 +98,17 @@
 | 객체 | 필드와 자료형 |
 |---|---|
 | `rpcEnvelope` | `jsonrpc string`, `id json.RawMessage`, `method string`, `params json.RawMessage` |
-| `HandleMessageFor result` | `tools []ToolDefinition` |
+| `HandleMessageFor result` | `resultType string`, `ttlMs int`, `cacheScope string`, `tools []ToolDefinition` |
 | `metaEnvelope` | `_meta object` |
 | `toolsCap` | `listChanged bool` |
 | `caps` | `tools toolsCap` |
 | `serverInfo` | `name string`, `version string` |
 | `handleInitialize result` | `protocolVersion string`, `capabilities caps`, `serverInfo serverInfo` |
 | `transportInfo` | `kind string`, `stateless bool` |
-| `handleDiscover result` | `resultType string`, `supportedVersions []string`, `protocolVersion string`, `capabilities caps`, `transport transportInfo`, `serverInfo serverInfo`, `tools []ToolDefinition` |
+| `handleDiscover result` | `resultType string`, `ttlMs int`, `cacheScope string`, `supportedVersions []string`, `protocolVersion string`, `capabilities caps`, `transport transportInfo`, `serverInfo serverInfo`, `tools []ToolDefinition` |
 | `toolCallParams` | `name string`, `arguments json.RawMessage` |
 | `toolTextContent` | `type string`, `text string` |
-| `toolCallResult` | `content []toolTextContent`, `structuredContent? json.RawMessage`, `isError? bool` |
+| `toolCallResult` | `resultType string`, `content []toolTextContent`, `structuredContent? json.RawMessage`, `isError? bool` |
 | `commonSearchArgs` | `live bool`, `call json.RawMessage`, `query string`, `endpoint string`, `error_code string`, `symbol string`, `path string`, `ext string`, `category *string`, `language *string`, `source_id *string`, `tags []string`, `page int`, `limit int`, `include_snippets *bool`, `requested_scope *string`, `auto_scope *bool`, `query_rewrite *bool`, `max_tokens *int` |
 
 ## [MCP 설정 조회](../internal/agent/config.go)

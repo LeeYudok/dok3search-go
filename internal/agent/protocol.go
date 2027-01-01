@@ -27,6 +27,15 @@ const (
 	HeaderMCPProtocolVersion = "Mcp-Protocol-Version"
 	HeaderMCPMethod          = "Mcp-Method"
 	HeaderMCPName            = "Mcp-Name"
+
+	// resultTypeComplete marks a final result. Revision 2026-07-28 requires
+	// resultType in every result; earlier revisions ignore it.
+	resultTypeComplete = "complete"
+	// listTTLMs and listCacheScope are the caching hints revision 2026-07-28
+	// requires in tools/list and server/discover. The tools depend on the
+	// server's settings, so clients ask again instead of keeping a copy.
+	listTTLMs      = 0
+	listCacheScope = "private"
 )
 
 var supportedProtocolVersions = []string{"2026-07-28", "2025-11-25", "2024-11-05"}

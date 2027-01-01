@@ -105,11 +105,21 @@ func (s *MCPServer) HandleMessageFor(principal domain.Principal, rawLine string)
 	case "server/discover":
 		return s.handleDiscover(rawID, params), true
 	case "ping":
+		// Stays empty: revision 2026-07-28 removed ping, and clients of earlier
+		// revisions may reject any field in an empty result.
 		return jsonRPCOk(rawID, struct{}{}), true
 	case "tools/list":
 		return jsonRPCOk(rawID, struct {
-			Tools []ToolDefinition `json:"tools"`
-		}{Tools: s.tools()}), true
+			ResultType string           `json:"resultType"`
+			TTLMs      int              `json:"ttlMs"`
+			CacheScope string           `json:"cacheScope"`
+			Tools      []ToolDefinition `json:"tools"`
+		}{
+			ResultType: resultTypeComplete,
+			TTLMs:      listTTLMs,
+			CacheScope: listCacheScope,
+			Tools:      s.tools(),
+		}), true
 	case "tools/call":
 		return s.handleToolsCall(principal, rawID, params), true
 	default:
@@ -260,6 +270,8 @@ func (s *MCPServer) handleDiscover(id, params json.RawMessage) JSONRPCResponse {
 	}
 	return jsonRPCOk(id, struct {
 		ResultType        string           `json:"resultType"`
+		TTLMs             int              `json:"ttlMs"`
+		CacheScope        string           `json:"cacheScope"`
 		SupportedVersions []string         `json:"supportedVersions"`
 		ProtocolVersion   string           `json:"protocolVersion"`
 		Capabilities      caps             `json:"capabilities"`
@@ -267,7 +279,9 @@ func (s *MCPServer) handleDiscover(id, params json.RawMessage) JSONRPCResponse {
 		ServerInfo        serverInfo       `json:"serverInfo"`
 		Tools             []ToolDefinition `json:"tools"`
 	}{
-		ResultType:        "complete",
+		ResultType:        resultTypeComplete,
+		TTLMs:             listTTLMs,
+		CacheScope:        listCacheScope,
 		SupportedVersions: supportedProtocolVersions,
 		ProtocolVersion:   reqVer,
 		Capabilities:      caps{Tools: toolsCap{ListChanged: false}},
@@ -288,6 +302,7 @@ type toolTextContent struct {
 }
 
 type toolCallResult struct {
+	ResultType        string            `json:"resultType"`
 	Content           []toolTextContent `json:"content"`
 	StructuredContent json.RawMessage   `json:"structuredContent,omitempty"`
 	IsError           bool              `json:"isError,omitempty"`
@@ -296,6 +311,7 @@ type toolCallResult struct {
 func mcpToolSuccess[T any](id json.RawMessage, payload T) JSONRPCResponse {
 	raw := rawJSON(payload)
 	return jsonRPCOk(id, toolCallResult{
+		ResultType:        resultTypeComplete,
 		Content:           []toolTextContent{{Type: "text", Text: string(raw)}},
 		StructuredContent: raw,
 	})
@@ -303,8 +319,9 @@ func mcpToolSuccess[T any](id json.RawMessage, payload T) JSONRPCResponse {
 
 func mcpToolError(id json.RawMessage, err error) JSONRPCResponse {
 	return jsonRPCOk(id, toolCallResult{
-		Content: []toolTextContent{{Type: "text", Text: err.Error()}},
-		IsError: true,
+		ResultType: resultTypeComplete,
+		Content:    []toolTextContent{{Type: "text", Text: err.Error()}},
+		IsError:    true,
 	})
 }
 
