@@ -407,8 +407,39 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 					}
 				}
 
+				// keepIndexed leaves a file the index already has as it is when the
+				// new nk release cannot convert it or the file cannot be read now.
+				// It is tried again when nk or the file changes.
+				keepIndexed := func() bool {
+					if !fm.outdated || existingDoc == nil {
+						return false
+					}
+					doc, ok := existingDoc(fm.docID)
+					if !ok {
+						return false
+					}
+					docs[idx] = doc
+					slots[idx] = parseSlot{
+						ok:       true,
+						filename: fm.cachedName,
+						hasCache: fm.hasStat,
+						cache: cachedFileEntry{
+							ModTimeNano: fm.modTimeNano,
+							Size:        fm.size,
+							DocID:       fm.docID,
+							Filename:    fm.cachedName,
+							ParserVer:   wantVer,
+							Converter:   fm.converter,
+						},
+					}
+					return true
+				}
+
 				raw, err := readSourceFile(root, fm.absPath, fm.relSlash)
 				if err != nil {
+					if keepIndexed() {
+						continue
+					}
 					reason := fmt.Sprintf("%s: %v", fm.relSlash, err)
 					slots[idx] = parseSlot{
 						skipped:  reason,
@@ -426,31 +457,13 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 					continue
 				}
 				var parsed domain.ParsedDocument
-				if fm.outdated && existingDoc != nil {
+				if fm.outdated {
 					parsed, err = convertWithNarak(reg, nkBin, fm.relSlash, raw)
-					if err != nil {
-						// The new release fails on a file the index already has: keep
-						// that document, and try again when nk or the file changes.
-						if doc, ok := existingDoc(fm.docID); ok {
-							docs[idx] = doc
-							slots[idx] = parseSlot{
-								ok:       true,
-								filename: fm.cachedName,
-								hasCache: fm.hasStat,
-								cache: cachedFileEntry{
-									ModTimeNano: fm.modTimeNano,
-									Size:        fm.size,
-									DocID:       fm.docID,
-									Filename:    fm.cachedName,
-									ParserVer:   wantVer,
-									Converter:   fm.converter,
-								},
-							}
-							continue
-						}
-						parsed, err = parseDocumentWithNarak(reg, nkBin, fm.relSlash, raw)
+					if err != nil && keepIndexed() {
+						continue
 					}
-				} else {
+				}
+				if !fm.outdated || err != nil {
 					parsed, err = parseDocumentWithNarak(reg, nkBin, fm.relSlash, raw)
 				}
 				if err != nil {

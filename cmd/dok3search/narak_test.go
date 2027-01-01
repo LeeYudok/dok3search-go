@@ -179,6 +179,20 @@ func TestNarakUpgradeConvertsAgain(t *testing.T) {
 	if !scan("nk 1.3.0") || !strings.Contains(converted(), "nk 1.3.0") {
 		t.Fatalf("after the fixed release: %q", converted())
 	}
+	// Nor must a file that cannot be read during the upgrade.
+	hwp := filepath.Join(src.Path, "a.hwp")
+	if err := os.Chmod(hwp, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(hwp); err != nil { // Windows and root still read it
+		scan("nk 1.3.1")
+		if !strings.Contains(converted(), "nk 1.3.0") || cache["a.hwp"].Skipped {
+			t.Fatalf("after a failed read: %q, cache %+v", converted(), cache["a.hwp"])
+		}
+	}
+	if err := os.Chmod(hwp, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if got := cache["b.txt"].Converter; got != "" {
 		t.Fatalf("a file nk does not convert has converter %q", got)
 	}
