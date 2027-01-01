@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -74,7 +75,7 @@ func TestReplaceAllBatchAtomicRollbackOnMetaFailure(t *testing.T) {
 	}
 
 	// Save original meta bytes, then replace documents_meta.json.gz with a directory
-	// so renaming the new metadata fails after documents_bodies.pack was staged/renamed.
+	// so renaming the new metadata fails after the new body pack was written.
 	metaPath := filepath.Join(dir, "documents_meta.json.gz")
 	origMeta, err := os.ReadFile(metaPath)
 	if err != nil {
@@ -103,7 +104,7 @@ func TestReplaceAllBatchAtomicRollbackOnMetaFailure(t *testing.T) {
 		t.Fatalf("in-memory old document corrupted: ok=%v body=%q", ok, gotOld.Body)
 	}
 
-	// Restore original meta file and confirm documents_bodies.pack was also rolled back.
+	// Restore original meta file and confirm the old bodies are still in place.
 	_ = os.Remove(metaPath)
 	if err := os.WriteFile(metaPath, origMeta, 0o644); err != nil {
 		t.Fatalf("restore meta: %v", err)
@@ -131,21 +132,15 @@ func TestReplaceAllBatchAtomicRollbackOnBodyPackFailure(t *testing.T) {
 		t.Fatalf("initial ReplaceAllBatch: %v", err)
 	}
 
-	packPath := filepath.Join(dir, "documents_bodies.pack")
-	origPack, err := os.ReadFile(packPath)
-	if err != nil {
-		t.Fatalf("read pack: %v", err)
-	}
-	if err := os.Remove(packPath); err != nil {
-		t.Fatalf("remove pack: %v", err)
-	}
+	// A directory where the next pack goes makes its rename fail.
+	packPath := filepath.Join(dir, fmt.Sprintf("documents_bodies-%08d.pack", st.nextPack))
 	if err := os.Mkdir(packPath, 0o755); err != nil {
 		t.Fatalf("mkdir pack: %v", err)
 	}
 
 	newDoc := domain.Document{ID: "doc-new", Title: "New", Body: "should fail"}
 	if _, err := st.ReplaceAllBatch([]domain.Document{newDoc}, nil, map[string]string{"doc-new": "new.md"}); err == nil {
-		t.Fatal("expected ReplaceAllBatch to fail when documents_bodies.pack is a directory")
+		t.Fatal("expected ReplaceAllBatch to fail when the body pack cannot be written")
 	}
 
 	if got := st.CurrentSequence(); got != seq1 {
@@ -159,12 +154,9 @@ func TestReplaceAllBatchAtomicRollbackOnBodyPackFailure(t *testing.T) {
 	}
 
 	_ = os.Remove(packPath)
-	if err := os.WriteFile(packPath, origPack, 0o644); err != nil {
-		t.Fatalf("restore pack: %v", err)
-	}
 	gotOld, ok := st.GetDocument("doc-old")
 	if !ok || gotOld.Body != "original body" {
-		t.Fatalf("old document body corrupted after restoring pack: ok=%v body=%q", ok, gotOld.Body)
+		t.Fatalf("old document body corrupted: ok=%v body=%q", ok, gotOld.Body)
 	}
 	reopened, err := OpenFileStore(dir)
 	if err != nil {

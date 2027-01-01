@@ -87,11 +87,29 @@ func TestUpsertKeepsOtherBodies(t *testing.T) {
 	if d, _ := st.GetDocument("b"); d.Body != "body b" {
 		t.Fatalf("b = %q", d.Body)
 	}
-	pack := dir + "/documents_bodies.pack"
-	if err := os.Truncate(pack, 40); err != nil {
+	pack := st.packs[0]
+	info, err := os.Stat(pack.path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.UpsertDocument(domain.Document{ID: "c", Title: "c", Body: "body c", AclScope: domain.PublicScope()}, nil, ""); err == nil {
-		t.Fatal("an unreadable pack must not be replaced by one with empty bodies")
+	if err := os.Truncate(pack.path, 40); err != nil {
+		t.Fatal(err)
+	}
+	// The damaged pack is left alone as long as nothing has to be merged.
+	failed := false
+	for _, id := range []string{"c", "d", "e"} {
+		if _, err := st.UpsertDocument(domain.Document{ID: id, Title: id, Body: "body " + id, AclScope: domain.PublicScope()}, nil, ""); err != nil {
+			failed = true
+			break
+		}
+	}
+	if !failed {
+		t.Fatal("an unreadable pack was merged into one with empty bodies")
+	}
+	if now, err := os.Stat(pack.path); err != nil || now.Size() != 40 || info.Size() <= 40 {
+		t.Fatalf("the damaged pack was replaced: %v %v", now, err)
+	}
+	if !st.BodiesDamaged() {
+		t.Fatal("the store did not notice the damage")
 	}
 }

@@ -19,8 +19,8 @@ func buildSavedSnapshot(t *testing.T, eng *analyzer.Engine, genID string, docs i
 	}
 	snap := BuildSnapshot(genID, 1, 0, eng, all)
 	dir := filepath.Join(t.TempDir(), genID)
-	if err := snap.SaveToDir(dir); err != nil {
-		t.Fatalf("SaveToDir: %v", err)
+	if err := saveToDir(snap, dir); err != nil {
+		t.Fatalf("saveToDir: %v", err)
 	}
 	return snap, dir
 }
@@ -35,10 +35,10 @@ func TestSwapDefersUnmapUntilReadersFinish(t *testing.T) {
 		t.Fatalf("LoadFromDir: %v", err)
 	}
 	var closedA atomic.Bool
-	if inner := snapA.unmapFn; inner != nil {
-		snapA.unmapFn = func() error { closedA.Store(true); return inner() }
+	if inner := snapA.parts[0].unmapFn; inner != nil {
+		snapA.parts[0].unmapFn = func() error { closedA.Store(true); return inner() }
 	} else {
-		snapA.unmapFn = func() error { closedA.Store(true); return nil }
+		snapA.parts[0].unmapFn = func() error { closedA.Store(true); return nil }
 	}
 	idx.SwapSnapshot(snapA)
 

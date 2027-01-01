@@ -1,12 +1,14 @@
 package indexmgr
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -119,6 +121,18 @@ func (m *Manager) RebuildAndActivate() (GenerationRecord, error) {
 	})
 }
 
+// UpdateAndActivate activates a generation that differs from the active one
+// only in the changed (or removed) documents of the store. base is the store
+// sequence before that change; when the active generation does not represent
+// it, everything is built again.
+func (m *Manager) UpdateAndActivate(changed map[string]bool, base uint64) (GenerationRecord, error) {
+	prep, err := m.PrepareUpdate(m.store.ListDocumentMetas(), changed, m.store.BodyLoader(), base, m.store.CurrentSequence())
+	if err != nil {
+		return GenerationRecord{}, err
+	}
+	return m.Activate(prep)
+}
+
 // RebuildAndActivateDocs builds a new Blue-Green generation from the provided document slice without re-reading bodies from disk.
 func (m *Manager) RebuildAndActivateDocs(docs []domain.Document) (GenerationRecord, error) {
 	return m.rebuildAndActivate(docs, nil)
@@ -147,12 +161,32 @@ type PreparedGeneration struct {
 // generation will represent once activated. load reads the bodies of documents
 // that carry only metadata; it may be nil.
 func (m *Manager) PrepareGeneration(docs []domain.Document, load index.LoadBody, seq uint64) (*PreparedGeneration, error) {
+	return m.prepare(docs, nil, false, load, seq)
+}
+
+// PrepareUpdate is PrepareGeneration for a document set that differs from the
+// one at store sequence base only in the changed documents and in documents
+// that are gone. The other documents are not read or indexed again.
+func (m *Manager) PrepareUpdate(docs []domain.Document, changed map[string]bool, load index.LoadBody, base, seq uint64) (*PreparedGeneration, error) {
+	active, _ := m.ActiveGeneration()
+	meta := m.idx.SnapshotMeta()
+	same := active != "" && meta.GenerationID == active && meta.AppliedChangeSequence == base
+	return m.prepare(docs, changed, same, load, seq)
+}
+
+func (m *Manager) prepare(docs []domain.Document, changed map[string]bool, update bool, load index.LoadBody, seq uint64) (*PreparedGeneration, error) {
 	m.mu.Lock()
 	nextEpoch := m.state.ActiveEpoch + 1
 	m.mu.Unlock()
 	genID := fmt.Sprintf("gen-%06d-%d-%d", nextEpoch, time.Now().UnixMilli(), m.prepSeq.Add(1))
 	genDir := filepath.Join(m.root, genID)
-	snap, err := index.BuildSnapshotInDir(genDir, genID, nextEpoch, seq, m.engine, docs, load)
+	var snap *index.Snapshot
+	var err error
+	if update {
+		snap, err = m.idx.BuildNext(genDir, genID, nextEpoch, seq, docs, changed, load)
+	} else {
+		snap, err = index.BuildSnapshotInDir(genDir, genID, nextEpoch, seq, m.engine, docs, load)
+	}
 	if err != nil {
 		_ = os.RemoveAll(genDir)
 		return nil, err
@@ -256,40 +290,29 @@ func (m *Manager) Close() {
 }
 
 func (m *Manager) gcRetiredLocked(keep int) {
-	type retiredItem struct {
-		id string
-		ts int64
-	}
-	var retired []retiredItem
+	var retired []GenerationRecord
 	for id, rec := range m.state.Generations {
-		if id == m.state.ActiveGeneration || rec.RetiredAtUnix == nil {
-			continue
+		if id != m.state.ActiveGeneration && rec.RetiredAtUnix != nil {
+			retired = append(retired, rec)
 		}
-		retired = append(retired, retiredItem{id: id, ts: *rec.RetiredAtUnix})
 	}
 	if len(retired) <= keep {
 		m.removeOrphanGenerationsLocked()
 		return
 	}
-	// Remove oldest retired generations beyond keep count.
-	for i := 0; i < len(retired)-keep; i++ {
-		oldestIdx := i
-		for j := i + 1; j < len(retired); j++ {
-			if retired[j].ts < retired[oldestIdx].ts {
-				oldestIdx = j
-			}
-		}
-		retired[i], retired[oldestIdx] = retired[oldestIdx], retired[i]
-		id := retired[i].id
-		_ = os.RemoveAll(filepath.Join(m.root, id))
-		delete(m.state.Generations, id)
+	// Several generations can retire within one second; the epoch orders them.
+	slices.SortFunc(retired, func(a, b GenerationRecord) int {
+		return cmp.Or(cmp.Compare(*a.RetiredAtUnix, *b.RetiredAtUnix), cmp.Compare(a.Epoch, b.Epoch))
+	})
+	for _, rec := range retired[:len(retired)-keep] {
+		delete(m.state.Generations, rec.GenerationID)
 	}
 	_ = m.saveStateLocked()
 	m.removeOrphanGenerationsLocked()
 }
 
-// removeOrphanGenerationsLocked deletes generation directories that the state
-// no longer references. On Windows a directory whose segment is still mapped by
+// removeOrphanGenerationsLocked deletes generation directories that no
+// generation in the state uses, neither as its own nor for a segment. On Windows a directory whose segment is still mapped by
 // an in-flight search cannot be removed yet; it stays an orphan and is retried
 // here on the next rebuild and at startup, once its snapshot has been unmapped.
 func (m *Manager) removeOrphanGenerationsLocked() {
@@ -297,11 +320,18 @@ func (m *Manager) removeOrphanGenerationsLocked() {
 	if err != nil {
 		return
 	}
-	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), "gen-") {
-			continue
+	used := make(map[string]bool)
+	for id := range m.state.Generations {
+		dirs, err := index.GenerationDirs(m.root, id)
+		if err != nil {
+			return // do not guess which segments an unreadable list names
 		}
-		if _, ok := m.state.Generations[e.Name()]; ok {
+		for _, dir := range dirs {
+			used[dir] = true
+		}
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "gen-") || used[e.Name()] {
 			continue
 		}
 		_ = os.RemoveAll(filepath.Join(m.root, e.Name()))

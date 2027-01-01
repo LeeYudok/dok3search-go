@@ -27,7 +27,7 @@ flowchart TD
 3. 특정 소스만 갱신할 때는 다른 소스의 문서도 유지해야 한다. [Store.SelectDocuments](../internal/storage/store.go)와 [소스별 회귀 테스트](../cmd/dok3search/sources_test.go)를 함께 본다.
 4. [분석기](../internal/analyzer/analyzer.go)가 검색 단위를 만들고 [색인](../internal/index/index.go)이 문서와 검색어를 연결한다. 영속 모드에서는 [Manager](../internal/indexmgr/manager.go)가 새 세대를 준비하고 활성화한다.
 
-세대는 한 시점에 조회할 수 있는 색인 묶음이다. 새 세대 준비와 활성화를 구분하므로 검색 결과를 조사할 때는 `snapshot.generation_id`도 기록한다.
+세대는 한 시점에 조회할 수 있는 색인 묶음이다. 세대 하나는 여러 [세그먼트](../internal/index/segments.go)로 이뤄진다. 갱신할 때는 바뀐 문서만 새 세그먼트에 쓰고, 이전 세그먼트는 그대로 두고 지워진 문서만 표시한다. 작은 세그먼트는 다음 갱신 때 합친다. 점수는 지워진 문서를 뺀 전체 문서로 계산하므로 [처음부터 만든 색인과 결과가 같다](../internal/index/generation_test.go). 새 세대 준비와 활성화를 구분하므로 검색 결과를 조사할 때는 `snapshot.generation_id`도 기록한다.
 
 ## 읽기 경로
 
@@ -46,9 +46,11 @@ flowchart TD
 |---|---|
 | `sources.json`, `source_cursors.json` | 등록한 소스와 DB 수집 위치 |
 | `scan_state.json`, `index_jobs.json` | 이전 파일 상태와 작업 결과 |
-| `documents_meta.json.gz`, `documents_bodies.pack` | 문서 메타데이터와 [블록 압축 본문](../internal/storage/bodypack.go) |
+| `documents_meta.json.gz` | 문서 메타데이터와 사용 중인 본문 묶음 목록 |
+| `documents_bodies-*.pack` | [블록 압축 본문](../internal/storage/bodypacks.go). 0.4.1 이하는 `documents_bodies.pack` 하나만 쓴다 |
 | `originals/pack-*.dok3` | [원본과 추출한 그림](../internal/storage/originals.go). 0.4.1 이하가 만든 `originals/<앞 두 글자>/<해시>` 파일도 읽는다 |
 | `generation_state.json` | 활성 세대와 복구 상태 |
+| `gen-*/segments.json` | [세대를 이루는 세그먼트와 지워진 문서](../internal/index/generation.go). 다른 세대 폴더의 세그먼트도 가리킨다 |
 | `DOK3IDX3` | [색인 세그먼트의 저장 형식](../internal/index/persist.go) |
 
 파일 하나만 교체하면 문서와 색인의 시점이 달라질 수 있다. 복구를 준비할 때는 [운영 절차](operations.md)를 따른다.

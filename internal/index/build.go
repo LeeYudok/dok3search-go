@@ -3,10 +3,11 @@ package index
 import (
 	"bufio"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"hash/crc32"
 	"io"
 	"math"
-	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -26,30 +27,99 @@ type LoadBody func(doc *domain.Document) error
 // before they are written out as sorted runs.
 const runMemory = 96 << 20
 
-func errSegmentTooLarge() error {
-	return domain.NewError(domain.ErrKindIndex, "index segment would exceed the 4 GiB format limit")
-}
+var errTooLarge = domain.NewError(domain.ErrKindIndex, "index segment would exceed the 4 GiB format limit")
+
+func errSegmentTooLarge() error { return errTooLarge }
 
 // BuildSnapshot constructs an immutable in-memory Snapshot. The only possible
-// failure is a segment beyond the format limit; the snapshot is then empty.
+// failure is a single document beyond the format limit; the snapshot is then
+// empty.
 func BuildSnapshot(genID string, epoch, seq uint64, eng *analyzer.Engine, docs []domain.Document) *Snapshot {
-	s, err := buildSnapshot("", genID, epoch, seq, eng, docs, nil, runMemory)
-	if err != nil {
-		s, _ = buildSnapshot("", genID, epoch, seq, eng, nil, nil, runMemory)
+	if eng == nil {
+		eng = analyzer.NewBuiltinEngine()
 	}
+	meta := snapshotMeta(genID, epoch, seq)
+	segs, err := buildSegments("", meta, eng, docs, nil, runMemory)
+	if err == nil {
+		if s, err := newSnapshot(meta, eng.Version(), liveParts(segs)); err == nil {
+			return s
+		}
+	}
+	s, _ := newSnapshot(meta, eng.Version(), nil)
 	return s
 }
 
-// BuildSnapshotInDir writes a new segment to dir and returns a Snapshot served
-// from that file. Bodies are read through load (nil when docs already carry
-// them) 16 documents at a time and intermediate data goes to a temporary file
-// in dir, so memory use depends on the vocabulary and the stored metadata, not
-// on the size of the corpus.
-func BuildSnapshotInDir(dir, genID string, epoch, seq uint64, eng *analyzer.Engine, docs []domain.Document, load LoadBody) (*Snapshot, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, domain.WrapError(domain.ErrKindIndex, "create index dir", err)
+func snapshotMeta(genID string, epoch, seq uint64) domain.SearchSnapshotMeta {
+	return domain.SearchSnapshotMeta{
+		GenerationID:          genID,
+		Epoch:                 epoch,
+		SchemaVersion:         SchemaVersion,
+		AclPolicyVersion:      1,
+		AppliedChangeSequence: seq,
+		ReaderState:           domain.ReaderReady,
 	}
-	return buildSnapshot(dir, genID, epoch, seq, eng, docs, load, runMemory)
+}
+
+// maxSegmentDocs bounds one segment, so a large corpus is built in steps and
+// stays below the 4 GiB format limit. Tests lower it.
+var maxSegmentDocs = 200_000
+
+// buildSegments indexes docs into as many segments as they need. With a dir
+// the segments are files there and bodies are read through load (nil when docs
+// already carry them) 16 documents at a time; intermediate data goes to a
+// temporary file, so memory use depends on the vocabulary and the stored
+// metadata, not on the size of the corpus.
+func buildSegments(dir string, meta domain.SearchSnapshotMeta, eng *analyzer.Engine, docs []domain.Document, load LoadBody, memory int) ([]*segment, error) {
+	sorted := make([]domain.Document, len(docs))
+	copy(sorted, docs)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+	var out []*segment
+	var build func(docs []domain.Document) error
+	build = func(docs []domain.Document) error {
+		if len(docs) <= maxSegmentDocs {
+			name := segmentFileName
+			if len(out) > 0 {
+				name = fmt.Sprintf("index-%d.dok3", len(out))
+			}
+			g, err := buildSegment(dir, name, meta, eng, docs, load, memory)
+			if err == nil {
+				out = append(out, g)
+				return nil
+			}
+			if !errors.Is(err, errTooLarge) || len(docs) < 2 {
+				return err
+			}
+		}
+		if err := build(docs[:len(docs)/2]); err != nil {
+			return err
+		}
+		return build(docs[len(docs)/2:])
+	}
+	if len(sorted) == 0 {
+		return nil, nil
+	}
+	if err := build(sorted); err != nil {
+		closeSegments(out)
+		return nil, err
+	}
+	return out, nil
+}
+
+// closeSegments unmaps segments that no snapshot took.
+func closeSegments(segs []*segment) {
+	for _, g := range segs {
+		if g.unmapFn != nil {
+			_ = g.unmapFn()
+		}
+	}
+}
+
+func liveParts(segs []*segment) []partSpec {
+	out := make([]partSpec, len(segs))
+	for i, g := range segs {
+		out[i] = partSpec{seg: g}
+	}
+	return out
 }
 
 type builder struct {
@@ -302,15 +372,8 @@ func parallel(workers, jobs int, fn func(worker, job int) error) error {
 	return nil
 }
 
-func buildSnapshot(dir, genID string, epoch, seq uint64, eng *analyzer.Engine, docs []domain.Document, load LoadBody, memory int) (*Snapshot, error) {
-	if eng == nil {
-		eng = analyzer.NewBuiltinEngine()
-	}
-	sorted := make([]domain.Document, len(docs))
-	copy(sorted, docs)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].ID < sorted[j].ID
-	})
+// buildSegment indexes docs, sorted by ID, into one segment.
+func buildSegment(dir, name string, snapMeta domain.SearchSnapshotMeta, eng *analyzer.Engine, sorted []domain.Document, load LoadBody, memory int) (*segment, error) {
 	n := len(sorted)
 	blocks := (n + bodySegBlockSize - 1) / bodySegBlockSize
 
@@ -361,16 +424,12 @@ func buildSnapshot(dir, genID string, epoch, seq uint64, eng *analyzer.Engine, d
 		return nil, err
 	}
 
-	var avgFieldLen [fieldCount]float64
+	var totals [fieldCount]uint64
 	var runs [fieldCount][]pieces
 	for f := range fieldCount {
-		var tot uint64
 		for w := range workers {
-			tot += shards[w].fields[f].totalLen
+			totals[f] += shards[w].fields[f].totalLen
 			runs[f] = append(runs[f], shards[w].runs[f]...)
-		}
-		if n > 0 {
-			avgFieldLen[f] = max(float64(tot)/float64(n), 1.0)
 		}
 	}
 	clear(shards)
@@ -388,55 +447,19 @@ func buildSnapshot(dir, genID string, epoch, seq uint64, eng *analyzer.Engine, d
 		return nil, err
 	}
 
-	snap := newSnapshot(b.docs)
-	snap.Meta = domain.SearchSnapshotMeta{
-		GenerationID:          genID,
-		Epoch:                 epoch,
-		SchemaVersion:         SchemaVersion,
-		AclPolicyVersion:      1,
-		AppliedChangeSequence: seq,
-		ReaderState:           domain.ReaderReady,
-	}
-	snap.AnalyzerVersion = eng.Version()
-	snap.AvgFieldLen = avgFieldLen
-	if err := b.writeSegment(snap, dir, meta, &fields); err != nil {
+	g := newSegment(b.docs)
+	g.genID, g.epoch, g.seq = snapMeta.GenerationID, snapMeta.Epoch, snapMeta.AppliedChangeSequence
+	g.analyzerVersion = eng.Version()
+	g.fieldTotals = totals
+	if err := b.writeSegment(g, dir, name, meta, &fields); err != nil {
 		return nil, err
 	}
-	return snap, nil
-}
-
-// newSnapshot builds the in-memory lookup tables for docs.
-func newSnapshot(docs []StoredDoc) *Snapshot {
-	docByID := make(map[string]uint32, len(docs))
-	docsByScope := make(map[string][]uint32)
-	lookup := newFileLookup()
-	allPublic := true
-	for i := range docs {
-		d := &docs[i]
-		docID := uint32(i)
-		docByID[d.ID] = docID
-		scopeKey := d.AclScope.String()
-		if scopeKey != "public" {
-			allPublic = false
-		}
-		docsByScope[scopeKey] = append(docsByScope[scopeKey], docID)
-		lookup.add(d.PathExact, docID)
-	}
-	return &Snapshot{
-		Docs:            docs,
-		DocByID:         docByID,
-		DocsByScope:     docsByScope,
-		DocsByPathExact: lookup.byPath,
-		DocsByName:      lookup.byName,
-		DocsBySvcID:     lookup.bySvcID,
-		allPublic:       allPublic,
-		scratchPool:     make(chan *scoreScratch, max(runtime.NumCPU()*2, 8)),
-	}
+	return g, nil
 }
 
 // writeSegment streams the finished parts into one DOK3IDX3 segment (header,
-// sections, CRC32 footer) and points snap at it.
-func (b *builder) writeSegment(snap *Snapshot, dir string, meta pieces, fields *[fieldCount]builtField) error {
+// sections, CRC32 footer) and points g at it.
+func (b *builder) writeSegment(g *segment, dir, name string, meta pieces, fields *[fieldCount]builtField) error {
 	offsets := func(count int, size func(i int) int64) ([]byte, int64) {
 		tbl := make([]byte, 0, (count+1)*4)
 		var at int64
@@ -475,33 +498,37 @@ func (b *builder) writeSegment(snap *Snapshot, dir string, meta pieces, fields *
 	put(12, 1)
 	put(16, uint32(len(b.docs)))
 	put(20, uint32(len(b.bodies)))
-	binary.LittleEndian.PutUint64(hdr[24:], snap.AnalyzerVersion)
-	binary.LittleEndian.PutUint64(hdr[32:], snap.Meta.Epoch)
-	binary.LittleEndian.PutUint64(hdr[40:], snap.Meta.AppliedChangeSequence)
-	off, n := bytesPart([]byte(snap.Meta.GenerationID))
+	binary.LittleEndian.PutUint64(hdr[24:], g.analyzerVersion)
+	binary.LittleEndian.PutUint64(hdr[32:], g.epoch)
+	binary.LittleEndian.PutUint64(hdr[40:], g.seq)
+	off, n := bytesPart([]byte(g.genID))
 	putRange(48, off, n)
 	off, n = piecesPart(meta)
 	putRange(56, off, n)
-	snap.bodyBlockCount = uint32(len(b.bodies))
+	g.bodyBlockCount = uint32(len(b.bodies))
 	off, n = bytesPart(bodyTbl)
-	snap.bodyTblOff = section(64, off, n)
+	g.bodyTblOff = section(64, off, n)
 	off, n = place(part{spans: b.bodies}, bodyLen)
-	snap.bodyDataOff = section(72, off, n)
+	g.bodyDataOff = section(72, off, n)
 	off, n = bytesPart(b.embed)
-	snap.embedOff = section(80, off, n)
+	g.embedOff = section(80, off, n)
 	off, n = bytesPart(b.fieldLens)
-	snap.fieldLensOff = section(88, off, n)
+	g.fieldLensOff = section(88, off, n)
 	off, n = bytesPart(secTbl)
-	snap.secTblOff = section(96, off, n)
+	g.secTblOff = section(96, off, n)
 	off, n = place(part{spans: b.secs}, secLen)
-	snap.secDataOff = section(104, off, n)
+	g.secDataOff = section(104, off, n)
 	for f := range fieldCount {
-		fm := &snap.fields[f]
+		avg := 0.0
+		if n := len(b.docs); n > 0 {
+			avg = max(float64(g.fieldTotals[f])/float64(n), 1.0)
+		}
+		fm := &g.fields[f]
 		fm.dictCount = fields[f].dictCount
 		fm.dictOff, _ = piecesPart(fields[f].dict)
 		fm.termOff, fm.termLen = piecesPart(fields[f].terms)
 		fm.postOff, fm.postLen = piecesPart(fields[f].posts)
-		binary.LittleEndian.PutUint64(hdr[segAvgFieldLenOff+f*8:], math.Float64bits(snap.AvgFieldLen[f]))
+		binary.LittleEndian.PutUint64(hdr[segAvgFieldLenOff+f*8:], math.Float64bits(avg))
 		base := segFieldMetaOff + f*24
 		putRange(base, fm.dictOff, fm.dictCount)
 		putRange(base+8, fm.termOff, fm.termLen)
@@ -534,10 +561,10 @@ func (b *builder) writeSegment(snap *Snapshot, dir string, meta pieces, fields *
 		if err := write(seg); err != nil {
 			return err
 		}
-		snap.segData = seg.buf
+		g.segData = seg.buf
 		return nil
 	}
-	dst := filepath.Join(dir, segmentFileName)
+	dst := filepath.Join(dir, name)
 	if err := atomicWriteIndexFile(dst, func(f io.Writer) error {
 		w := bufio.NewWriterSize(f, 256<<10)
 		if err := write(w); err != nil {
@@ -557,7 +584,8 @@ func (b *builder) writeSegment(snap *Snapshot, dir string, meta pieces, fields *
 		}
 		return domain.NewError(domain.ErrKindIndex, "saved index segment has an unexpected size")
 	}
-	snap.segData, snap.unmapFn = raw, unmap
+	g.segData, g.unmapFn = raw, unmap
+	g.file = filepath.Base(dir) + "/" + name
 	return nil
 }
 

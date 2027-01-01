@@ -30,13 +30,13 @@ func TestPhraseIndexMatchesTextSearch(t *testing.T) {
 		docs = append(docs, makeTestDoc(fmt.Sprintf("d%03d", i), text(rng.Intn(5)), text(rng.Intn(120)), "guide", domain.PublicScope(), fmt.Sprintf("%d.md", i)))
 	}
 	for _, memory := range []int{0, runMemory} {
-		s, err := buildSnapshot("", "g", 1, 1, analyzer.NewBuiltinEngine(), docs, nil, memory)
+		s, err := testSnapshot("", "g", 1, 1, docs, nil, memory)
 		if err != nil {
 			t.Fatal(err)
 		}
-		quick, body := make([]string, len(s.Docs)), make([]string, len(s.Docs))
-		for i := range s.Docs {
-			quick[i] = normalizePhraseText(quickText(&s.Docs[i]))
+		quick, body := make([]string, s.total), make([]string, s.total)
+		for i := range s.total {
+			quick[i] = normalizePhraseText(quickText(s.doc(uint32(i))))
 			body[i] = normalizePhraseText(s.loadDocBody(uint32(i)))
 		}
 		answered, read := 0, 0
@@ -55,7 +55,7 @@ func TestPhraseIndexMatchesTextSearch(t *testing.T) {
 				continue
 			}
 			answered++
-			for id := range s.Docs {
+			for id := range s.total {
 				want := strings.Contains(quick[id], phrase) || strings.Contains(body[id], phrase)
 				if m.yes[id] && !want || want && !m.yes[id] && !m.check[id] {
 					t.Fatalf("memory %d, phrase %q, doc %d: text search %v, index yes=%v check=%v", memory, phrase, id, want, m.yes[id], m.check[id])

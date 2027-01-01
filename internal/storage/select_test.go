@@ -3,7 +3,6 @@ package storage
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/LeeYudok/dok3search-go/internal/domain"
@@ -41,7 +40,7 @@ func TestSelectDocumentsReadsBodiesAndReportsPackErrors(t *testing.T) {
 	if len(got) != 20 || got[0].ID != "d00" || got[0].Body != "body 00" || got[19].Body != "body 38" {
 		t.Fatalf("SelectDocuments = %d docs, first %+v", len(got), got[0])
 	}
-	pack := filepath.Join(dir, "documents_bodies.pack")
+	pack := st.packs[0].path
 	info, err := os.Stat(pack)
 	if err != nil {
 		t.Fatal(err)

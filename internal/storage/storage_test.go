@@ -124,8 +124,8 @@ func TestBodyPackBatchRoundTripAndLazyLoad(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "documents_meta.json.gz")); err != nil {
 		t.Fatalf("missing documents_meta.json.gz: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "documents_bodies.pack")); err != nil {
-		t.Fatalf("missing documents_bodies.pack: %v", err)
+	if len(st.packs) != 1 {
+		t.Fatalf("%d body packs after one batch", len(st.packs))
 	}
 
 	// Reopen and verify lazy GetDocument, ListDocumentMetas, and ListDocuments.

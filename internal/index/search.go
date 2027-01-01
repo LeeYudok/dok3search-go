@@ -2,7 +2,6 @@ package index
 
 import (
 	"cmp"
-	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -23,7 +22,7 @@ type scoredDoc struct {
 }
 
 func (s *Snapshot) getScratch() *scoreScratch {
-	n := len(s.Docs)
+	n := s.total
 	select {
 	case sc := <-s.scratchPool:
 		if len(sc.scores) == n {
@@ -46,7 +45,7 @@ func (s *Snapshot) getScratch() *scoreScratch {
 }
 
 func (s *Snapshot) putScratch(sc *scoreScratch) {
-	if sc == nil || len(sc.scores) != len(s.Docs) {
+	if sc == nil || len(sc.scores) != s.total {
 		return
 	}
 	select {
@@ -93,7 +92,7 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 		Snapshot:            s.Meta,
 	}
 	hasLive := delta != nil && len(delta.Matches) > 0
-	if len(effectiveScopes) == 0 || (len(s.Docs) == 0 && !hasLive) {
+	if len(effectiveScopes) == 0 || (s.live == 0 && !hasLive) {
 		return emptyResp
 	}
 
@@ -105,7 +104,8 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 		for _, sc := range effectiveScopes {
 			if sc.String() == "public" {
 				allAllowed = true
-				allowedCount = len(s.Docs)
+				allowed = s.liveMask
+				allowedCount = s.live
 				break
 			}
 		}
@@ -113,12 +113,15 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 			return emptyResp
 		}
 	} else {
-		allowed = make([]bool, len(s.Docs))
-		for _, scope := range effectiveScopes {
-			for _, docID := range s.DocsByScope[scope.String()] {
-				if !allowed[docID] {
-					allowed[docID] = true
-					allowedCount++
+		allowed = make([]bool, s.total)
+		for i := range s.parts {
+			p := &s.parts[i]
+			for _, scope := range effectiveScopes {
+				for _, id := range p.docsByScope[scope.String()] {
+					if docID := p.base + id; !allowed[docID] && !p.dead.has(id) {
+						allowed[docID] = true
+						allowedCount++
+					}
 				}
 			}
 		}
@@ -133,18 +136,7 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 	var candidates []scoredDoc
 
 	if freeQuery == "" && len(ops.PathTerms) == 0 && len(ops.ExtTerms) == 0 && len(ops.SymbolTerms) == 0 {
-		candidates = make([]scoredDoc, 0, allowedCount)
-		if allAllowed {
-			for i := range len(s.Docs) {
-				candidates = append(candidates, scoredDoc{docID: uint32(i), score: 1.0})
-			}
-		} else {
-			for i, ok := range allowed {
-				if ok {
-					candidates = append(candidates, scoredDoc{docID: uint32(i), score: 1.0})
-				}
-			}
-		}
+		candidates = s.allCandidates(allowed, allowedCount)
 	} else if norm.SearchMode == domain.ModeIdent {
 		candidates = s.scoreIdentMode(freeQuery, allowed)
 	} else if norm.SearchMode == domain.ModeSemantic {
@@ -158,18 +150,7 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 			candidates = s.scoreHybridMode(keyword, sims, allowed)
 		}
 	} else if freeQuery == "" {
-		candidates = make([]scoredDoc, 0, allowedCount)
-		if allAllowed {
-			for i := range len(s.Docs) {
-				candidates = append(candidates, scoredDoc{docID: uint32(i), score: 1.0})
-			}
-		} else {
-			for i, ok := range allowed {
-				if ok {
-					candidates = append(candidates, scoredDoc{docID: uint32(i), score: 1.0})
-				}
-			}
-		}
+		candidates = s.allCandidates(allowed, allowedCount)
 	} else {
 		candidates = s.scoreBM25Candidates(eng, freeQuery, norm.WantsFuzzy(), allowed)
 	}
@@ -178,7 +159,7 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 	unfiltered := make([]scoredDoc, 0, len(candidates))
 	preMatched := s.operatorAndPhraseMatchesInDocOrder(candidates, ops)
 	for ci, c := range candidates {
-		doc := &s.Docs[c.docID]
+		doc := s.doc(c.docID)
 		if delta != nil && delta.state(doc) != "current" {
 			continue
 		}
@@ -197,7 +178,7 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 
 	// Live candidates use virtual IDs after the immutable snapshot. They have
 	// no section offsets. Merge before computing facets, ordering and pages.
-	base := uint32(len(s.Docs))
+	base := uint32(s.total)
 	if hasLive {
 		for i := range delta.Matches {
 			d := &delta.Matches[i]
@@ -208,7 +189,7 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 	}
 	docAt := func(id uint32) *StoredDoc {
 		if id < base {
-			return &s.Docs[id]
+			return s.doc(id)
 		}
 		return &delta.Matches[id-base]
 	}
@@ -254,11 +235,14 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 
 	// Sort filtered hits deterministically.
 	// When freeQuery is empty with default relevance sort, all scores are 1.0 and
-	// s.Docs is already ordered ascending by ID in BuildSnapshot.
+	// allCandidates already returns them in ID order.
 	alreadySortedByID := !hasLive && freeQuery == "" && norm.Sort == domain.SortRelevance
 	if !alreadySortedByID {
-		sort.Slice(filtered, func(i, j int) bool {
-			a, b := docAt(filtered[i].docID), docAt(filtered[j].docID)
+		before := func(x, y scoredDoc) bool {
+			if norm.Sort == domain.SortRelevance && x.score != y.score {
+				return x.score > y.score
+			}
+			a, b := docAt(x.docID), docAt(y.docID)
 			switch norm.Sort {
 			case domain.SortDateDesc:
 				if a.Date != b.Date {
@@ -274,11 +258,12 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 					return al < bl
 				}
 			}
-			if filtered[i].score != filtered[j].score {
-				return filtered[i].score > filtered[j].score
+			if x.score != y.score {
+				return x.score > y.score
 			}
 			return a.ID < b.ID
-		})
+		}
+		sortFirst(filtered, norm.Page*norm.Limit, before)
 	}
 
 	totalHits := len(filtered)
@@ -404,9 +389,64 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 	}
 }
 
+// sortFirst puts the first n of docs, in order, at the front. The rest keep no
+// particular order: a result page does not need them sorted.
+func sortFirst(docs []scoredDoc, n int, before func(x, y scoredDoc) bool) {
+	if n > 0 && n < len(docs)/4 {
+		// A heap of the best n seen so far with the worst of them on top.
+		top := docs[:n]
+		down := func(i int) {
+			for {
+				c := 2*i + 1
+				if c >= n {
+					return
+				}
+				if c+1 < n && before(top[c], top[c+1]) {
+					c++
+				}
+				if !before(top[i], top[c]) {
+					return
+				}
+				top[i], top[c] = top[c], top[i]
+				i = c
+			}
+		}
+		for i := n/2 - 1; i >= 0; i-- {
+			down(i)
+		}
+		for i := n; i < len(docs); i++ {
+			if before(docs[i], top[0]) {
+				docs[i], top[0] = top[0], docs[i]
+				down(0)
+			}
+		}
+		docs = top
+	}
+	sort.Slice(docs, func(i, j int) bool { return before(docs[i], docs[j]) })
+}
+
+// allCandidates returns every allowed document in ID order.
+func (s *Snapshot) allCandidates(allowed []bool, count int) []scoredDoc {
+	out := make([]scoredDoc, 0, count)
+	if len(s.parts) > 1 {
+		for _, id := range s.idOrder() {
+			if allowed == nil || allowed[id] {
+				out = append(out, scoredDoc{docID: id, score: 1.0})
+			}
+		}
+		return out
+	}
+	for id := range uint32(s.total) {
+		if allowed == nil || allowed[id] {
+			out = append(out, scoredDoc{docID: id, score: 1.0})
+		}
+	}
+	return out
+}
+
 func (s *Snapshot) scoreSemanticMode(sims similarities, allowed []bool) []scoredDoc {
 	var out []scoredDoc
-	for i := range len(s.Docs) {
+	for i := range s.total {
 		if allowed != nil && !allowed[i] {
 			continue
 		}
@@ -433,7 +473,7 @@ func (s *Snapshot) scoreHybridMode(bm25List []scoredDoc, sims similarities, allo
 		sim := sims.at(c.docID)
 		combined[c.docID] = 0.7*normScore + 0.3*max(sim, 0)
 	}
-	for i := range len(s.Docs) {
+	for i := range s.total {
 		if allowed != nil && !allowed[i] {
 			continue
 		}
@@ -466,10 +506,10 @@ const rrfK = 60
 // removed first so they do not use up ranks. When one ranking is empty the
 // order of the other is kept.
 func (s *Snapshot) scoreHybridRRF(keyword []scoredDoc, sims similarities, allowed []bool, filters domain.SearchFilters) []scoredDoc {
-	keyword = slices.DeleteFunc(keyword, func(c scoredDoc) bool { return !matchesBaseFilters(&s.Docs[c.docID], filters) })
+	keyword = slices.DeleteFunc(keyword, func(c scoredDoc) bool { return !matchesBaseFilters(s.doc(c.docID), filters) })
 	var vector []scoredDoc
-	for i := range len(s.Docs) {
-		if allowed != nil && !allowed[i] || !matchesBaseFilters(&s.Docs[i], filters) {
+	for i := range s.total {
+		if allowed != nil && !allowed[i] || !matchesBaseFilters(s.doc(uint32(i)), filters) {
 			continue
 		}
 		if sim := sims.at(uint32(i)); sim > sims.keyless {
@@ -523,12 +563,8 @@ func (s *Snapshot) scoreIdentMode(query string, allowed []bool) []scoredDoc {
 		}
 	}
 	target := string(appendLowerASCII(nil, raw))
-	_, postSlice, ok := s.lookupTerm(fieldIdent, target)
-	if !ok {
-		return nil
-	}
 	var out []scoredDoc
-	forEachPosting(postSlice, func(docID, _ uint32) {
+	s.eachPosting(fieldIdent, target, func(docID, _ uint32) {
 		if allowed != nil && !allowed[docID] {
 			return
 		}
@@ -541,7 +577,6 @@ func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, f
 	if freeQuery == "" {
 		return nil
 	}
-	numDocs := float64(len(s.Docs))
 	sc := s.getScratch()
 	defer s.putScratch(sc)
 
@@ -556,23 +591,7 @@ func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, f
 	}
 
 	addPostingToScratch := func(field int, term string, boost float64) {
-		dfU, postSlice, ok := s.lookupTerm(field, term)
-		if !ok || dfU == 0 {
-			return
-		}
-		df := float64(dfU)
-		idf := math.Log(1.0 + (numDocs-df+0.5)/(df+0.5))
-		avgLen := s.AvgFieldLen[field]
-		weight := fieldWeights[field] * boost
-		forEachPosting(postSlice, func(docID, freq uint32) {
-			if allowed != nil && !allowed[docID] {
-				return
-			}
-			tf := float64(freq)
-			dl := float64(s.fieldLen(field, docID))
-			denom := tf + bm25K1*(1.0-bm25B+bm25B*(dl/avgLen))
-			addScratch(docID, weight*idf*((tf*(bm25K1+1.0))/denom))
-		})
+		s.scoreTerm(field, term, boost, allowed, &sc.pairs, addScratch)
 	}
 
 	extractScratch := func() []scoredDoc {
@@ -599,23 +618,7 @@ func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, f
 
 	scoreTermIntoMap := func(dst map[uint32]float64, term string, boost float64) {
 		for _, field := range primaryFields {
-			dfU, postSlice, ok := s.lookupTerm(field, term)
-			if !ok || dfU == 0 {
-				continue
-			}
-			df := float64(dfU)
-			idf := math.Log(1.0 + (numDocs-df+0.5)/(df+0.5))
-			avgLen := s.AvgFieldLen[field]
-			weight := fieldWeights[field] * boost
-			forEachPosting(postSlice, func(docID, freq uint32) {
-				if allowed != nil && !allowed[docID] {
-					return
-				}
-				tf := float64(freq)
-				dl := float64(s.fieldLen(field, docID))
-				denom := tf + bm25K1*(1.0-bm25B+bm25B*(dl/avgLen))
-				dst[docID] += weight * idf * ((tf * (bm25K1 + 1.0)) / denom)
-			})
+			s.scoreTerm(field, term, boost, allowed, &sc.pairs, func(docID uint32, score float64) { dst[docID] += score })
 		}
 	}
 
@@ -746,11 +749,7 @@ func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, f
 		}
 		gramHits := make(map[uint32]int)
 		for _, g := range uniqueGrams {
-			_, postSlice, ok := s.lookupTerm(fieldBodyNgram, g)
-			if !ok {
-				continue
-			}
-			forEachPosting(postSlice, func(docID, _ uint32) {
+			s.eachPosting(fieldBodyNgram, g, func(docID, _ uint32) {
 				if allowed == nil || allowed[docID] {
 					gramHits[docID]++
 				}
@@ -830,7 +829,7 @@ func (s *Snapshot) operatorAndPhraseMatchesInDocOrder(candidates []scoredDoc, op
 	var read []string
 	for _, ci := range order {
 		c := candidates[ci]
-		doc := &s.Docs[c.docID]
+		doc := s.doc(c.docID)
 		if !s.matchesOperators(c.docID, doc, ops) {
 			continue
 		}
@@ -881,10 +880,10 @@ func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchR
 	// A key counts as matched only through a returned document, like rs: once
 	// maxFiles files are returned, further keys stay unmatched.
 	seenDoc := make(map[uint32]bool)
-	lookup := func(index map[string][]uint32, key string) bool {
+	lookup := func(index func(*segPart) map[string][]uint32, key string) bool {
 		matched := false
-		for _, docID := range index[key] {
-			doc := &s.Docs[docID]
+		for _, docID := range s.withKey(index, key) {
+			doc := s.doc(docID)
 			if !principal.Allows(doc.AclScope) {
 				continue
 			}
@@ -922,21 +921,40 @@ func (s *Snapshot) LookupFiles(principal domain.Principal, req domain.FileBatchR
 		return matched
 	}
 	for _, p := range req.Paths {
-		if !lookup(s.DocsByPathExact, normalizePath(p)) {
+		if !lookup(byPath, normalizePath(p)) {
 			res.Unmatched = append(res.Unmatched, p)
 		}
 	}
 	for _, id := range req.SvcIDs {
-		if !lookup(s.DocsBySvcID, id) {
+		if !lookup(func(p *segPart) map[string][]uint32 { return p.files.bySvcID }, id) {
 			res.Unmatched = append(res.Unmatched, id)
 		}
 	}
 	for _, n := range req.Names {
-		if !lookup(s.DocsByName, n) {
+		if !lookup(func(p *segPart) map[string][]uint32 { return p.files.byName }, n) {
 			res.Unmatched = append(res.Unmatched, n)
 		}
 	}
 	return res
+}
+
+func byPath(p *segPart) map[string][]uint32 { return p.files.byPath }
+
+// withKey returns the live documents listed under key, in ID order.
+func (s *Snapshot) withKey(index func(*segPart) map[string][]uint32, key string) []uint32 {
+	var out []uint32
+	for i := range s.parts {
+		p := &s.parts[i]
+		for _, id := range index(p)[key] {
+			if !p.dead.has(id) {
+				out = append(out, p.base+id)
+			}
+		}
+	}
+	if len(s.parts) > 1 {
+		sort.Slice(out, func(i, j int) bool { return s.doc(out[i]).ID < s.doc(out[j]).ID })
+	}
+	return out
 }
 
 func (s *Snapshot) matchesOperators(docID uint32, doc *StoredDoc, ops domain.ParsedQueryOperators) bool {
@@ -1154,8 +1172,8 @@ func (idx *Index) FetchPathCandidates(principal domain.Principal, path string) [
 	snap := idx.acquire()
 	defer snap.release()
 	var out []string
-	for _, docID := range snap.DocsByPathExact[normalizePath(path)] {
-		doc := &snap.Docs[docID]
+	for _, docID := range snap.withKey(byPath, normalizePath(path)) {
+		doc := snap.doc(docID)
 		if principal.Allows(doc.AclScope) {
 			out = append(out, doc.ID)
 		}

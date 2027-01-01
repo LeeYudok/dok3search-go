@@ -33,9 +33,7 @@ func (idx *Index) SetVectors(v Vectors) { idx.vectors = v }
 func (idx *Index) EachDoc(fn func(*StoredDoc)) {
 	s := idx.acquire()
 	defer s.release()
-	for i := range s.Docs {
-		fn(&s.Docs[i])
-	}
+	s.eachDoc(fn)
 }
 
 // modelSearch runs a semantic or hybrid request with the model's similarities.
@@ -90,15 +88,19 @@ func (s *Snapshot) similarities(eng *analyzer.Engine, query string, allowed []bo
 	}
 	if x.model == nil {
 		qVec := eng.EmbedText(query)
-		return similarities{func(id uint32) float64 { return float64(s.cosineEmbed(id, qVec)) }, 0.08, minHybridSim}
+		return similarities{func(id uint32) float64 { return float64(s.cosineEmbed(id, &qVec)) }, 0.08, minHybridSim}
 	}
-	sims := make([]float64, len(s.Docs))
+	sims := make([]float64, s.total)
 	best := 0.0
-	for i := range s.Docs {
-		if allowed != nil && !allowed[i] || !matchesBaseFilters(&s.Docs[i], filters) {
+	for i := range s.total {
+		if allowed != nil && !allowed[i] {
 			continue
 		}
-		if v, ok := x.model(&s.Docs[i]); ok {
+		doc := s.doc(uint32(i))
+		if !matchesBaseFilters(doc, filters) {
+			continue
+		}
+		if v, ok := x.model(doc); ok {
 			sims[i] = v
 			best = max(best, v)
 		}

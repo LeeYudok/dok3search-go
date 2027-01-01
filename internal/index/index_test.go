@@ -133,15 +133,15 @@ func TestPersistRoundTripAndCorruption(t *testing.T) {
 	}
 	snap := idx.Commit(nil)
 	dir := t.TempDir()
-	if err := snap.SaveToDir(dir); err != nil {
-		t.Fatalf("SaveToDir: %v", err)
+	if err := saveToDir(snap, dir); err != nil {
+		t.Fatalf("saveToDir: %v", err)
 	}
 	loaded, err := LoadFromDir(dir, eng)
 	if err != nil {
 		t.Fatalf("LoadFromDir: %v", err)
 	}
-	if len(loaded.Docs) != 20 {
-		t.Fatalf("loaded docs = %d, want 20", len(loaded.Docs))
+	if loaded.DocCount() != 20 {
+		t.Fatalf("loaded docs = %d, want 20", loaded.DocCount())
 	}
 	req := domain.DefaultSearchRequest()
 	req.Query = "폐쇄망"
