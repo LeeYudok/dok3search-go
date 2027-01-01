@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -18,55 +19,65 @@ type packBlock struct {
 	err     error
 }
 
-// packReader loads bodies from the body pack as it was when the reader was
+// packReader loads bodies from the body packs as they were when the reader was
 // made. It opens the file per read: Windows cannot replace an open file.
 type packReader struct {
-	path    string
-	start   int64
-	offsets []uint32
-	index   map[string]bodyRef
+	store *Store // told about bodies that cannot be read
+	packs []*bodyPack
 
 	mu     sync.Mutex
-	blocks map[uint32]*packBlock
-	order  []uint32
+	blocks map[blockKey]*packBlock
+	order  []blockKey
+}
+
+type blockKey struct {
+	pack  *bodyPack
+	block uint32
 }
 
 func (s *Store) packReaderLocked() *packReader {
-	return &packReader{
-		path:    filepath.Join(s.root, "documents_bodies.pack"),
-		start:   s.bodyStart,
-		offsets: s.bodyOffsets,
-		index:   s.bodyIndex,
-		blocks:  make(map[uint32]*packBlock),
-	}
+	return &packReader{store: s, packs: s.packs, blocks: make(map[blockKey]*packBlock)}
+}
+
+func (r *packReader) has(id string) bool {
+	_, _, ok := findBody(r.packs, id)
+	return ok
 }
 
 func (r *packReader) load(d *domain.Document) error {
-	ref, ok := r.index[d.ID]
+	pack, ref, ok := findBody(r.packs, d.ID)
 	if !ok || d.Body != "" {
 		return nil
 	}
+	err := r.read(d, pack, ref)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		r.store.bodyDamaged.Store(true)
+	}
+	return err
+}
+
+func (r *packReader) read(d *domain.Document, pack *bodyPack, ref bodyRef) error {
+	key := blockKey{pack, ref.blockIdx}
 	r.mu.Lock()
-	b := r.blocks[ref.blockIdx]
+	b := r.blocks[key]
 	if b == nil {
 		if len(r.order) >= packCacheBlocks {
 			delete(r.blocks, r.order[0])
 			r.order = r.order[1:]
 		}
 		b = &packBlock{}
-		r.blocks[ref.blockIdx] = b
-		r.order = append(r.order, ref.blockIdx)
+		r.blocks[key] = b
+		r.order = append(r.order, key)
 	}
 	r.mu.Unlock()
-	b.once.Do(func() { b.entries, b.err = readBodyPackBlock(r.path, r.start, r.offsets, ref.blockIdx) })
+	b.once.Do(func() { b.entries, b.err = readBodyPackBlock(pack.path, pack.start, pack.offsets, ref.blockIdx) })
 	if b.err != nil {
 		return b.err
 	}
-	for i := range b.entries {
-		if e := &b.entries[i]; e.ID == d.ID {
-			d.Body, d.Markdown, d.Sections = e.Body, e.Markdown, e.Sections
-			return nil
-		}
+	if i := int(ref.entryIdx); i < len(b.entries) && b.entries[i].ID == d.ID {
+		e := &b.entries[i]
+		d.Body, d.Markdown, d.Sections = e.Body, e.Markdown, e.Sections
+		return nil
 	}
 	return domain.NewError(domain.ErrKindStorage, "body pack is missing document "+d.ID)
 }
@@ -142,9 +153,25 @@ func (b *BodyStash) Keep(d *domain.Document) {
 	b.mu.Unlock()
 }
 
+// Stored reports whether the store has a body for id, without reading it.
+func (b *BodyStash) Stored(id string) bool { return b.pack.has(id) }
+
 // Readable reports whether the stored body of d can still be read.
 func (b *BodyStash) Readable(d domain.Document) bool {
-	return b.pack.load(&d) == nil
+	return b.pack.has(d.ID) && b.pack.load(&d) == nil
+}
+
+// Changed names the documents recorded with Put.
+func (b *BodyStash) Changed() map[string]bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make(map[string]bool)
+	for id, ref := range b.refs {
+		if !ref.stored {
+			out[id] = true
+		}
+	}
+	return out
 }
 
 // Load fills in what Put or Keep recorded for d.ID and leaves other documents

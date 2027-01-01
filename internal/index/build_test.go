@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,6 +22,24 @@ func buildTestDocs(n int) []domain.Document {
 		docs = append(docs, d)
 	}
 	return docs
+}
+
+// testSnapshot builds docs into one segment with a given memory budget.
+func testSnapshot(dir, genID string, epoch, seq uint64, docs []domain.Document, load LoadBody, memory int) (*Snapshot, error) {
+	eng, meta := analyzer.NewBuiltinEngine(), snapshotMeta(genID, epoch, seq)
+	segs, err := buildSegments(dir, meta, eng, docs, load, memory)
+	if err != nil {
+		return nil, err
+	}
+	return newSnapshot(meta, eng.Version(), liveParts(segs))
+}
+
+// saveToDir writes a one-segment snapshot the way 0.4.1 stored a generation.
+func saveToDir(s *Snapshot, dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, segmentFileName), s.parts[0].segData, 0o644)
 }
 
 // TestBuildIsIndependentOfMemoryBudget: a build that spills postings after
@@ -45,11 +64,11 @@ func TestBuildIsIndependentOfMemoryBudget(t *testing.T) {
 	}
 	for _, memory := range []int{0, 64 << 10, runMemory} {
 		dir := t.TempDir()
-		got, err := buildSnapshot(dir, "gen-x", 1, 2, eng, metas, load, memory)
+		got, err := testSnapshot(dir, "gen-x", 1, 2, metas, load, memory)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(want.segData, got.segData) {
+		if !bytes.Equal(want.parts[0].segData, got.parts[0].segData) {
 			t.Errorf("memory %d: segment differs from the in-memory build", memory)
 		}
 		entries, err := os.ReadDir(dir)

@@ -17,6 +17,8 @@ var bodyPackMagic = [8]byte{'D', 'O', 'K', '3', 'B', 'D', 'Y', 1}
 
 const bodyPackBlockSize = 16
 
+var errPackTooLarge = domain.NewError(domain.ErrKindStorage, "body pack would exceed the 4 GiB format limit")
+
 type bodyRef struct {
 	blockIdx uint32
 	entryIdx uint16
@@ -247,7 +249,7 @@ func stageBodyPack(path string, docs []domain.Document, load func(*domain.Docume
 				}
 				at += int64(len(comp[i]))
 				if at > math.MaxUint32 {
-					return domain.NewError(domain.ErrKindStorage, "body pack would exceed the 4 GiB format limit")
+					return errPackTooLarge
 				}
 				offsets[lo+i+1] = uint32(at)
 			}
@@ -342,71 +344,4 @@ func readBodyPackBlock(path string, blocksStart int64, offsets []uint32, blockId
 		return nil, domain.WrapError(domain.ErrKindStorage, "read body pack block", rErr)
 	}
 	return decodeBodyBlock(comp)
-}
-
-func readAllBodyPack(path string, blocksStart int64, offsets []uint32) (map[string]storedBodyEntry, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, domain.WrapError(domain.ErrKindStorage, "read body pack file", err)
-	}
-	blockCount := len(offsets) - 1
-	if blockCount <= 0 {
-		return map[string]storedBodyEntry{}, nil
-	}
-	decoded := make([][]storedBodyEntry, blockCount)
-	workers := runtime.NumCPU()
-	if workers > blockCount {
-		workers = blockCount
-	}
-	if workers < 1 {
-		workers = 1
-	}
-	var firstErr error
-	var errMu sync.Mutex
-	var wg sync.WaitGroup
-	jobs := make(chan int, blockCount)
-	for b := range blockCount {
-		jobs <- b
-	}
-	close(jobs)
-	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for b := range jobs {
-				lo := blocksStart + int64(offsets[b])
-				hi := blocksStart + int64(offsets[b+1])
-				if hi > int64(len(raw)) || lo < 0 || lo > hi {
-					errMu.Lock()
-					if firstErr == nil {
-						firstErr = domain.NewError(domain.ErrKindStorage, "body pack block bounds invalid")
-					}
-					errMu.Unlock()
-					return
-				}
-				entries, err := decodeBodyBlock(raw[lo:hi])
-				if err != nil {
-					errMu.Lock()
-					if firstErr == nil {
-						firstErr = err
-					}
-					errMu.Unlock()
-					return
-				}
-				decoded[b] = entries
-			}
-		}()
-	}
-	wg.Wait()
-	if firstErr != nil {
-		return nil, firstErr
-	}
-
-	out := make(map[string]storedBodyEntry, blockCount*bodyPackBlockSize)
-	for _, entries := range decoded {
-		for _, e := range entries {
-			out[e.ID] = e
-		}
-	}
-	return out, nil
 }

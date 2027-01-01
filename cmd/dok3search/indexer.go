@@ -20,6 +20,7 @@ import (
 	"github.com/LeeYudok/dok3search-go/internal/classifier"
 	"github.com/LeeYudok/dok3search-go/internal/connectors"
 	"github.com/LeeYudok/dok3search-go/internal/domain"
+	"github.com/LeeYudok/dok3search-go/internal/index"
 	"github.com/LeeYudok/dok3search-go/internal/indexmgr"
 	"github.com/LeeYudok/dok3search-go/internal/parser"
 	"github.com/LeeYudok/dok3search-go/internal/search"
@@ -320,8 +321,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 	slots := make([]parseSlot, len(metas))
 	workers := runtime.GOMAXPROCS(0)
 	if putOriginal != nil {
-		// Workers also fsync each original blob; oversubscribe so parsing
-		// continues while some workers wait on the disk.
+		// Workers also wait for the disk; oversubscribe so parsing continues.
 		workers *= 2
 	}
 	if workers > len(metas) {
@@ -801,7 +801,14 @@ func (a *adminRuntime) SyncAll(trigger string, mode domain.IndexJobMode) (domain
 func (a *adminRuntime) syncSources(trigger string, mode domain.IndexJobMode, jobSource *string, want func(domain.RegisteredSource) bool) (domain.IndexJobRecord, error) {
 	a.syncMu.Lock()
 	defer a.syncMu.Unlock()
-	return a.syncSourcesLocked(trigger, mode, jobSource, want)
+	damaged := a.svc.Store().BodiesDamaged()
+	rec, err := a.syncSourcesLocked(trigger, mode, jobSource, want)
+	if err != nil && !damaged && a.svc.Store().BodiesDamaged() {
+		// The job met a stored body it cannot read. The next run checks all
+		// of them and parses the files of the damaged ones again.
+		return a.syncSourcesLocked(trigger, mode, jobSource, want)
+	}
+	return rec, err
 }
 
 // syncSourcesLocked rescans the sources accepted by want and builds the next
@@ -857,6 +864,8 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 	if err != nil {
 		return fail(err)
 	}
+	// Kept bodies are not read unless one turned out to be damaged.
+	checkBodies := store.BodiesDamaged()
 	existingDoc := store.GetDocument
 	var stashDoc, loadBody func(*domain.Document) error
 	if stash != nil {
@@ -865,7 +874,7 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		// An unchanged document whose stored text cannot be read is parsed again.
 		existingDoc = func(id string) (domain.Document, bool) {
 			d, _, ok := store.GetDocumentMeta(id)
-			if !ok || !stash.Readable(d) {
+			if !ok || !stash.Stored(id) || checkBodies && !stash.Readable(d) {
 				return domain.Document{}, false
 			}
 			stash.Keep(&d)
@@ -1076,13 +1085,22 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		// write or generation activation fails, the store, journal, served
 		// generation, and in-memory state all stay on the previous generation.
 		// ReplaceAllLoaded bumps the store sequence by one.
-		prep, err := a.mgr.PrepareGeneration(allDocs, loadBody, store.CurrentSequence()+1)
+		store.ApplyLocked(allDocs)
+		base := store.CurrentSequence()
+		var changed map[string]bool // nil: everything is new
+		var prep *indexmgr.PreparedGeneration
+		if mode != domain.IndexJobFull && stash != nil {
+			changed = stash.Changed()
+			prep, err = a.mgr.PrepareUpdate(allDocs, changed, loadBody, base, base+1)
+		} else {
+			prep, err = a.mgr.PrepareGeneration(allDocs, loadBody, base+1)
+		}
 		if err != nil {
 			return fail(err)
 		}
 		var gen indexmgr.GenerationRecord
 		activateCalled := false
-		if _, err := store.ReplaceAllLoaded(allDocs, loadBody, allOriginals, allFilenames, func() error {
+		if _, err := store.ReplaceChanged(allDocs, changed, loadBody, allOriginals, allFilenames, func() error {
 			activateCalled = true
 			var actErr error
 			gen, actErr = a.mgr.Activate(prep)
@@ -1092,6 +1110,9 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 				a.mgr.Discard(prep)
 			}
 			return fail(err)
+		}
+		if checkBodies {
+			store.ClearBodiesDamaged()
 		}
 		g := gen.GenerationID
 		rec.ActiveGeneration = &g
@@ -1107,13 +1128,11 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 			live[d.ID] = true
 		}
 		var stale []string
-		if snap := idx.Snapshot(); snap != nil {
-			for i := range snap.Docs {
-				if !live[snap.Docs[i].ID] {
-					stale = append(stale, snap.Docs[i].ID)
-				}
+		idx.EachDoc(func(d *index.StoredDoc) {
+			if !live[d.ID] {
+				stale = append(stale, d.ID)
 			}
-		}
+		})
 		for _, id := range stale {
 			idx.DeleteDocument(id)
 		}
@@ -1555,12 +1574,13 @@ func (a *adminRuntime) UpdateClassification(id string, req domain.UpdateClassifi
 	// rebuild never overwrites or resurrects a concurrent change.
 	a.syncMu.Lock()
 	defer a.syncMu.Unlock()
+	base := a.svc.Store().CurrentSequence()
 	cls, _, err := a.svc.Store().UpdateClassification(id, req)
 	if err != nil {
 		return domain.DocumentClassification{}, err
 	}
 	if a.mgr != nil {
-		if _, err := a.mgr.RebuildAndActivate(); err != nil {
+		if _, err := a.mgr.UpdateAndActivate(map[string]bool{id: true}, base); err != nil {
 			return domain.DocumentClassification{}, err
 		}
 	}
@@ -1625,11 +1645,12 @@ func (a *adminRuntime) UpsertDocument(id string, req domain.UpsertDocumentReques
 		Body:       req.Body,
 		Sections:   parsed.Sections,
 	}
+	base := a.svc.Store().CurrentSequence()
 	if _, err := a.svc.Store().UpsertDocument(doc, raw, id+".md"); err != nil {
 		return domain.Document{}, err
 	}
 	if a.mgr != nil {
-		if _, err := a.mgr.RebuildAndActivate(); err != nil {
+		if _, err := a.mgr.UpdateAndActivate(map[string]bool{id: true}, base); err != nil {
 			return domain.Document{}, err
 		}
 	} else {
@@ -1649,12 +1670,13 @@ func (a *adminRuntime) DeleteDocument(id string) (bool, error) {
 	// rebuild never overwrites or resurrects a concurrent change.
 	a.syncMu.Lock()
 	defer a.syncMu.Unlock()
+	base := a.svc.Store().CurrentSequence()
 	deleted, _, err := a.svc.Store().DeleteDocument(id)
 	if err != nil || !deleted {
 		return deleted, err
 	}
 	if a.mgr != nil {
-		if _, err := a.mgr.RebuildAndActivate(); err != nil {
+		if _, err := a.mgr.UpdateAndActivate(map[string]bool{id: true}, base); err != nil {
 			return false, err
 		}
 	} else {

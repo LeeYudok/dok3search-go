@@ -33,11 +33,11 @@ func (idx *Index) SearchWithChanges(p domain.Principal, r domain.SearchRequest, 
 	r = r.Normalized()
 	p.AllowedScopes = p.EffectiveScopes(r.RequestedScope)
 	delta := load(p, r, func(id string) (domain.AclScope, bool) {
-		i, ok := s.DocByID[id]
+		p, i, ok := s.find(id)
 		if !ok {
 			return domain.AclScope{}, false
 		}
-		return s.Docs[i].AclScope, true
+		return p.docs[i].AclScope, true
 	})
 	// Never label an incomplete scan as current. Unsupported formats are
 	// individually shadowed and do not invalidate the remaining matches.

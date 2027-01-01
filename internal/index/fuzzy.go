@@ -124,7 +124,7 @@ func jamoEditDistanceBounded(a, b string, maxDist int) int {
 }
 
 // fuzzyLookupTerms scans the sorted flat dictionary in field for terms within Levenshtein distance <= maxDist.
-func (s *Snapshot) fuzzyLookupTerms(field int, target string, maxDist, maxMatches int) []string {
+func (s *segPart) fuzzyLookupTerms(field int, target string, maxDist, maxMatches int) []string {
 	fm := s.fields[field]
 	if fm.dictCount == 0 || len(target) < 4 || maxDist <= 0 || maxMatches <= 0 {
 		return nil
@@ -144,6 +144,10 @@ func (s *Snapshot) fuzzyLookupTerms(field int, target string, maxDist, maxMatche
 	}
 
 	data := s.segData
+	live := func(eOff uint32) bool {
+		next := binary.LittleEndian.Uint32(data[eOff+dictEntrySize+12:])
+		return s.liveTerm(data[fm.postOff+binary.LittleEndian.Uint32(data[eOff+12:]) : fm.postOff+next])
+	}
 	dictBase := fm.dictOff
 	termBase := fm.termOff
 
@@ -191,12 +195,12 @@ func (s *Snapshot) fuzzyLookupTerms(field int, target string, maxDist, maxMatche
 			continue
 		}
 		if targetIsHangul {
-			if editDistanceBounded(targetJamo, decomposeHangulJamo(candStr), maxDist) <= maxDist {
+			if editDistanceBounded(targetJamo, decomposeHangulJamo(candStr), maxDist) <= maxDist && live(eOff) {
 				matches = append(matches, candStr)
 			}
 			continue
 		}
-		if editDistanceBounded(targetRunes, []rune(candStr), maxDist) <= maxDist {
+		if editDistanceBounded(targetRunes, []rune(candStr), maxDist) <= maxDist && live(eOff) {
 			matches = append(matches, candStr)
 		}
 	}

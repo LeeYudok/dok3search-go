@@ -10,7 +10,7 @@ import (
 )
 
 // TestSourceMutationsRollbackOnStorageAndGenerationFailures verifies issue #26:
-// when any of documents_bodies.pack, journal.jsonl, documents_meta.json.gz, or
+// when any of the new body pack, journal.jsonl, documents_meta.json.gz, or
 // generations/generation_state.json cannot be written, both CreateSource and
 // DeleteSource leave the store, served generation, source registry, and
 // restart state exactly as they were before the failed operation.
@@ -19,7 +19,7 @@ func TestSourceMutationsRollbackOnStorageAndGenerationFailures(t *testing.T) {
 		name    string
 		relPath string
 	}{
-		{name: "body_pack", relPath: "documents_bodies.pack"},
+		{name: "body_pack", relPath: "documents_bodies-00000001.pack"},
 		{name: "meta", relPath: "documents_meta.json.gz"},
 		{name: "journal", relPath: "journal.jsonl"},
 		{name: "generation_state", relPath: filepath.Join("generations", "generation_state.json")},
@@ -45,11 +45,12 @@ func TestSourceMutationsRollbackOnStorageAndGenerationFailures(t *testing.T) {
 
 			target := filepath.Join(dataDir, tc.relPath)
 			origBytes, err := os.ReadFile(target)
-			if err != nil {
+			newFile := tc.name == "body_pack" // does not exist before the operation
+			if err != nil && !newFile {
 				t.Fatalf("read %s: %v", tc.relPath, err)
 			}
 			obstruct := func() {
-				if err := os.Remove(target); err != nil {
+				if err := os.Remove(target); err != nil && !newFile {
 					t.Fatalf("remove %s: %v", tc.relPath, err)
 				}
 				if err := os.Mkdir(target, 0o755); err != nil {
@@ -59,6 +60,9 @@ func TestSourceMutationsRollbackOnStorageAndGenerationFailures(t *testing.T) {
 			restore := func() {
 				if err := os.Remove(target); err != nil {
 					t.Fatalf("remove dir %s: %v", tc.relPath, err)
+				}
+				if newFile {
+					return
 				}
 				if err := os.WriteFile(target, origBytes, 0o644); err != nil {
 					t.Fatalf("restore %s: %v", tc.relPath, err)
@@ -95,8 +99,10 @@ func TestSourceMutationsRollbackOnStorageAndGenerationFailures(t *testing.T) {
 			assertUnchanged("after failed CreateSource", rt, svc)
 
 			// 2) DeleteSource failure
-			if err := rt.DeleteSource("pt"); err == nil {
-				t.Fatalf("DeleteSource pt unexpectedly succeeded with obstructed %s", tc.relPath)
+			if !newFile { // deleting writes no bodies
+				if err := rt.DeleteSource("pt"); err == nil {
+					t.Fatalf("DeleteSource pt unexpectedly succeeded with obstructed %s", tc.relPath)
+				}
 			}
 			assertUnchanged("after failed DeleteSource", rt, svc)
 

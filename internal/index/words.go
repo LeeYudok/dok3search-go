@@ -168,7 +168,7 @@ type phraseMatch struct {
 }
 
 // wordPostings collects the postings of all terms accepted by match.
-func (s *Snapshot) wordPostings(match func(term []byte) bool) [][]byte {
+func (s *segment) wordPostings(match func(term []byte) bool) [][]byte {
 	fm := s.fields[fieldWords]
 	var out [][]byte
 	for i := range fm.dictCount {
@@ -182,9 +182,9 @@ func (s *Snapshot) wordPostings(match func(term []byte) bool) [][]byte {
 	return out
 }
 
-// findPhrase looks a normalized phrase up in the positional field. It reports
-// false when the phrase cannot be answered from it.
-func (s *Snapshot) findPhrase(phrase string) (phraseMatch, bool) {
+// findPhrase marks the segment's documents that hold a normalized phrase in m.
+// It reports false when the phrase cannot be answered from the index.
+func (s *segment) findPhrase(phrase string, m phraseMatch) bool {
 	var words []phraseWord
 	var texts []string
 	ok, check := true, false
@@ -195,7 +195,7 @@ func (s *Snapshot) findPhrase(phrase string) (phraseMatch, bool) {
 		words = append(words, phraseWord{offset: uint32(n), gap: gap})
 	})
 	if !ok || n == 0 {
-		return phraseMatch{}, false
+		return false
 	}
 	// A phrase may start or end inside a word of the text.
 	openStart := strings.HasPrefix(phrase, texts[0])
@@ -255,7 +255,7 @@ func (s *Snapshot) findPhrase(phrase string) (phraseMatch, bool) {
 		}
 		return 1 // one position holds one word, so keys are distinct
 	})
-	docs := make([]bool, len(s.Docs))
+	docs := make([]bool, len(s.docs))
 	for i := 1; i < len(words) && len(starts) > 0; i++ {
 		clear(docs)
 		for _, st := range starts {
@@ -287,7 +287,6 @@ func (s *Snapshot) findPhrase(phrase string) (phraseMatch, bool) {
 		}
 		starts = kept
 	}
-	m := phraseMatch{yes: make([]bool, len(s.Docs)), check: make([]bool, len(s.Docs))}
 	for _, st := range starts {
 		if check || st.unsure {
 			m.check[st.key>>32] = true
@@ -295,5 +294,5 @@ func (s *Snapshot) findPhrase(phrase string) (phraseMatch, bool) {
 			m.yes[st.key>>32] = true
 		}
 	}
-	return m, true
+	return true
 }

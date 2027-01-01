@@ -89,38 +89,8 @@ type scoreScratch struct {
 	scores []float64
 	seen   []uint32
 	dirty  []uint32
+	pairs  []uint32 // postings buffer of scoreTerm
 	gen    uint32
-}
-
-// Snapshot is an immutable, lock-free searchable index state backed by a Zap-style flat DOK3IDX2 byte segment.
-type Snapshot struct {
-	Meta            domain.SearchSnapshotMeta
-	AnalyzerVersion uint64
-	Docs            []StoredDoc
-	DocByID         map[string]uint32
-	DocsByScope     map[string][]uint32
-	DocsByPathExact map[string][]uint32 // exact relative path → docs
-	DocsByName      map[string][]uint32 // file name (last path segment) → docs
-	DocsBySvcID     map[string][]uint32 // domain.SvcIDOf(file name) → docs
-	AvgFieldLen     [fieldCount]float64
-	allPublic       bool
-	segData         []byte
-	unmapFn         func() error
-	bodyBlockCount  uint32
-	bodyTblOff      uint32
-	bodyDataOff     uint32
-	embedOff        uint32
-	fieldLensOff    uint32
-	secTblOff       uint32
-	secDataOff      uint32
-	fields          [fieldCount]fieldSegMeta
-	scratchPool     chan *scoreScratch
-
-	// refs = in-flight readers + (1 while the Index still owns it) - 1, so the
-	// zero value means "owned, no readers". It reaches -1 exactly once, when the
-	// owner has retired the snapshot and the last reader has left; only then is
-	// the mmap released. A retired snapshot refuses new readers.
-	refs atomic.Int64
 }
 
 // tryAcquire registers a reader unless the snapshot is already released.
@@ -206,7 +176,7 @@ func (idx *Index) SnapshotMeta() domain.SearchSnapshotMeta {
 
 // DocCount returns the number of documents in the active snapshot.
 func (idx *Index) DocCount() int {
-	return len(idx.snap.Load().Docs)
+	return idx.snap.Load().live
 }
 
 // SwapSnapshot atomically replaces the active search snapshot (used by Blue-Green indexmgr).

@@ -8,10 +8,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
-	"math"
 	"os"
-	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
@@ -45,47 +42,7 @@ type docBodyContent struct {
 	Sections []StoredSection
 }
 
-// SaveToDir writes the immutable DOK3IDX2 segment (already encoded with CRC32 footer) atomically to dir/index.dok3.
-func (s *Snapshot) SaveToDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return domain.WrapError(domain.ErrKindIndex, "create index dir", err)
-	}
-	dst := filepath.Join(dir, segmentFileName)
-	return atomicWriteIndexFile(dst, func(w io.Writer) error {
-		_, err := w.Write(s.segData)
-		return err
-	})
-}
-
-// Close releases any underlying OS mmap resources held by this Snapshot.
-func (s *Snapshot) Close() error {
-	if s != nil && s.unmapFn != nil {
-		return s.unmapFn()
-	}
-	return nil
-}
-
-// LoadFromDir memory-maps (Unix) or reads (Windows) dir/index.dok3 into an immutable Snapshot with zero posting-map heap allocations.
-func LoadFromDir(dir string, eng *analyzer.Engine) (*Snapshot, error) {
-	if eng == nil {
-		eng = analyzer.NewBuiltinEngine()
-	}
-	src := filepath.Join(dir, segmentFileName)
-	raw, unmap, err := mapFileReadOnly(src)
-	if err != nil {
-		return nil, err
-	}
-	snap, err := openSegmentBytes(raw, unmap, eng, true)
-	if err != nil {
-		if unmap != nil {
-			_ = unmap()
-		}
-		return nil, err
-	}
-	return snap, nil
-}
-
-func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, verifyCRC bool) (*Snapshot, error) {
+func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, verifyCRC bool) (*segment, error) {
 	if len(raw) < segHeaderSize+4 {
 		return nil, domain.NewError(domain.ErrKindIndex, "index segment truncated")
 	}
@@ -106,7 +63,6 @@ func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, veri
 	}
 
 	schemaVer := binary.LittleEndian.Uint32(raw[8:12])
-	aclVer := binary.LittleEndian.Uint32(raw[12:16])
 	docCount := binary.LittleEndian.Uint32(raw[16:20])
 	bodyBlockCount := binary.LittleEndian.Uint32(raw[20:24])
 	analyzerVer := binary.LittleEndian.Uint64(raw[24:32])
@@ -147,12 +103,6 @@ func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, veri
 		return nil, domain.NewError(domain.ErrKindIndex, "index segment header section bounds invalid")
 	}
 
-	var avgFieldLen [fieldCount]float64
-	for f := range fieldCount {
-		bits := binary.LittleEndian.Uint64(raw[segAvgFieldLenOff+f*8 : segAvgFieldLenOff+(f+1)*8])
-		avgFieldLen[f] = math.Float64frombits(bits)
-	}
-
 	var fields [fieldCount]fieldSegMeta
 	for f := range fieldCount {
 		base := segFieldMetaOff + f*24
@@ -177,73 +127,28 @@ func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, veri
 		return nil, err
 	}
 
-	n := len(docs)
-	docByID := make(map[string]uint32, n)
-	docsByScope := make(map[string][]uint32)
-	lookup := newFileLookup()
-	allPublic := true
-	for i := range n {
-		d := &docs[i]
-		docID := uint32(i)
-		docByID[d.ID] = docID
-		scopeKey := d.AclScope.String()
-		if scopeKey != "public" {
-			allPublic = false
-		}
-		docsByScope[scopeKey] = append(docsByScope[scopeKey], docID)
-		lookup.add(d.PathExact, docID)
+	g := newSegment(docs)
+	g.genID, g.epoch, g.seq = genID, epoch, seq
+	g.analyzerVersion = analyzerVer
+	g.segData, g.unmapFn = raw, unmap
+	g.bodyBlockCount = bodyBlockCount
+	g.bodyTblOff, g.bodyDataOff = bodyTblOff, bodyDataOff
+	g.embedOff, g.fieldLensOff = embedOff, fieldLensOff
+	g.secTblOff, g.secDataOff = secTblOff, secDataOff
+	g.fields = fields
+	if err := g.sumFieldLens(); err != nil {
+		return nil, err
 	}
-
-	poolCap := runtime.NumCPU() * 2
-	if poolCap < 8 {
-		poolCap = 8
-	}
-
-	snap := &Snapshot{
-		Meta: domain.SearchSnapshotMeta{
-			GenerationID:          genID,
-			Epoch:                 epoch,
-			SchemaVersion:         schemaVer,
-			AclPolicyVersion:      aclVer,
-			AppliedChangeSequence: seq,
-			ReaderState:           domain.ReaderReady,
-		},
-		AnalyzerVersion: analyzerVer,
-		Docs:            docs,
-		DocByID:         docByID,
-		DocsByScope:     docsByScope,
-		DocsByPathExact: lookup.byPath,
-		DocsByName:      lookup.byName,
-		DocsBySvcID:     lookup.bySvcID,
-		AvgFieldLen:     avgFieldLen,
-		allPublic:       allPublic,
-		segData:         raw,
-		unmapFn:         unmap,
-		bodyBlockCount:  bodyBlockCount,
-		bodyTblOff:      bodyTblOff,
-		bodyDataOff:     bodyDataOff,
-		embedOff:        embedOff,
-		fieldLensOff:    fieldLensOff,
-		secTblOff:       secTblOff,
-		secDataOff:      secDataOff,
-		fields:          fields,
-		scratchPool:     make(chan *scoreScratch, poolCap),
-	}
-	if unmap != nil {
-		runtime.SetFinalizer(snap, func(s *Snapshot) {
-			_ = s.Close()
-		})
-	}
-	return snap, nil
+	return g, nil
 }
 
-func (s *Snapshot) fieldLen(field int, docID uint32) uint32 {
-	n := uint32(len(s.Docs))
+func (s *segment) fieldLen(field int, docID uint32) uint32 {
+	n := uint32(len(s.docs))
 	off := s.fieldLensOff + (uint32(field)*n+docID)*4
 	return binary.LittleEndian.Uint32(s.segData[off : off+4])
 }
 
-func (s *Snapshot) cosineEmbed(docID uint32, qVec [analyzer.EmbeddingDim]float32) float32 {
+func (s *segment) cosineEmbed(docID uint32, qVec *[analyzer.EmbeddingDim]float32) float32 {
 	base := s.embedOff + docID*analyzer.EmbeddingDim
 	if int(base)+analyzer.EmbeddingDim > len(s.segData) {
 		return 0
@@ -256,7 +161,7 @@ func (s *Snapshot) cosineEmbed(docID uint32, qVec [analyzer.EmbeddingDim]float32
 	return dot / 127.0
 }
 
-func (s *Snapshot) lookupTerm(field int, term string) (uint32, []byte, bool) {
+func (s *segment) lookupTerm(field int, term string) (uint32, []byte, bool) {
 	fm := s.fields[field]
 	if fm.dictCount == 0 || term == "" {
 		return 0, nil, false
@@ -331,21 +236,18 @@ func forEachPosting(postBytes []byte, fn func(docID, freq uint32)) {
 	}
 }
 
-func (s *Snapshot) loadDocBody(docID uint32) string {
-	return s.loadDocBodyCached(nil, docID)
-}
-
 // bodyBlockCache remembers the most recently inflated body block during one
 // search. Scans that test many consecutive candidates (quoted phrases with no
 // free-text terms) otherwise inflate the same 16-document block once per doc.
 type bodyBlockCache struct {
+	seg   *segment
 	block uint32
 	valid bool
 	raw   []byte
 }
 
-func (s *Snapshot) loadDocBodyCached(bc *bodyBlockCache, docID uint32) string {
-	if int(docID) >= len(s.Docs) || s.bodyBlockCount == 0 {
+func (s *segment) loadDocBodyCached(bc *bodyBlockCache, docID uint32) string {
+	if int(docID) >= len(s.docs) || s.bodyBlockCount == 0 {
 		return ""
 	}
 	blockIdx := docID / bodySegBlockSize
@@ -364,7 +266,7 @@ func (s *Snapshot) loadDocBodyCached(bc *bodyBlockCache, docID uint32) string {
 		}
 		return body
 	}
-	if !bc.valid || bc.block != blockIdx {
+	if !bc.valid || bc.seg != s || bc.block != blockIdx {
 		c := getFlateCodec()
 		raw, err := c.inflate(comp)
 		if err != nil {
@@ -374,7 +276,7 @@ func (s *Snapshot) loadDocBodyCached(bc *bodyBlockCache, docID uint32) string {
 		}
 		bc.raw = append(bc.raw[:0], raw...)
 		putFlateCodec(c)
-		bc.block = blockIdx
+		bc.seg, bc.block = s, blockIdx
 		bc.valid = true
 	}
 	body, err := bodyEntryFromRaw(bc.raw, entryIdx)
@@ -384,8 +286,8 @@ func (s *Snapshot) loadDocBodyCached(bc *bodyBlockCache, docID uint32) string {
 	return body
 }
 
-func (s *Snapshot) loadDocSections(docID uint32) []StoredSection {
-	if int(docID) >= len(s.Docs) {
+func (s *segment) loadDocSections(docID uint32) []StoredSection {
+	if int(docID) >= len(s.docs) {
 		return nil
 	}
 	tblPos := s.secTblOff + docID*4
