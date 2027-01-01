@@ -21,6 +21,7 @@ type segment struct {
 	docByID     map[string]uint32
 	docsByScope map[string][]uint32
 	files       fileLookup
+	facets      facetGroups
 	fieldTotals [fieldCount]uint64 // summed field lengths
 	allPublic   bool
 
@@ -58,6 +59,7 @@ func newSegment(docs []StoredDoc) *segment {
 		docByID:     make(map[string]uint32, len(docs)),
 		docsByScope: make(map[string][]uint32),
 		files:       newFileLookup(),
+		facets:      newFacetGroups(docs),
 		allPublic:   true,
 	}
 	for i := range docs {
@@ -290,98 +292,6 @@ func (s *Snapshot) eachPosting(field int, term string, fn func(docID, freq uint3
 		p := &s.parts[i]
 		if _, post, ok := p.lookupTerm(field, term); ok {
 			forEachPosting(post, func(id, freq uint32) { fn(p.base+id, freq) })
-		}
-	}
-}
-
-// scoreTerm adds the BM25 score of term in field for every allowed document.
-// allowed is never nil when the snapshot has dead documents.
-func (s *Snapshot) scoreTerm(field int, term string, boost float64, allowed []bool, buf *[]uint32, add func(docID uint32, score float64)) {
-	type list struct {
-		p    *segPart
-		post []byte
-		live []uint32 // (document, frequency) pairs, for a segment with dead documents
-	}
-	var lists []list
-	df := 0
-	*buf = (*buf)[:0]
-	for i := range s.parts {
-		p := &s.parts[i]
-		n, post, ok := p.lookupTerm(field, term)
-		if !ok || n == 0 {
-			continue
-		}
-		l := list{p: p, post: post}
-		if p.dead == nil {
-			df += int(n)
-		} else {
-			// The document frequency must not count dead documents.
-			start := len(*buf)
-			forEachPosting(post, func(id, freq uint32) {
-				if !p.dead.has(id) {
-					*buf = append(*buf, id, freq)
-				}
-			})
-			l.live = (*buf)[start:]
-			df += len(l.live) / 2
-		}
-		lists = append(lists, l)
-	}
-	if df == 0 {
-		return
-	}
-	idf := math.Log(1.0 + (float64(s.live)-float64(df)+0.5)/(float64(df)+0.5))
-	avgLen := s.AvgFieldLen[field]
-	weight := fieldWeights[field] * boost
-	for _, l := range lists {
-		base := l.p.base
-		n := len(l.p.docs)
-		lens := l.p.segData[int(l.p.fieldLensOff)+field*n*4:][:n*4]
-		mask := allowed
-		if mask != nil {
-			mask = mask[base:][:n]
-		}
-		// This is the hot loop of a keyword search: the postings are decoded
-		// in place instead of through forEachPosting.
-		var id, freq uint32
-		for post, i := l.post, 0; ; {
-			if l.p.dead != nil {
-				if i >= len(l.live) {
-					break
-				}
-				id, freq = l.live[i], l.live[i+1]
-				i += 2
-			} else {
-				if len(post) == 0 {
-					break
-				}
-				delta, k := uint64(post[0]), 1
-				if delta >= 0x80 {
-					if delta, k = binary.Uvarint(post); k <= 0 {
-						break
-					}
-				}
-				post = post[k:]
-				if len(post) == 0 {
-					break
-				}
-				f, k := uint64(post[0]), 1
-				if f >= 0x80 {
-					if f, k = binary.Uvarint(post); k <= 0 {
-						break
-					}
-				}
-				post = post[k:]
-				id += uint32(delta)
-				freq = uint32(f)
-			}
-			if mask != nil && !mask[id] {
-				continue
-			}
-			tf := float64(freq)
-			dl := float64(binary.LittleEndian.Uint32(lens[id*4:]))
-			denom := tf + bm25K1*(1.0-bm25B+bm25B*(dl/avgLen))
-			add(base+id, weight*idf*((tf*(bm25K1+1.0))/denom))
 		}
 	}
 }
