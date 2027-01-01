@@ -83,7 +83,7 @@ func NewEngine(profile Profile, kodic *KodicDictionary, synonyms *SynonymTable) 
 	}
 	ver := BuiltinAnalyzerVersion
 	if profile != ProfileBuiltin {
-		ver = 110
+		ver = 120
 		switch profile {
 		case ProfileLindera:
 			ver += 1
@@ -92,6 +92,9 @@ func NewEngine(profile Profile, kodic *KodicDictionary, synonyms *SynonymTable) 
 		case ProfileNoriDiscard:
 			ver += 3
 		}
+		// Another dictionary splits words differently, so the index must be
+		// built again.
+		ver += uint64(kodic.checksum) << 8
 	}
 	return &Engine{
 		profile:  profile,

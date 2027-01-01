@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -75,6 +77,7 @@ type KodicDictionary struct {
 	unknownByCat  map[uint16][]int
 	spaceCatIndex int
 	spacePenalty  map[string]int32
+	checksum      uint32 // of the file and the user words
 }
 
 // KodicMorpheme is one segmented token from Viterbi decoding.
@@ -94,7 +97,12 @@ func LoadKodicDictionary(path string) (*KodicDictionary, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read kodic dictionary %s: %w", path, err)
 	}
-	return ReadKodicDictionary(data)
+	d, err := ReadKodicDictionary(data)
+	if err != nil {
+		return nil, err
+	}
+	d.checksum = crc32.ChecksumIEEE(data)
+	return d, nil
 }
 
 // SaveKodicDictionary writes a KodicDictionary atomically to path.
@@ -497,6 +505,10 @@ func nextSentenceBreak(text string, start int) int {
 	if limit > len(text) {
 		limit = len(text)
 	}
+	// Do not cut a character in two.
+	for limit < len(text) && limit > start+1 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
 	for i := start; i < limit; {
 		r, sz := decodeRuneAt(text, i)
 		i += sz
@@ -525,12 +537,14 @@ func (d *KodicDictionary) segmentSentence(sentence string, baseOffset int) []Kod
 		return nil
 	}
 	byteOffsets := make([]int, n+1)
-	pos := 0
-	for i, r := range runes {
+	// Not the length of the runes: a byte that is not UTF-8 counts as one rune
+	// whose own encoding is longer.
+	i := 0
+	for pos := range sentence {
 		byteOffsets[i] = pos
-		pos += len(string(r))
+		i++
 	}
-	byteOffsets[n] = pos
+	byteOffsets[n] = len(sentence)
 
 	endsAt := make([][]kodicEdge, n+1)
 	endsAt[0] = []kodicEdge{{pathCost: 0, prevEnd: -1, prevIdx: -1, rightID: 0}}
@@ -831,6 +845,10 @@ func MergeUserEntries(d *KodicDictionary, user []KodicBuildEntry) *KodicDictiona
 		combined,
 	)
 	merged.Penalties = d.Penalties
+	merged.checksum = d.checksum
+	for _, e := range user {
+		merged.checksum = crc32.Update(merged.checksum, crc32.IEEETable, fmt.Appendf(nil, "%s\t%d\t%d\t%d\t%s\n", e.Surface, e.LeftID, e.RightID, e.Cost, e.Features))
+	}
 	merged.initDerived()
 	return merged
 }
@@ -1326,10 +1344,12 @@ func isKodicStopPOS(pos string) bool {
 	if pos == "" {
 		return false
 	}
-	if strings.HasPrefix(pos, "J") || strings.HasPrefix(pos, "E") || strings.HasPrefix(pos, "S") {
+	if strings.HasPrefix(pos, "J") || strings.HasPrefix(pos, "E") {
 		return true
 	}
-	return false
+	// Symbols, but not Latin (SL), Chinese (SH) or number (SN) words: queries
+	// look for those, and nginx를 has no other term with nginx.
+	return strings.HasPrefix(pos, "S") && !strings.HasPrefix(pos, "SL") && !strings.HasPrefix(pos, "SH") && !strings.HasPrefix(pos, "SN")
 }
 
 // kodicTerms extracts searchable tokens from morphemes according to profile.
