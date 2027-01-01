@@ -11,6 +11,9 @@
 | GET | `/health` | 실행 모드와 문서 수 |
 | GET | `/health/ready` | 준비 상태와 현재 색인 |
 | GET | `/metrics` | 루프백 클라이언트 전용 텍스트 지표. Origin 검사도 적용한다 |
+| GET | `/docs/latest/{path...}` | 이 매뉴얼. 서버에 넣지 않았으면 `404`. 접근 권한을 확인하지 않는다 |
+| GET | `/docs` | 매뉴얼로 넘긴다(`302`) |
+| GET | `/docs/{id...}` | 예전 문서 화면의 주소. `/documents/{id...}`로 넘긴다(`302`) |
 | GET | `/api/v1/auth/me` | 호출자, 허용 범위, 관리자 여부 |
 | GET | `/api/v1/corpora` | 검색 대상 문서 집합 |
 

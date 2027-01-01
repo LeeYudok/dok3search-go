@@ -368,7 +368,7 @@ export function HomePage() {
       </main>
       <footer className="shell footer home-footer">
         <span>폐쇄망 문서·코드 검색</span>
-        <a href="/admin">관리</a>
+        <span><a href="/docs/latest/">매뉴얼</a> · <a href="/admin">관리</a></span>
       </footer>
     </div>
   )
@@ -418,8 +418,8 @@ export function SearchPage() {
   function documentUrl(hit: SearchViewResult['hits'][number], page: number) {
     // Search hits carry ids like `local-markdown:samples/.../rust-version.md`;
     // the raw `:` and `/` must be escaped or the URL gains extra path segments
-    // and the single-segment /docs/:id route never matches.
-    const base = searchUrl(query, category, page, topic, exact).replace('/search', '/docs/' + encodeURIComponent(hit.documentId))
+    // and the single-segment /documents/:id route never matches.
+    const base = searchUrl(query, category, page, topic, exact).replace('/search', '/documents/' + encodeURIComponent(hit.documentId))
     return hit.matchedSectionId ? base + '#' + encodeURIComponent(hit.matchedSectionId) : base
   }
 
@@ -617,7 +617,7 @@ const adminMatch = /^\/admin(?:\/(sources|jobs|analyzers))?\/?$/.exec(path)
 // Document ids contain `:` and `/` (`local-markdown:samples/…/*.md`). Encoded
 // links keep %2F in the path, and freshly pasted raw links arrive with real
 // slashes, so the detail route must not be limited to a single segment.
-const detail = /^\/docs\/(.+)\/?$/.exec(path)
+const detail = /^\/documents\/(.+)\/?$/.exec(path)
 const legacyIds: Record<string, string> = {
   'design-design-md': 'design-index-md',
   'design-design-yaml': 'design-map-yaml',

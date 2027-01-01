@@ -132,6 +132,8 @@ jobs:
           persist-credentials: false
       - name: Build the container image
         run: docker build -t dok3search:ci .
+      - name: Check the bundled manual
+        run: docker run --rm --entrypoint sh dok3search:ci -c 'grep -q /docs/latest/_astro/ "$DOK3_MANUAL_DIR/index.html"'
       - name: Run the bundled nk as the image user
         run: |
           docker run --rm --entrypoint nk dok3search:ci --version
