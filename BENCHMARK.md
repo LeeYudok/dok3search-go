@@ -12,7 +12,7 @@ Measured on a single local workstation comparing:
 - **Rust**: `rustc 1.100.0`, `cargo 1.100.0` (`--release`)
 - **Reproduce**:
   ```sh
-  RUST_REPO=../dok3search-rs sh bench/compare.sh
+  go run ./scripts/go/benchcompare -rust-repo ../dok3search-rs
   ```
 
 ---

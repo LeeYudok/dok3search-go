@@ -42,6 +42,17 @@
 
 비교 엔진의 설정은 한 번 바꿨다. 처음에는 제목 4배, 소제목 2배의 가중치를 줬는데 Elasticsearch가 구문을 뺀 `test` 32개 중 7개만 맞혔다. 설정을 바꿔 가며 `dev`로 비교하니 본문만 검색할 때가 가장 좋았고, `test`도 17개로 올랐다. 그래서 `dev` 점수가 가장 높은 설정으로 바꿨다. Meilisearch는 설정을 바꿔도 점수가 같았다.
 
+## 실행
+
+저장소 최상위에서 실행한다. macOS와 Linux에서 동작한다. `-work`에는 아직 없는 폴더를 적는다.
+
+```sh
+go run ./scripts/go/scorecard run -engine dok3 -src 문서폴더 -work 새폴더 -bin 실행파일 -out dok3.json
+go run ./scripts/go/scorecard score dok3.json elasticsearch.json solr.json meilisearch.json tantivy.json
+```
+
+dok3search-go를 잴 때는 문서 폴더에 `scorecard-probe.md`를 잠시 만들었다가 지운다. Solr에는 `-java-home`이 필요하다. Tantivy의 `-bin`에는 `tantivy` 패키지를 불러올 수 있는 Python을 적는다.
+
 ## 결과 (2027-01-01)
 
 문서 32,923건(229MB), Apple Silicon Mac, 엔진마다 한 번씩 쟀다. 비교한 버전은 Elasticsearch 9.6.0, Solr 10.1.0, Meilisearch 1.60.2, Tantivy 0.27.0이다. dok3search-go는 0.4.1에 단어 위치 색인, 원본 묶음 저장, 세그먼트 단위 갱신을 더한 것이다. 0.4.1은 구문 검색 p95가 1,498ms, 전체 색인이 118초, 문서 한 건 반영이 5.94초여서 64.9점이었다.

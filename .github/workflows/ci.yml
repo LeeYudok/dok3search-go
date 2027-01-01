@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Install tools
-        run: dnf install -y git tar gzip gcc sqlite python3
+        run: dnf install -y git tar gzip gcc sqlite
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -48,7 +48,7 @@ jobs:
       - name: Run buildcheck
         run: go run ./scripts/go/buildcheck
       - name: Run REST conformance suite
-        run: python3 scripts/check-conformance.py
+        run: go run ./scripts/go/conformance
 
   manual:
     runs-on: ubuntu-latest
@@ -81,7 +81,7 @@ jobs:
           cache: false
       - name: Run REST conformance suite
         shell: bash
-        run: python3 scripts/check-conformance.py
+        run: go run ./scripts/go/conformance
 
   frontend:
     runs-on: ubuntu-latest
