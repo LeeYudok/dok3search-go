@@ -45,6 +45,7 @@ type Store struct {
 	docs            map[string]domain.Document
 	filenames       map[string]string
 	originalsMem    map[string][]byte
+	originals       *originalPacks // nil for an in-memory store
 	classifications map[string]domain.DocumentClassification
 	bodyIndex       map[string]bodyRef
 	bodyOffsets     []uint32
@@ -77,13 +78,15 @@ func NewInMemoryStore(docs []domain.Document) *Store {
 
 // OpenFileStore opens or initializes a durable Store under root.
 func OpenFileStore(root string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Join(root, "originals"), 0o755); err != nil {
-		return nil, domain.WrapError(domain.ErrKindStorage, "create storage dir", err)
+	originals, err := openOriginalPacks(filepath.Join(root, "originals"))
+	if err != nil {
+		return nil, err
 	}
 	CleanupStaleTemps(root)
 
 	s := &Store{
 		root:            root,
+		originals:       originals,
 		docs:            make(map[string]domain.Document),
 		filenames:       make(map[string]string),
 		classifications: make(map[string]domain.DocumentClassification),
@@ -305,7 +308,10 @@ func (s *Store) UpsertDocument(doc domain.Document, originalBytes []byte, filena
 	}
 
 	if s.root != "" {
-		if err := s.writeOriginalLocked(hash, originalBytes); err != nil {
+		if err := s.originals.put(hash, originalBytes); err != nil {
+			return 0, err
+		}
+		if err := s.originals.commit(); err != nil {
 			return 0, err
 		}
 	} else {
@@ -429,15 +435,7 @@ func (s *Store) ReplaceAllLoaded(docs []domain.Document, load func(*domain.Docum
 	}
 
 	if s.root != "" && len(origTasks) > 0 {
-		// Each blob is written, fsynced and renamed: the cost is I/O latency, not CPU,
-		// so overlap more writes than there are cores.
-		workers := max(runtime.GOMAXPROCS(0)*4, 16)
-		if workers > len(origTasks) {
-			workers = len(origTasks)
-		}
-		if workers < 1 {
-			workers = 1
-		}
+		workers := min(runtime.GOMAXPROCS(0), len(origTasks)) // mostly compression
 		jobs := make(chan origTask, len(origTasks))
 		for _, t := range origTasks {
 			jobs <- t
@@ -460,7 +458,7 @@ func (s *Store) ReplaceAllLoaded(docs []domain.Document, load func(*domain.Docum
 						data = []byte(full.Body)
 					}
 					if err == nil {
-						err = s.writeOriginalLocked(t.hash, data)
+						err = s.originals.put(t.hash, data)
 					}
 					if err != nil {
 						errMu.Lock()
@@ -481,6 +479,11 @@ func (s *Store) ReplaceAllLoaded(docs []domain.Document, load func(*domain.Docum
 
 	nextSeq := s.seq + 1
 	if s.root != "" {
+		// Includes what PutOriginal staged during the scan. The metadata below
+		// must never name an original that is not on disk yet.
+		if err := s.originals.commit(); err != nil {
+			return 0, err
+		}
 		packPath := filepath.Join(s.root, "documents_bodies.pack")
 		metaPath := filepath.Join(s.root, "documents_meta.json.gz")
 
@@ -677,9 +680,8 @@ func (s *Store) GetOriginal(id string) (domain.OriginalPayload, error) {
 
 	var raw []byte
 	if root != "" {
-		origPath := originalBlobPath(root, doc.ContentHash)
 		var err error
-		raw, err = os.ReadFile(origPath)
+		raw, err = s.originals.read(doc.ContentHash)
 		if err != nil {
 			return domain.OriginalPayload{}, domain.WrapError(domain.ErrKindStorage, "read original blob", err)
 		}
@@ -725,7 +727,7 @@ func (s *Store) GetAsset(docID, assetPath string) (domain.AssetPayload, error) {
 	var raw []byte
 	if root != "" {
 		var err error
-		raw, err = os.ReadFile(originalBlobPath(root, hash))
+		raw, err = s.originals.read(hash)
 		if err != nil {
 			return domain.AssetPayload{}, domain.WrapError(domain.ErrKindStorage, "read asset blob", err)
 		}
@@ -891,14 +893,15 @@ func (s *Store) persistAllLocked(changed *domain.Document) error {
 }
 
 // PutOriginal stores raw under its SHA-256 content address (a no-op when that
-// blob already exists) and returns the hash. Callers can persist originals as
+// blob already exists) and returns the hash. Callers can store originals as
 // they stream through a scan and drop the bytes, then hand ReplaceAllBatch
 // documents whose ContentHash names the stored blob and no originals entry.
-// It is safe for concurrent use.
+// The blobs become durable together with those documents; until then a restart
+// forgets them. It is safe for concurrent use.
 func (s *Store) PutOriginal(raw []byte) (string, error) {
 	hash := SHA256Hex(raw)
 	if s.root != "" {
-		if err := s.writeOriginalLocked(hash, raw); err != nil {
+		if err := s.originals.put(hash, raw); err != nil {
 			return "", err
 		}
 		return hash, nil
@@ -917,24 +920,7 @@ func (s *Store) hasOriginalLocked(hash string) bool {
 		_, ok := s.originalsMem[hash]
 		return ok
 	}
-	_, err := os.Stat(originalBlobPath(s.root, hash))
-	return err == nil
-}
-
-func (s *Store) writeOriginalLocked(hash string, data []byte) error {
-	p := originalBlobPath(s.root, hash)
-	if _, err := os.Stat(p); err == nil {
-		return nil // Content-addressed blob already exists.
-	}
-	return AtomicWrite(p, data)
-}
-
-func originalBlobPath(root, hash string) string {
-	prefix := "00"
-	if len(hash) >= 2 {
-		prefix = hash[:2]
-	}
-	return filepath.Join(root, "originals", prefix, hash)
+	return s.originals.has(hash)
 }
 
 func (s *Store) appendJournalLocked(entry JournalEntry) error {

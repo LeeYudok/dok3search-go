@@ -58,10 +58,18 @@ func TestFileStoreRoundTripIntegrityAndClassification(t *testing.T) {
 
 	// Corrupt original blob and confirm integrity error.
 	gotDoc, _ := st2.GetDocument("doc-1")
-	blobPath := filepath.Join(dir, "originals", gotDoc.ContentHash[:2], gotDoc.ContentHash)
-	if err := os.WriteFile(blobPath, []byte("tampered"), 0o644); err != nil {
+	pack, e, ok := st2.originals.lookup(mustHash(t, gotDoc.ContentHash))
+	if !ok {
+		t.Fatal("original is not in a pack")
+	}
+	f, err := os.OpenFile(pack.path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte("tampered"), int64(e.off)); err != nil {
 		t.Fatalf("tamper blob: %v", err)
 	}
+	_ = f.Close()
 	if _, err := st2.GetOriginal("doc-1"); !errors.Is(err, domain.ErrStorage) {
 		t.Fatalf("expected ErrStorage on tampered blob, got %v", err)
 	}
