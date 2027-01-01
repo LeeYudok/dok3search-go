@@ -96,9 +96,8 @@ func (s *Store) BodyLoader() func(*domain.Document) error {
 }
 
 type stashRef struct {
-	off    int64
-	n      int
-	stored bool // unchanged document: read it from the current body pack
+	off int64
+	n   int
 }
 
 // BodyStash keeps the bodies of the documents collected by one index job in a
@@ -147,9 +146,11 @@ func (b *BodyStash) Put(d *domain.Document) error {
 }
 
 // Keep marks d as unchanged: Load reads it from the store's current body pack.
+// That is what Load does for every document without a Put, so nothing has to be
+// remembered for the many unchanged ones.
 func (b *BodyStash) Keep(d *domain.Document) {
 	b.mu.Lock()
-	b.refs[d.ID] = stashRef{stored: true}
+	delete(b.refs, d.ID)
 	b.mu.Unlock()
 }
 
@@ -166,24 +167,19 @@ func (b *BodyStash) Changed() map[string]bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	out := make(map[string]bool)
-	for id, ref := range b.refs {
-		if !ref.stored {
-			out[id] = true
-		}
+	for id := range b.refs {
+		out[id] = true
 	}
 	return out
 }
 
-// Load fills in what Put or Keep recorded for d.ID and leaves other documents
-// as they are. It is safe for concurrent use.
+// Load fills in what Put recorded for d.ID, or else the stored body if there is
+// one. It is safe for concurrent use.
 func (b *BodyStash) Load(d *domain.Document) error {
 	b.mu.Lock()
 	ref, ok := b.refs[d.ID]
 	b.mu.Unlock()
 	if !ok {
-		return nil
-	}
-	if ref.stored {
 		return b.pack.load(d)
 	}
 	comp := make([]byte, ref.n)

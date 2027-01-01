@@ -142,7 +142,7 @@ func TestBodyPacksOpenLegacyAndUncommitted(t *testing.T) {
 	if err := os.Rename(st.packs[0].path, filepath.Join(dir, legacyBodyPack)); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := encodeMetaBytes(st.seq, st.docs, st.filenames, st.classifications, nil)
+	raw, err := encodeMetaBytes(st.seq, st.ListDocumentMetas(), st.filenames, st.classifications, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
