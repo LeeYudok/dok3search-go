@@ -33,8 +33,10 @@ type cachedFileEntry struct {
 	DocID       string `json:"doc_id"`
 	Filename    string `json:"filename"`
 	ParserVer   int    `json:"parser_ver,omitempty"`
-	Skipped     bool   `json:"skipped,omitempty"`
-	SkipReason  string `json:"skip_reason,omitempty"`
+	// Converter is the nk release that converted the file, as nk --version prints it.
+	Converter  string `json:"converter,omitempty"`
+	Skipped    bool   `json:"skipped,omitempty"`
+	SkipReason string `json:"skip_reason,omitempty"`
 }
 
 var reMarkdownImage = regexp.MustCompile(`!\[[^\]]*\]\(([^)\r\n]+)\)`)
@@ -195,6 +197,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 		defer root.Close()
 	}
 	nkBin := resolveNarakBin()
+	nkVersion := narakVersion(nkBin)
 	var paths []string
 	err = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -231,6 +234,8 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 		size             int64
 		hasStat          bool
 		cacheHit         bool
+		converter        string
+		outdated         bool // unchanged, but converted by another nk release
 		cachedName       string
 		cachedSkipped    bool
 		cachedSkipReason string
@@ -256,6 +261,9 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 			relSlash: relSlash,
 			docID:    docID,
 		}
+		if narakConvertible(ext) {
+			fm.converter = nkVersion
+		}
 		var info fs.FileInfo
 		if root != nil {
 			info, err = root.Lstat(rel)
@@ -268,7 +276,11 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 			fm.size = info.Size()
 			if !full && prevCache != nil {
 				if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == fm.modTimeNano && cached.Size == fm.size && cached.ParserVer == wantVer {
-					fm.cacheHit = true
+					fm.cacheHit = fm.converter == "" || cached.Converter == fm.converter
+					fm.outdated = !fm.cacheHit && !cached.Skipped
+					if fm.cacheHit {
+						fm.converter = cached.Converter
+					}
 					fm.cachedName = cached.Filename
 					fm.cachedSkipped = cached.Skipped
 					fm.cachedSkipReason = cached.SkipReason
@@ -302,6 +314,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 				DocID:       fm.docID,
 				Filename:    fm.cachedName,
 				ParserVer:   scanCacheVersionForExt(ext, nkBin, reg.OCREnabled()),
+				Converter:   fm.converter,
 				Skipped:     fm.cachedSkipped,
 				SkipReason:  fm.cachedSkipReason,
 			}
@@ -367,6 +380,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 							Size:        fm.size,
 							DocID:       fm.docID,
 							ParserVer:   wantVer,
+							Converter:   fm.converter,
 							Skipped:     true,
 							SkipReason:  reason,
 						},
@@ -386,14 +400,46 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 								DocID:       fm.docID,
 								Filename:    fm.cachedName,
 								ParserVer:   wantVer,
+								Converter:   fm.converter,
 							},
 						}
 						continue
 					}
 				}
 
+				// keepIndexed leaves a file the index already has as it is when the
+				// new nk release cannot convert it or the file cannot be read now.
+				// It is tried again when nk or the file changes.
+				keepIndexed := func() bool {
+					if !fm.outdated || existingDoc == nil {
+						return false
+					}
+					doc, ok := existingDoc(fm.docID)
+					if !ok {
+						return false
+					}
+					docs[idx] = doc
+					slots[idx] = parseSlot{
+						ok:       true,
+						filename: fm.cachedName,
+						hasCache: fm.hasStat,
+						cache: cachedFileEntry{
+							ModTimeNano: fm.modTimeNano,
+							Size:        fm.size,
+							DocID:       fm.docID,
+							Filename:    fm.cachedName,
+							ParserVer:   wantVer,
+							Converter:   fm.converter,
+						},
+					}
+					return true
+				}
+
 				raw, err := readSourceFile(root, fm.absPath, fm.relSlash)
 				if err != nil {
+					if keepIndexed() {
+						continue
+					}
 					reason := fmt.Sprintf("%s: %v", fm.relSlash, err)
 					slots[idx] = parseSlot{
 						skipped:  reason,
@@ -403,13 +449,23 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 							Size:        fm.size,
 							DocID:       fm.docID,
 							ParserVer:   wantVer,
+							Converter:   fm.converter,
 							Skipped:     true,
 							SkipReason:  reason,
 						},
 					}
 					continue
 				}
-				parsed, err := parseDocumentWithNarak(reg, nkBin, fm.relSlash, raw)
+				var parsed domain.ParsedDocument
+				if fm.outdated {
+					parsed, err = convertWithNarak(reg, nkBin, fm.relSlash, raw)
+					if err != nil && keepIndexed() {
+						continue
+					}
+				}
+				if !fm.outdated || err != nil {
+					parsed, err = parseDocumentWithNarak(reg, nkBin, fm.relSlash, raw)
+				}
 				if err != nil {
 					reason := fmt.Sprintf("%s: %v", fm.relSlash, err)
 					slots[idx] = parseSlot{
@@ -420,6 +476,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 							Size:        fm.size,
 							DocID:       fm.docID,
 							ParserVer:   wantVer,
+							Converter:   fm.converter,
 							Skipped:     true,
 							SkipReason:  reason,
 						},
@@ -548,6 +605,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 						DocID:       fm.docID,
 						Filename:    fname,
 						ParserVer:   wantVer,
+						Converter:   fm.converter,
 					},
 				}
 			}

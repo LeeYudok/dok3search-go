@@ -16,6 +16,20 @@ COPY . .
 RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
     go build -trimpath -ldflags='-s -w' -o /out/dok3search ./cmd/dok3search
 
+# nk (narak-go) converts HWP, HWPX, Office and PDF files to Markdown. Point
+# NARAK_REPO at a mirror to build without reaching github.com.
+FROM golang:1.27-bookworm AS narak
+ARG NARAK_REPO=https://github.com/LeeYudok/narak-go.git
+# The commit of nk 0.7.0.
+ARG NARAK_COMMIT=da95dfe9ff4f54b1e1bfadb08cf721478d721b4b
+WORKDIR /build
+RUN git init -q . \
+    && git fetch -q --depth 1 "$NARAK_REPO" "$NARAK_COMMIT" \
+    && git checkout -q FETCH_HEAD \
+    && CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off \
+       go build -trimpath -ldflags='-s -w' -o /out/nk ./cmd/nk \
+    && /out/nk --version
+
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
@@ -25,6 +39,7 @@ RUN apt-get update \
     && install -d -o dok3 -g dok3 /data
 WORKDIR /app
 COPY --from=backend /out/dok3search /usr/local/bin/dok3search
+COPY --from=narak /out/nk /usr/local/bin/nk
 COPY --chown=dok3:dok3 --from=frontend /build/frontend/dist /app/frontend/dist
 COPY --chown=dok3:dok3 frontend/src/samples /app/knowledge/samples
 COPY --chown=dok3:dok3 docs /app/knowledge/manual

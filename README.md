@@ -90,7 +90,7 @@ Every CI run verifies `buildcheck` and the REST conformance suite (`go run ./scr
 
 | Platform | Target | CI Jobs |
 | --- | --- | --- |
-| Ubuntu (Linux) | `linux/amd64` | `buildcheck`, `conformance`, `manual`, `frontend` |
+| Ubuntu (Linux) | `linux/amd64` | `buildcheck`, `conformance`, `manual`, `frontend`, `image` (container build) |
 | Rocky Linux 9.8 (container) | `linux/amd64` | `rocky` (both checks) |
 | Windows | `windows/amd64` | `buildcheck`, `conformance` |
 | macOS | `darwin/arm64` | `buildcheck`, `conformance` |
