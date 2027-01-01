@@ -5,7 +5,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/LeeYudok/dok3search-go/internal/analyzer"
 )
@@ -197,17 +196,19 @@ func (s *Snapshot) scoreTerm(sc *scoreScratch, field int, term string, boost flo
 				}
 			}
 			post = post[k:]
-			if len(post) == 0 {
-				break
-			}
-			freq, k := uint64(post[0]), 1
-			if freq >= 0x80 {
-				if freq, k = binary.Uvarint(post); k <= 0 {
+			id += uint32(delta >> 1)
+			freq := uint64(1)
+			if delta&1 == 0 {
+				if len(post) == 0 {
 					break
 				}
+				if freq, k = uint64(post[0]), 1; freq >= 0x80 {
+					if freq, k = binary.Uvarint(post); k <= 0 {
+						break
+					}
+				}
+				post = post[k:]
 			}
-			post = post[k:]
-			id += uint32(delta)
 			if mask != nil && !mask[id] {
 				continue
 			}
@@ -242,14 +243,17 @@ type wordClause struct {
 	// dict are the parts a dictionary found in a Korean word: all must occur,
 	// each in Korean or in English.
 	dict     []analyzer.QueryPart
+	english  float64 // boost of the English forms in dict
 	optional bool
+	// forms are other inflections or spellings of an English word.
+	forms []string
 	// synonyms count only for a word that is found in no other form.
 	synonyms []string
 }
 
 func newWordClause(eng *analyzer.Engine, q analyzer.QueryWord) wordClause {
 	w := q.Word
-	c := wordClause{whole: strings.ToLower(w), dict: q.Parts, optional: q.Optional}
+	c := wordClause{whole: strings.ToLower(w), dict: q.Parts, english: englishBoost, optional: q.Optional}
 	c.synonyms = eng.Synonyms().Expand(c.whole)
 	if len(c.dict) > 0 {
 		return c
@@ -283,6 +287,9 @@ func (s *Snapshot) postings(c wordClause) int {
 		return n
 	}
 	n := s.termPostings(c.whole) + rarest(c.parts) + rarest(c.koParts)
+	for _, f := range c.forms {
+		n += s.termPostings(f)
+	}
 	if c.stem != "" {
 		n += s.termPostings(c.stem)
 	}
@@ -312,6 +319,9 @@ func (s *Snapshot) scoreClause(sc *scoreScratch, c wordClause, allowed []bool) [
 	}
 	parts, koParts := all(c.parts), all(c.koParts)
 	s.scoreWord(sc, c.whole, 1.0, allowed)
+	for _, f := range c.forms {
+		s.scoreWord(sc, f, formBoost, allowed)
+	}
 	sc.addAll(parts)
 	if c.stem != "" {
 		s.scoreWord(sc, c.stem, 0.95, allowed)
@@ -354,7 +364,7 @@ func (s *Snapshot) scoreDictClause(sc *scoreScratch, c wordClause, allowed []boo
 			}
 			mask = left
 		}
-		if lists[i] = s.scorePart(sc, c.dict[i], c.optional, mask); len(lists[i]) == 0 {
+		if lists[i] = s.scorePart(sc, c.dict[i], c.english, c.optional, mask); len(lists[i]) == 0 {
 			lists = nil
 			break
 		}
@@ -372,7 +382,7 @@ func (s *Snapshot) scoreDictClause(sc *scoreScratch, c wordClause, allowed []boo
 // are one word to the reader, so only the best of them counts. Those of an
 // optional word are not looked up in the body, where words such as "use" are in
 // almost every document.
-func (s *Snapshot) scorePart(sc *scoreScratch, p analyzer.QueryPart, optional bool, allowed []bool) []scoredDoc {
+func (s *Snapshot) scorePart(sc *scoreScratch, p analyzer.QueryPart, english float64, optional bool, allowed []bool) []scoredDoc {
 	fields := keywordFields[:]
 	if optional {
 		fields = fields[:len(fields)-1]
@@ -380,7 +390,7 @@ func (s *Snapshot) scorePart(sc *scoreScratch, p analyzer.QueryPart, optional bo
 	var best []scoredDoc
 	for _, en := range p.English {
 		for _, field := range fields {
-			s.scoreTerm(sc, field, en, englishBoost, allowed)
+			s.scoreTerm(sc, field, en, english, allowed)
 		}
 		found := sc.take()
 		if len(best) == 0 {
@@ -406,13 +416,18 @@ func (s *Snapshot) partPostings(p analyzer.QueryPart) int {
 	return n
 }
 
-// termPostings returns the number of postings of term in all keyword fields.
+// termPostings returns the number of postings of term in all keyword fields,
+// without those of dead documents: scores must not depend on them.
 func (s *Snapshot) termPostings(term string) int {
 	n := 0
 	for _, field := range keywordFields {
 		for i := range s.parts {
-			df, _, _ := s.parts[i].lookupTerm(field, term)
+			p := &s.parts[i]
+			df, post, _ := p.lookupTerm(field, term)
 			n += int(df)
+			if p.dead != nil {
+				n -= p.deadPostings(post)
+			}
 		}
 	}
 	return n
@@ -570,7 +585,13 @@ func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, f
 
 	words := analyzer.Words(freeQuery)
 	if len(words) > 0 {
-		found := s.scoreWords(eng, sc, words, allowed)
+		var found []scoredDoc
+		if fuzzy {
+			found = s.scoreAnyWords(eng, sc, words, allowed)
+		}
+		if len(found) == 0 {
+			found = s.scoreWords(eng, sc, words, allowed)
+		}
 		passes := func(d scoredDoc) bool { return within == nil || within(d.docID) }
 		if fuzzy && eng.UsesDictionary() && !slices.ContainsFunc(found, passes) {
 			if most := s.scoreMostWords(eng, sc, words, allowed, within); len(most) > 0 {
@@ -587,26 +608,9 @@ func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, f
 	}
 
 	// Levenshtein fuzzy fallback over sorted term dictionaries before char n-gram fallback.
-	fuzzyFields := [...]int{fieldTitle, fieldSymbols, fieldBody}
 	for _, w := range words {
-		whole := strings.ToLower(w)
-		rLen := utf8.RuneCountInString(whole)
-		if rLen < 4 {
-			continue
-		}
-		maxDist := 1
-		if rLen >= 7 {
-			maxDist = 2
-		}
-		seenTerm := make(map[string]bool)
-		for _, f := range fuzzyFields {
-			for _, ft := range s.fuzzyLookupTerms(f, whole, maxDist, 12) {
-				if seenTerm[ft] {
-					continue
-				}
-				seenTerm[ft] = true
-				s.scoreWord(sc, ft, 0.45, allowed)
-			}
+		for _, t := range s.similarTerms(strings.ToLower(w)) {
+			s.scoreWord(sc, t, 0.45, allowed)
 		}
 	}
 	if len(sc.dirty) > 0 {

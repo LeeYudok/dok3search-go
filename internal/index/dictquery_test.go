@@ -111,19 +111,18 @@ func TestMostWordsWithinFilters(t *testing.T) {
 		{"우주선 세션 만료 path:one", domain.SearchFilters{}, "one"},
 	} {
 		res := idx.Search(domain.AnonymousPublic(), domain.SearchRequest{Query: c.query, Filters: c.filters, Limit: 10})
-		if len(res.Hits) != 1 || res.Hits[0].DocumentID != c.want {
-			t.Errorf("%q %+v: got %d hits %+v, want %s", c.query, c.filters, len(res.Hits), res.Hits, c.want)
+		if len(res.Hits) == 0 || res.Hits[0].DocumentID != c.want {
+			t.Errorf("%q %+v: got %d hits %+v, want %s first", c.query, c.filters, len(res.Hits), res.Hits, c.want)
 		}
 	}
 }
 
 func TestRepeatedWords(t *testing.T) {
 	eng := dictionaryEngine(t)
-	for _, q := range []string{"세션 세션 만료", "우주선 세션 세션 만료"} {
-		got := dictionarySearch(eng, q, true)
-		slices.Sort(got)
-		if want := []string{"en", "ko", "ko-verb"}; !slices.Equal(got, want) {
-			t.Errorf("%q: got %v, want %v", q, got, want)
+	for _, fuzzy := range []bool{true, false} {
+		got, want := dictionarySearch(eng, "세션 세션 만료", fuzzy), dictionarySearch(eng, "세션 만료", fuzzy)
+		if len(want) == 0 || !slices.Equal(got, want) {
+			t.Errorf("fuzzy %v: got %v, want %v", fuzzy, got, want)
 		}
 	}
 }

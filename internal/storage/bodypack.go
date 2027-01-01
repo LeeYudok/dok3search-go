@@ -13,9 +13,16 @@ import (
 	"github.com/LeeYudok/dok3search-go/internal/domain"
 )
 
-var bodyPackMagic = [8]byte{'D', 'O', 'K', '3', 'B', 'D', 'Y', 1}
+// The last byte of the magic is the format version. Packs of version 1 hold every
+// text in full; they are still read, and replaced at the next write.
+var bodyPackMagic = [8]byte{'D', 'O', 'K', '3', 'B', 'D', 'Y', bodyPackV2}
 
-const bodyPackBlockSize = 16
+const (
+	bodyPackV1 = 1
+	bodyPackV2 = 2
+
+	bodyPackBlockSize = 16
+)
 
 var errPackTooLarge = domain.NewError(domain.ErrKindStorage, "body pack would exceed the 4 GiB format limit")
 
@@ -24,160 +31,11 @@ type bodyRef struct {
 	entryIdx uint16
 }
 
-type storedBodyEntry struct {
-	ID       string
-	Body     string
-	Markdown *string
-	Sections []domain.DocumentSection
-}
-
-func encodeBodyBlock(entries []storedBodyEntry) ([]byte, error) {
-	c := getFlateCodec()
-	defer putFlateCodec(c)
-	raw := &c.scratch
-	raw.Reset()
-	var tmp [binary.MaxVarintLen64]byte
-	putUV := func(v uint64) {
-		n := binary.PutUvarint(tmp[:], v)
-		_, _ = raw.Write(tmp[:n])
-	}
-	putStr := func(s string) {
-		putUV(uint64(len(s)))
-		_, _ = raw.WriteString(s)
-	}
-
-	putUV(uint64(len(entries)))
-	for i := range entries {
-		e := &entries[i]
-		putStr(e.ID)
-		putStr(e.Body)
-		if e.Markdown != nil {
-			_ = raw.WriteByte(1)
-			putStr(*e.Markdown)
-		} else {
-			_ = raw.WriteByte(0)
-		}
-		putUV(uint64(len(e.Sections)))
-		for _, sec := range e.Sections {
-			putStr(sec.SectionID)
-			putStr(sec.Heading)
-			putStr(sec.Anchor)
-			putUV(uint64(sec.Order))
-			putUV(uint64(sec.LineStart))
-			putUV(uint64(sec.LineEnd))
-			putStr(sec.Body)
-		}
-	}
-
-	comp, err := c.compress(raw.Bytes())
-	if err != nil {
-		return nil, domain.WrapError(domain.ErrKindStorage, "compress body block", err)
-	}
-	return comp, nil
-}
-
-func decodeBodyBlock(compressed []byte) ([]storedBodyEntry, error) {
-	c := getFlateCodec()
-	defer putFlateCodec(c)
-	raw, err := c.inflate(compressed)
-	if err != nil {
-		return nil, domain.WrapError(domain.ErrKindStorage, "decompress body block", err)
-	}
-
-	pos := 0
-	readUV := func() (uint64, error) {
-		v, n := binary.Uvarint(raw[pos:])
-		if n <= 0 {
-			return 0, domain.NewError(domain.ErrKindStorage, "corrupt varint in body block")
-		}
-		pos += n
-		return v, nil
-	}
-	readStr := func() (string, error) {
-		l, err := readUV()
-		if err != nil {
-			return "", err
-		}
-		if l > uint64(len(raw)-pos) {
-			return "", domain.NewError(domain.ErrKindStorage, "string exceeds body block bounds")
-		}
-		s := string(raw[pos : pos+int(l)])
-		pos += int(l)
-		return s, nil
-	}
-
-	cnt, err := readUV()
-	if err != nil || cnt > 1024 {
-		return nil, domain.NewError(domain.ErrKindStorage, "invalid entry count in body block")
-	}
-	out := make([]storedBodyEntry, cnt)
-	for i := range int(cnt) {
-		var e storedBodyEntry
-		if e.ID, err = readStr(); err != nil {
-			return nil, err
-		}
-		if e.Body, err = readStr(); err != nil {
-			return nil, err
-		}
-		if pos >= len(raw) {
-			return nil, domain.NewError(domain.ErrKindStorage, "truncated markdown flag in body block")
-		}
-		hasMD := raw[pos] != 0
-		pos++
-		if hasMD {
-			md, err := readStr()
-			if err != nil {
-				return nil, err
-			}
-			e.Markdown = &md
-		}
-		secCnt, err := readUV()
-		if err != nil || secCnt > 100000 {
-			return nil, domain.NewError(domain.ErrKindStorage, "invalid section count in body block")
-		}
-		if secCnt > 0 {
-			e.Sections = make([]domain.DocumentSection, secCnt)
-			for si := range int(secCnt) {
-				if e.Sections[si].SectionID, err = readStr(); err != nil {
-					return nil, err
-				}
-				if e.Sections[si].Heading, err = readStr(); err != nil {
-					return nil, err
-				}
-				if e.Sections[si].Anchor, err = readStr(); err != nil {
-					return nil, err
-				}
-				ord, err := readUV()
-				if err != nil {
-					return nil, err
-				}
-				ls, err := readUV()
-				if err != nil {
-					return nil, err
-				}
-				le, err := readUV()
-				if err != nil {
-					return nil, err
-				}
-				body, err := readStr()
-				if err != nil {
-					return nil, err
-				}
-				e.Sections[si].Order = int(ord)
-				e.Sections[si].LineStart = int(ls)
-				e.Sections[si].LineEnd = int(le)
-				e.Sections[si].Body = body
-			}
-		}
-		out[i] = e
-	}
-	return out, nil
-}
-
 // stageBodyPack writes the body pack for docs (sorted by ID) to a temp file for
 // path. load, when not nil, fills in bodies the caller kept out of memory; only
-// a few blocks are held at a time.
-func stageBodyPack(path string, docs []domain.Document, load func(*domain.Document) error) (string, map[string]bodyRef, []uint32, int64, error) {
+// a few blocks are held at a time. Texts that are part of a document's committed
+// original, read through original, are not stored again.
+func stageBodyPack(path string, docs []domain.Document, load func(*domain.Document) error, original readOriginal) (string, map[string]bodyRef, []uint32, int64, error) {
 	n := len(docs)
 	blockCount := (n + bodyPackBlockSize - 1) / bodyPackBlockSize
 	index := make(map[string]bodyRef, n)
@@ -204,9 +62,9 @@ func stageBodyPack(path string, docs []domain.Document, load func(*domain.Docume
 					return nil, err
 				}
 			}
-			entries = append(entries, storedBodyEntry{ID: d.ID, Body: d.Body, Markdown: d.Markdown, Sections: d.Sections})
+			entries = append(entries, storedBodyEntry{ID: d.ID, Body: d.Body, Markdown: d.Markdown, Sections: d.Sections, hash: d.ContentHash})
 		}
-		return encodeBodyBlock(entries)
+		return encodeBodyBlock(entries, original)
 	}
 
 	tmp, err := stageTemp(path, func(f *os.File) error {
@@ -267,19 +125,20 @@ func stageBodyPack(path string, docs []domain.Document, load func(*domain.Docume
 	return tmp, index, offsets, blocksStart, nil
 }
 
-func readBodyPackHeader(path string) (map[string]bodyRef, []uint32, int64, error) {
+func readBodyPackHeader(path string) (byte, map[string]bodyRef, []uint32, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, 0, err
+		return 0, nil, nil, 0, err
 	}
 	defer f.Close()
 
 	var hdr [20]byte
 	if _, err := io.ReadFull(f, hdr[:]); err != nil {
-		return nil, nil, 0, domain.WrapError(domain.ErrKindStorage, "read body pack header", err)
+		return 0, nil, nil, 0, domain.WrapError(domain.ErrKindStorage, "read body pack header", err)
 	}
-	if !bytes.Equal(hdr[0:8], bodyPackMagic[:]) {
-		return nil, nil, 0, domain.NewError(domain.ErrKindStorage, "invalid body pack magic")
+	version := hdr[7]
+	if !bytes.Equal(hdr[:7], bodyPackMagic[:7]) || version < bodyPackV1 || version > bodyPackV2 {
+		return 0, nil, nil, 0, domain.NewError(domain.ErrKindStorage, "invalid body pack magic")
 	}
 	docCount := binary.LittleEndian.Uint32(hdr[8:12])
 	blockCount := binary.LittleEndian.Uint32(hdr[12:16])
@@ -287,12 +146,12 @@ func readBodyPackHeader(path string) (map[string]bodyRef, []uint32, int64, error
 
 	idxBytes := make([]byte, idxLen)
 	if _, err := io.ReadFull(f, idxBytes); err != nil {
-		return nil, nil, 0, domain.WrapError(domain.ErrKindStorage, "read body pack index", err)
+		return 0, nil, nil, 0, domain.WrapError(domain.ErrKindStorage, "read body pack index", err)
 	}
 
 	tblBytes := make([]byte, (blockCount+1)*4)
 	if _, err := io.ReadFull(f, tblBytes); err != nil {
-		return nil, nil, 0, domain.WrapError(domain.ErrKindStorage, "read body pack offsets", err)
+		return 0, nil, nil, 0, domain.WrapError(domain.ErrKindStorage, "read body pack offsets", err)
 	}
 	offsets := make([]uint32, blockCount+1)
 	for i := range int(blockCount + 1) {
@@ -304,7 +163,7 @@ func readBodyPackHeader(path string) (map[string]bodyRef, []uint32, int64, error
 	for range int(docCount) {
 		idLen, n := binary.Uvarint(idxBytes[pos:])
 		if n <= 0 || int(idLen) > len(idxBytes)-pos-n {
-			return nil, nil, 0, domain.NewError(domain.ErrKindStorage, "corrupt body pack index id")
+			return 0, nil, nil, 0, domain.NewError(domain.ErrKindStorage, "corrupt body pack index id")
 		}
 		pos += n
 		id := string(idxBytes[pos : pos+int(idLen)])
@@ -312,22 +171,22 @@ func readBodyPackHeader(path string) (map[string]bodyRef, []uint32, int64, error
 
 		bIdx, n := binary.Uvarint(idxBytes[pos:])
 		if n <= 0 {
-			return nil, nil, 0, domain.NewError(domain.ErrKindStorage, "corrupt body pack block index")
+			return 0, nil, nil, 0, domain.NewError(domain.ErrKindStorage, "corrupt body pack block index")
 		}
 		pos += n
 		eIdx, n := binary.Uvarint(idxBytes[pos:])
 		if n <= 0 {
-			return nil, nil, 0, domain.NewError(domain.ErrKindStorage, "corrupt body pack entry index")
+			return 0, nil, nil, 0, domain.NewError(domain.ErrKindStorage, "corrupt body pack entry index")
 		}
 		pos += n
 		index[id] = bodyRef{blockIdx: uint32(bIdx), entryIdx: uint16(eIdx)}
 	}
 
 	blocksStart := int64(20) + int64(idxLen) + int64(len(tblBytes))
-	return index, offsets, blocksStart, nil
+	return version, index, offsets, blocksStart, nil
 }
 
-func readBodyPackBlock(path string, blocksStart int64, offsets []uint32, blockIdx uint32) ([]storedBodyEntry, error) {
+func readBodyPackBlock(path string, version byte, blocksStart int64, offsets []uint32, blockIdx uint32) ([]storedBodyEntry, error) {
 	if int(blockIdx)+1 >= len(offsets) {
 		return nil, domain.NewError(domain.ErrKindStorage, "body pack block index out of range")
 	}
@@ -343,5 +202,5 @@ func readBodyPackBlock(path string, blocksStart int64, offsets []uint32, blockId
 	if rErr != nil {
 		return nil, domain.WrapError(domain.ErrKindStorage, "read body pack block", rErr)
 	}
-	return decodeBodyBlock(comp)
+	return decodeBodyBlock(comp, version)
 }

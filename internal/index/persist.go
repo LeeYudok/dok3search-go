@@ -250,12 +250,16 @@ func forEachPosting(postBytes []byte, fn func(docID, freq uint32)) {
 			break
 		}
 		pos += k1
+		prev += uint32(delta >> 1)
+		if delta&1 == 1 {
+			fn(prev, 1)
+			continue
+		}
 		freq, k2 := binary.Uvarint(postBytes[pos:])
 		if k2 <= 0 {
 			break
 		}
 		pos += k2
-		prev += uint32(delta)
 		fn(prev, uint32(freq))
 	}
 }
@@ -323,7 +327,13 @@ func (s *segment) loadDocSections(docID uint32) []StoredSection {
 	if end <= start {
 		return nil
 	}
-	r := &segReader{data: s.segData[s.secDataOff+start : s.secDataOff+end]}
+	c := getFlateCodec()
+	defer putFlateCodec(c)
+	raw, err := c.inflate(s.segData[s.secDataOff+start : s.secDataOff+end])
+	if err != nil {
+		return nil
+	}
+	r := &segReader{data: raw}
 	secLen, err := r.uvarint()
 	if err != nil || secLen == 0 || secLen > 1024 {
 		return nil
@@ -348,9 +358,11 @@ func (s *segment) loadDocSections(docID uint32) []StoredSection {
 	return secs
 }
 
-func encodeDocSectionsRaw(secs []StoredSection) []byte {
+// encodeDocSections compresses the sections of one document, which a search
+// reads for every hit it returns.
+func encodeDocSections(secs []StoredSection) ([]byte, error) {
 	if len(secs) == 0 {
-		return nil
+		return nil, nil
 	}
 	var w segWriter
 	w.uvarint(uint64(len(secs)))
@@ -360,7 +372,9 @@ func encodeDocSectionsRaw(secs []StoredSection) []byte {
 		w.uvarint(uint64(sec.LineStart))
 		w.str(sec.Body)
 	}
-	return w.buf.Bytes()
+	c := getFlateCodec()
+	defer putFlateCodec(c)
+	return c.compress(w.buf.Bytes())
 }
 
 // encodeMetaSection compresses the document metadata straight into the scratch.

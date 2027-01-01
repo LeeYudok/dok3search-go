@@ -97,7 +97,8 @@ func (fa *fieldAccum) addWords(docID uint32, body, quick string) {
 }
 
 // postingCodec encodes one term's postings. Counting fields store the document
-// delta and the frequency. The positional field stores many values per
+// delta and the frequency: a number with the low bit set is the delta for a
+// frequency of one, otherwise the frequency follows. The positional field stores many values per
 // document: a number with the low bit set is the distance to the next position
 // in the same document, otherwise it is the document delta and the position
 // follows.
@@ -114,8 +115,10 @@ func (c *postingCodec) append(buf []byte, doc, val uint32) []byte {
 	} else if delta := uint64(doc - c.doc); c.positional {
 		buf = binary.AppendUvarint(buf, delta<<1)
 		buf = binary.AppendUvarint(buf, uint64(val))
+	} else if val == 1 {
+		buf = binary.AppendUvarint(buf, delta<<1|1)
 	} else {
-		buf = binary.AppendUvarint(buf, delta)
+		buf = binary.AppendUvarint(buf, delta<<1)
 		buf = binary.AppendUvarint(buf, uint64(val))
 	}
 	c.started, c.doc, c.val = true, doc, val

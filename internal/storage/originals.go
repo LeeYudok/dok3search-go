@@ -221,6 +221,8 @@ func parseOrigHash(s string) (origHash, bool) {
 	return h, err == nil
 }
 
+func (h origHash) String() string { return hex.EncodeToString(h[:]) }
+
 func (o *originalPacks) lookup(h origHash) (*origPack, origEntry, bool) {
 	o.mu.RLock()
 	defer o.mu.RUnlock()
@@ -302,6 +304,24 @@ func (p *origPack) read(e origEntry) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.Clone(raw), nil
+}
+
+// text returns a committed original whose SHA-256 is right. See readOriginal.
+func (o *originalPacks) text(hash string, limit int) (string, error) {
+	if h, ok := parseOrigHash(hash); ok && limit > 0 {
+		if _, e, found := o.lookup(h); !found || e.length() > int64(limit) {
+			return "", domain.NewError(domain.ErrKindStorage, "original is not in a pack or too large")
+		}
+	}
+	raw, err := o.read(hash)
+	if err != nil {
+		// Not wrapped: a missing file is damage here, not a pack merged meanwhile.
+		return "", domain.NewError(domain.ErrKindStorage, "read original of a stored body: "+err.Error())
+	}
+	if SHA256Hex(raw) != hash {
+		return "", domain.NewError(domain.ErrKindStorage, "original of a stored body is damaged")
+	}
+	return string(raw), nil
 }
 
 // put stages raw for the next commit unless it is already stored. It is safe
