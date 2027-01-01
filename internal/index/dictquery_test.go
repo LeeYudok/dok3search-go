@@ -84,3 +84,46 @@ func TestMostWordsWhenNoDocumentHasAll(t *testing.T) {
 		t.Errorf("not fuzzy: got %v, want nothing", got)
 	}
 }
+
+// The most words are counted among the documents that pass the filters.
+func TestMostWordsWithinFilters(t *testing.T) {
+	idx := NewInMemory("gen-filter", dictionaryEngine(t))
+	for _, d := range [][4]string{
+		{"all", "우주선 세션 만료", "guide", "src-all"},
+		{"two", "세션 만료", "guide", "src-two"},
+		{"one", "만료만 다룬다.", "policy", "src-one"},
+	} {
+		doc := makeTestDoc(d[0], "참고", d[1], d[2], domain.PublicScope(), d[0]+".md")
+		doc.SourceID = d[3]
+		idx.UpsertDocument(doc)
+	}
+	idx.Commit(nil)
+	policy, one, two := "policy", "src-one", "src-two"
+	for _, c := range []struct {
+		query   string
+		filters domain.SearchFilters
+		want    string
+	}{
+		{"우주선 세션 만료", domain.SearchFilters{}, "all"},
+		{"우주선 세션 만료", domain.SearchFilters{Category: &policy}, "one"},
+		{"우주선 세션 만료", domain.SearchFilters{SourceID: &one}, "one"},
+		{"우주선 세션 만료", domain.SearchFilters{SourceID: &two}, "two"},
+		{"우주선 세션 만료 path:one", domain.SearchFilters{}, "one"},
+	} {
+		res := idx.Search(domain.AnonymousPublic(), domain.SearchRequest{Query: c.query, Filters: c.filters, Limit: 10})
+		if len(res.Hits) != 1 || res.Hits[0].DocumentID != c.want {
+			t.Errorf("%q %+v: got %d hits %+v, want %s", c.query, c.filters, len(res.Hits), res.Hits, c.want)
+		}
+	}
+}
+
+func TestRepeatedWords(t *testing.T) {
+	eng := dictionaryEngine(t)
+	for _, q := range []string{"세션 세션 만료", "우주선 세션 세션 만료"} {
+		got := dictionarySearch(eng, q, true)
+		slices.Sort(got)
+		if want := []string{"en", "ko", "ko-verb"}; !slices.Equal(got, want) {
+			t.Errorf("%q: got %v, want %v", q, got, want)
+		}
+	}
+}

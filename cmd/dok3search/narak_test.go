@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LeeYudok/dok3search-go/internal/domain"
 	"github.com/LeeYudok/dok3search-go/internal/parser"
@@ -134,6 +137,7 @@ func TestNarakUpgradeConvertsAgain(t *testing.T) {
 	var cache map[string]cachedFileEntry
 	stored := map[string]domain.Document{}
 	existing := func(id string) (domain.Document, bool) { d, ok := stored[id]; return d, ok }
+	var reported []string
 	scan := func(version string) bool {
 		t.Helper()
 		if version == "" {
@@ -151,7 +155,7 @@ func TestNarakUpgradeConvertsAgain(t *testing.T) {
 		for _, d := range res.Docs {
 			stored[d.ID] = d
 		}
-		cache = res.NextCache
+		cache, reported = res.NextCache, res.Skipped
 		return res.Changed
 	}
 	converted := func() string { return stored["s:a.hwp"].Body }
@@ -176,8 +180,14 @@ func TestNarakUpgradeConvertsAgain(t *testing.T) {
 	if scan("nk 1.2.0 broken") {
 		t.Fatal("a failed conversion is repeated on every scan")
 	}
+	if len(reported) != 1 || !strings.Contains(reported[0], "a.hwp: kept") {
+		t.Fatalf("the failed conversion is reported as %q", reported)
+	}
 	if !scan("nk 1.3.0") || !strings.Contains(converted(), "nk 1.3.0") {
 		t.Fatalf("after the fixed release: %q", converted())
+	}
+	if len(reported) != 0 {
+		t.Fatalf("still reported after the fixed release: %q", reported)
 	}
 	// Nor must a file that cannot be read during the upgrade.
 	hwp := filepath.Join(src.Path, "a.hwp")
@@ -188,6 +198,26 @@ func TestNarakUpgradeConvertsAgain(t *testing.T) {
 		scan("nk 1.3.1")
 		if !strings.Contains(converted(), "nk 1.3.0") || cache["a.hwp"].Skipped {
 			t.Fatalf("after a failed read: %q, cache %+v", converted(), cache["a.hwp"])
+		}
+		if len(reported) != 1 {
+			t.Fatalf("the failed read is reported as %q", reported)
+		}
+		// The file may only be locked: some more scans try it, but not all.
+		tries := 0
+		for scan("nk 1.3.1") {
+			if tries++; tries > maxConvertRetries {
+				t.Fatal("a file that cannot be read is tried on every scan")
+			}
+		}
+		if tries != maxConvertRetries || len(reported) != 1 {
+			t.Fatalf("tried %d times, reported %q", tries, reported)
+		}
+		scan("nk 1.3.2")
+		if err := os.Chmod(hwp, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !scan("nk 1.3.2") || !strings.Contains(converted(), "nk 1.3.2") || len(reported) != 0 {
+			t.Fatalf("after the file can be read again: %q, reported %q", converted(), reported)
 		}
 	}
 	if err := os.Chmod(hwp, 0o600); err != nil {
@@ -336,5 +366,21 @@ func TestParseWithNarakTrimsTrailingSpaceInStem(t *testing.T) {
 	}
 	if !strings.Contains(parsed.Markdown, "stem=[Report]") {
 		t.Fatalf("expected trimmed stem in temp filename, got:\n%s", parsed.Markdown)
+	}
+}
+
+func TestNarakTimeoutIsRecognized(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stub is a shell script")
+	}
+	stub := filepath.Join(t.TempDir(), "nk")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := narakConvertTimeout
+	narakConvertTimeout = 100 * time.Millisecond
+	defer func() { narakConvertTimeout = old }()
+	if _, err := parseWithNarak(stub, "a.hwp", []byte("x")); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want a deadline error", err)
 	}
 }

@@ -169,3 +169,89 @@ func TestLongKodicString(t *testing.T) {
 		t.Error("the long string changed")
 	}
 }
+
+// A line longer than the sentence limit is cut between characters, also when
+// it has bytes that are not UTF-8.
+func TestLongLines(t *testing.T) {
+	eng, err := NewEngine(ProfileNoriDiscard, queryTestDictionary(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		"hangul":  strings.Repeat("가", kodicMaxSentence),
+		"shifted": "a" + strings.Repeat("가", kodicMaxSentence),
+		"emoji":   "가" + strings.Repeat("😀", kodicMaxSentence),
+		"broken":  strings.Repeat("가\xea\xb0", kodicMaxSentence/2),
+		"bytes":   "가" + strings.Repeat("\x80", 2*kodicMaxSentence),
+	} {
+		eng.ForEachTerm(text+" 우주", true, func(string) {})
+		covered := 0
+		for start := 0; start < len(text); {
+			end := nextSentenceBreak(text, start)
+			if end <= start {
+				t.Fatalf("%s: no progress at %d", name, start)
+			}
+			covered += end - start
+			start = end
+		}
+		if covered != len(text) {
+			t.Errorf("%s: covered %d of %d bytes", name, covered, len(text))
+		}
+	}
+}
+
+// Queries require Latin, Chinese and number words, so the index keeps them.
+func TestDiscardKeepsWordsOfOtherScripts(t *testing.T) {
+	d := queryTestDictionary()
+	var ms []KodicMorpheme
+	for _, tag := range []string{"SL", "SH", "SN", "SF", "SY", "SP", "JKO", "EC"} {
+		ms = append(ms, KodicMorpheme{Surface: strings.ToLower(tag), POS: tag})
+	}
+	if got, want := kodicTerms(ms, ProfileNoriDiscard), []string{"sl", "sh", "sn"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	eng, err := NewEngine(ProfileNoriDiscard, d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var terms []string
+	eng.ForEachTerm("nginx에서", true, func(term string) { terms = append(terms, term) })
+	if !slices.Contains(terms, "nginx") {
+		t.Errorf("nginx is missing in %v", terms)
+	}
+}
+
+// The version tells whether a stored index fits the dictionary.
+func TestVersionDependsOnDictionary(t *testing.T) {
+	version := func(d *KodicDictionary) uint64 {
+		path := filepath.Join(t.TempDir(), "d.bin")
+		if err := SaveKodicDictionary(d, path); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := LoadKodicDictionary(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eng, err := NewEngine(ProfileNoriDiscard, loaded, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		withUser, err := NewEngine(ProfileNoriDiscard, MergeUserEntries(loaded, []KodicBuildEntry{{Surface: "새말", LeftID: 1, RightID: 1, Features: "NNG" + noFeatures}}), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if withUser.Version() == eng.Version() {
+			t.Error("the user words do not change the version")
+		}
+		return eng.Version()
+	}
+	d := queryTestDictionary()
+	a := version(d)
+	if b := version(d); a != b {
+		t.Errorf("the same dictionary gives %d and %d", a, b)
+	}
+	d.Words.Cost[0]++
+	if version(d) == a {
+		t.Error("another dictionary has the same version")
+	}
+}

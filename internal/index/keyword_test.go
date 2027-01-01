@@ -54,9 +54,9 @@ func TestQueryEqualsIntersectionOfItsWords(t *testing.T) {
 				allowed[i] = rng.Intn(4) > 0
 			}
 		}
-		want := scoresOf(s.scoreBM25Candidates(eng, q[0], false, allowed))
+		want := scoresOf(s.scoreBM25Candidates(eng, q[0], false, allowed, nil))
 		for _, w := range q[1:] {
-			one := scoresOf(s.scoreBM25Candidates(eng, w, false, allowed))
+			one := scoresOf(s.scoreBM25Candidates(eng, w, false, allowed, nil))
 			for id := range want {
 				if score, ok := one[id]; ok {
 					want[id] += score
@@ -65,7 +65,7 @@ func TestQueryEqualsIntersectionOfItsWords(t *testing.T) {
 				}
 			}
 		}
-		got := s.scoreBM25Candidates(eng, strings.Join(q, " "), false, allowed)
+		got := s.scoreBM25Candidates(eng, strings.Join(q, " "), false, allowed, nil)
 		if len(got) != len(want) || !reflect.DeepEqual(scoresOf(got), want) {
 			t.Fatalf("%q: got %v, want %v", q, scoresOf(got), want)
 		}

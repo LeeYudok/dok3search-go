@@ -26,8 +26,10 @@ var narakExtensions = map[string]bool{
 	"pdf": true, "rtf": true,
 }
 
+// narakConvertTimeout is a variable for the tests.
+var narakConvertTimeout = 60 * time.Second
+
 const (
-	narakConvertTimeout = 60 * time.Second
 	narakVersionTimeout = 10 * time.Second
 	// narakWaitDelay ends the wait for a child of a killed nk wrapper script that
 	// still holds the output open.
@@ -204,6 +206,9 @@ func parseWithNarak(nkBin, filename string, raw []byte) (domain.ParsedDocument, 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err() // not "signal: killed"
+		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg != "" {
 			return domain.ParsedDocument{}, domain.WrapError(domain.ErrKindParse, fmt.Sprintf("nk convert %s: %s", base, msg), err)

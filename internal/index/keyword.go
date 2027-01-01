@@ -428,10 +428,7 @@ func (s *Snapshot) scoreSynonyms(sc *scoreScratch, c wordClause, allowed []bool)
 // scoreWords returns the allowed documents that match every word. The rarest
 // words go first, so the common ones are scored only for the documents that
 // are still in question.
-//
-// With relax, a query with Korean words that no document matches completely
-// returns the documents that match the most words.
-func (s *Snapshot) scoreWords(eng *analyzer.Engine, sc *scoreScratch, words []string, relax bool, allowed []bool) []scoredDoc {
+func (s *Snapshot) scoreWords(eng *analyzer.Engine, sc *scoreScratch, words []string, allowed []bool) []scoredDoc {
 	type step struct {
 		clause wordClause
 		cost   int
@@ -439,11 +436,9 @@ func (s *Snapshot) scoreWords(eng *analyzer.Engine, sc *scoreScratch, words []st
 	}
 	var steps []step
 	var optional []wordClause
-	korean := false
 	query := eng.QueryWords(words)
 	for _, q := range query {
 		clause := newWordClause(eng, q)
-		korean = korean || len(q.Parts) > 0
 		if q.Optional {
 			optional = append(optional, clause)
 			continue
@@ -457,7 +452,12 @@ func (s *Snapshot) scoreWords(eng *analyzer.Engine, sc *scoreScratch, words []st
 	slices.SortStableFunc(steps, func(a, b step) int { return a.cost - b.cost })
 	lists := make([][]scoredDoc, len(steps))
 	var left []scoredDoc // documents that match all words so far
+	scored := make(map[string][]scoredDoc, len(steps))
 	for i, st := range steps {
+		if list, ok := scored[st.clause.whole]; ok { // a repeated word
+			lists[st.word] = list
+			continue
+		}
 		mask := allowed
 		if i > 0 {
 			mask = sc.keepWithin(left)
@@ -474,16 +474,9 @@ func (s *Snapshot) scoreWords(eng *analyzer.Engine, sc *scoreScratch, words []st
 			sc.dropWithin(left)
 		}
 		if len(list) == 0 {
-			if !relax || !korean || len(steps) < 2 {
-				return nil
-			}
-			clauses := make([]wordClause, len(steps))
-			for _, st := range steps {
-				clauses[st.word] = st.clause
-			}
-			return s.scoreMostWords(sc, clauses, steps[0].word, lists[steps[0].word], allowed)
+			return nil
 		}
-		lists[st.word], left = list, list
+		lists[st.word], left, scored[st.clause.whole] = list, list, list
 	}
 	// Scores are added in the order of the query, not of the steps: the sum of
 	// floating point numbers depends on it.
@@ -493,8 +486,14 @@ func (s *Snapshot) scoreWords(eng *analyzer.Engine, sc *scoreScratch, words []st
 	}
 	mask := sc.keepWithin(found)
 	extra := make([][]scoredDoc, len(optional))
+	clear(scored) // those lists are of other documents
 	for i, c := range optional {
-		extra[i] = s.scoreClause(sc, c, mask)
+		list, ok := scored[c.whole]
+		if !ok {
+			list = s.scoreClause(sc, c, mask)
+			scored[c.whole] = list
+		}
+		extra[i] = list
 	}
 	sc.dropWithin(found)
 	sc.addAll(found)
@@ -504,18 +503,36 @@ func (s *Snapshot) scoreWords(eng *analyzer.Engine, sc *scoreScratch, words []st
 	return sc.take()
 }
 
-// scoreMostWords returns the allowed documents that match as many of the words as
-// any document does. The result of the word done is known already.
-func (s *Snapshot) scoreMostWords(sc *scoreScratch, words []wordClause, done int, known []scoredDoc, allowed []bool) []scoredDoc {
+// scoreMostWords returns the allowed documents within the filters that match as
+// many of the words as any of them does. It is for queries with Korean words.
+func (s *Snapshot) scoreMostWords(eng *analyzer.Engine, sc *scoreScratch, words []string, allowed []bool, within func(docID uint32) bool) []scoredDoc {
+	var clauses []wordClause
+	korean := false
+	seen := make(map[string]bool)
+	for _, q := range eng.QueryWords(words) {
+		c := newWordClause(eng, q)
+		if q.Optional || seen[c.whole] {
+			continue
+		}
+		seen[c.whole] = true
+		korean = korean || len(q.Parts) > 0
+		clauses = append(clauses, c)
+	}
+	if !korean || len(clauses) < 2 {
+		return nil
+	}
+	mask := allowed
+	if within != nil {
+		mask = make([]bool, s.total)
+		for i := range mask {
+			mask[i] = (allowed == nil || allowed[i]) && within(uint32(i))
+		}
+	}
 	matched := make(map[uint32]int)
 	most := 0
-	lists := make([][]scoredDoc, len(words))
-	for i, c := range words {
-		if i == done {
-			lists[i] = known
-		} else {
-			lists[i] = s.scoreClause(sc, c, allowed)
-		}
+	lists := make([][]scoredDoc, len(clauses))
+	for i, c := range clauses {
+		lists[i] = s.scoreClause(sc, c, mask)
 		for _, d := range lists[i] {
 			matched[d.docID]++
 			most = max(most, matched[d.docID])
@@ -531,7 +548,11 @@ func (s *Snapshot) scoreMostWords(sc *scoreScratch, words []wordClause, done int
 	return sc.take()
 }
 
-func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, fuzzy bool, allowed []bool) []scoredDoc {
+// scoreBM25Candidates returns the allowed documents that match the query. The
+// caller applies its filters to them; within, unless nil, tells whether a
+// document will pass. With fuzzy, a query with Korean words that no such document
+// matches completely returns those that match the most words.
+func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, fuzzy bool, allowed []bool, within func(docID uint32) bool) []scoredDoc {
 	if freeQuery == "" {
 		return nil
 	}
@@ -549,7 +570,15 @@ func (s *Snapshot) scoreBM25Candidates(eng *analyzer.Engine, freeQuery string, f
 
 	words := analyzer.Words(freeQuery)
 	if len(words) > 0 {
-		if found := s.scoreWords(eng, sc, words, fuzzy, allowed); len(found) > 0 {
+		found := s.scoreWords(eng, sc, words, allowed)
+		passes := func(d scoredDoc) bool { return within == nil || within(d.docID) }
+		if fuzzy && eng.UsesDictionary() && !slices.ContainsFunc(found, passes) {
+			if most := s.scoreMostWords(eng, sc, words, allowed, within); len(most) > 0 {
+				// The caller still counts the documents outside the filters.
+				found = append(found, most...)
+			}
+		}
+		if len(found) > 0 {
 			return positive(found)
 		}
 	}

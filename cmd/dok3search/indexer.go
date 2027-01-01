@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,10 +35,18 @@ type cachedFileEntry struct {
 	Filename    string `json:"filename"`
 	ParserVer   int    `json:"parser_ver,omitempty"`
 	// Converter is the nk release that converted the file, as nk --version prints it.
-	Converter  string `json:"converter,omitempty"`
-	Skipped    bool   `json:"skipped,omitempty"`
+	Converter string `json:"converter,omitempty"`
+	Skipped   bool   `json:"skipped,omitempty"`
+	// SkipReason without Skipped tells why the index still has the text of an
+	// earlier conversion.
 	SkipReason string `json:"skip_reason,omitempty"`
+	// Retries counts the scans that tried to convert the file again.
+	Retries int `json:"retries,omitempty"`
 }
+
+// maxConvertRetries limits how often a file that may only be locked or slow is
+// converted again after an nk upgrade.
+const maxConvertRetries = 3
 
 var reMarkdownImage = regexp.MustCompile(`!\[[^\]]*\]\(([^)\r\n]+)\)`)
 
@@ -236,6 +245,8 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 		cacheHit         bool
 		converter        string
 		outdated         bool // unchanged, but converted by another nk release
+		oldConverter     string
+		retries          int
 		cachedName       string
 		cachedSkipped    bool
 		cachedSkipReason string
@@ -278,6 +289,8 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 				if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == fm.modTimeNano && cached.Size == fm.size && cached.ParserVer == wantVer {
 					fm.cacheHit = fm.converter == "" || cached.Converter == fm.converter
 					fm.outdated = !fm.cacheHit && !cached.Skipped
+					fm.oldConverter = cached.Converter
+					fm.retries = cached.Retries
 					if fm.cacheHit {
 						fm.converter = cached.Converter
 					}
@@ -318,7 +331,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 				Skipped:     fm.cachedSkipped,
 				SkipReason:  fm.cachedSkipReason,
 			}
-			if fm.cachedSkipped && fm.cachedSkipReason != "" {
+			if fm.cachedSkipReason != "" {
 				res.Skipped = append(res.Skipped, fm.cachedSkipReason)
 			}
 		}
@@ -332,6 +345,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 		ok       bool
 		failed   error
 		skipped  string
+		note     string // reported, but the document stays
 		raw      []byte
 		filename string
 		cache    cachedFileEntry
@@ -392,6 +406,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 						docs[idx] = doc
 						slots[idx] = parseSlot{
 							ok:       true,
+							note:     fm.cachedSkipReason,
 							filename: fm.cachedName,
 							hasCache: fm.hasStat,
 							cache: cachedFileEntry{
@@ -401,6 +416,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 								Filename:    fm.cachedName,
 								ParserVer:   wantVer,
 								Converter:   fm.converter,
+								SkipReason:  fm.cachedSkipReason,
 							},
 						}
 						continue
@@ -409,8 +425,9 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 
 				// keepIndexed leaves a file the index already has as it is when the
 				// new nk release cannot convert it or the file cannot be read now.
-				// It is tried again when nk or the file changes.
-				keepIndexed := func() bool {
+				// It is reported, and tried again when nk or the file changes. With
+				// retry, the next scans try it again too.
+				keepIndexed := func(cause error, retry bool) bool {
 					if !fm.outdated || existingDoc == nil {
 						return false
 					}
@@ -418,9 +435,15 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 					if !ok {
 						return false
 					}
+					reason := fmt.Sprintf("%s: kept the text of an earlier conversion: %v", fm.relSlash, cause)
+					converter, retries := fm.converter, 0
+					if retry && fm.retries < maxConvertRetries {
+						converter, retries = fm.oldConverter, fm.retries+1
+					}
 					docs[idx] = doc
 					slots[idx] = parseSlot{
 						ok:       true,
+						note:     reason,
 						filename: fm.cachedName,
 						hasCache: fm.hasStat,
 						cache: cachedFileEntry{
@@ -429,7 +452,9 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 							DocID:       fm.docID,
 							Filename:    fm.cachedName,
 							ParserVer:   wantVer,
-							Converter:   fm.converter,
+							Converter:   converter,
+							SkipReason:  reason,
+							Retries:     retries,
 						},
 					}
 					return true
@@ -437,7 +462,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 
 				raw, err := readSourceFile(root, fm.absPath, fm.relSlash)
 				if err != nil {
-					if keepIndexed() {
+					if keepIndexed(err, true) {
 						continue
 					}
 					reason := fmt.Sprintf("%s: %v", fm.relSlash, err)
@@ -459,7 +484,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 				var parsed domain.ParsedDocument
 				if fm.outdated {
 					parsed, err = convertWithNarak(reg, nkBin, fm.relSlash, raw)
-					if err != nil && keepIndexed() {
+					if err != nil && keepIndexed(err, errors.Is(err, context.DeadlineExceeded)) {
 						continue
 					}
 				}
@@ -628,6 +653,9 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 		}
 		if !sl.ok {
 			continue
+		}
+		if sl.note != "" {
+			res.Skipped = append(res.Skipped, sl.note)
 		}
 		id := docs[i].ID
 		res.Docs = append(res.Docs, docs[i])

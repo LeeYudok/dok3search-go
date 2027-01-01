@@ -101,6 +101,7 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 	freeQuery := strings.TrimSpace(ops.FreeQuery)
 
 	var candidates []scoredDoc
+	within := s.filterCheck(norm.Filters, ops)
 
 	if freeQuery == "" && len(ops.PathTerms) == 0 && len(ops.ExtTerms) == 0 && len(ops.SymbolTerms) == 0 {
 		candidates = s.allCandidates(allowed, allowedCount)
@@ -109,7 +110,7 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 	} else if norm.SearchMode == domain.ModeSemantic {
 		candidates = s.scoreSemanticMode(s.similarities(eng, freeQuery, allowed, norm.Filters, x), allowed)
 	} else if norm.SearchMode == domain.ModeHybrid {
-		keyword := s.scoreBM25Candidates(eng, freeQuery, norm.WantsFuzzy(), allowed)
+		keyword := s.scoreBM25Candidates(eng, freeQuery, norm.WantsFuzzy(), allowed, within)
 		sims := s.similarities(eng, freeQuery, allowed, norm.Filters, x)
 		if norm.Fusion == domain.FusionRRF {
 			candidates = s.scoreHybridRRF(keyword, sims, allowed, norm.Filters)
@@ -119,7 +120,7 @@ func (s *Snapshot) search(eng *analyzer.Engine, principal domain.Principal, req 
 	} else if freeQuery == "" {
 		candidates = s.allCandidates(allowed, allowedCount)
 	} else {
-		candidates = s.scoreBM25Candidates(eng, freeQuery, norm.WantsFuzzy(), allowed)
+		candidates = s.scoreBM25Candidates(eng, freeQuery, norm.WantsFuzzy(), allowed, within)
 	}
 
 	// Apply inline operators + quoted phrases + non-category filters (language, source_id, tags, date).
@@ -745,6 +746,25 @@ func containsExactWord(body string, secs []StoredSection, targetLower string) bo
 }
 
 // hasBaseFilters reports whether matchesBaseFilters can reject a document.
+// filterCheck returns a function that tells whether a document passes the filters
+// of a search, or nil without filters. Quoted phrases and symbols are left out:
+// they need the text of the document.
+func (s *Snapshot) filterCheck(f domain.SearchFilters, ops domain.ParsedQueryOperators) func(docID uint32) bool {
+	set := func(v *string) bool { return v != nil && *v != "" }
+	category, topic, base := set(f.Category), set(f.Topic), hasBaseFilters(f)
+	if !category && !topic && !base && len(ops.PathTerms) == 0 && len(ops.ExtTerms) == 0 {
+		return nil
+	}
+	ops.SymbolTerms = nil
+	return func(docID uint32) bool {
+		doc := s.doc(docID)
+		return (!category || strings.EqualFold(doc.Category, *f.Category)) &&
+			(!topic || doc.HasTopic && strings.EqualFold(doc.Topic, *f.Topic)) &&
+			(!base || matchesBaseFilters(doc, f)) &&
+			s.matchesOperators(docID, doc, ops)
+	}
+}
+
 func hasBaseFilters(f domain.SearchFilters) bool {
 	set := func(s *string) bool { return s != nil && *s != "" }
 	return set(f.Language) || set(f.SourceID) || len(f.Tags) > 0 || set(f.DateFrom) || set(f.DateTo)
