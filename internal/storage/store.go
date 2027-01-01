@@ -179,6 +179,20 @@ func (s *Store) ListDocumentMetas() []domain.Document {
 	return out
 }
 
+// EachDocumentMeta calls fn for the metadata of every document, in no
+// particular order, until it returns false. fn must not keep or change the
+// document, nor call the store.
+func (s *Store) EachDocumentMeta(fn func(*domain.Document) bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var d domain.Document // one for all, or each would be allocated
+	for _, d = range s.docs {
+		if !fn(&d) {
+			return
+		}
+	}
+}
+
 // ListDocuments returns a deterministic sorted snapshot of all documents with full bodies and sections.
 func (s *Store) ListDocuments() []domain.Document {
 	s.mu.RLock()
@@ -494,7 +508,7 @@ func (s *Store) ReplaceChanged(docs []domain.Document, changed map[string]bool, 
 			}
 			return 0, err
 		}
-		metaBytes, err := encodeMetaBytes(nextSeq, nextDocs, nextNames, s.classifications, packNames(packs))
+		metaBytes, err := encodeMetaBytes(nextSeq, sortedDocs, nextNames, s.classifications, packNames(packs))
 		if err != nil {
 			return abort(err)
 		}
@@ -891,40 +905,13 @@ func (s *Store) appendJournalLocked(entry JournalEntry) error {
 	return nil
 }
 
-func encodeMetaBytes(seq uint64, docMap map[string]domain.Document, filenames map[string]string, classMap map[string]domain.DocumentClassification, packs []string) ([]byte, error) {
-	docs := make([]domain.Document, 0, len(docMap))
-	for _, d := range docMap {
-		docs = append(docs, stripHeavyFields(d))
+func (s *Store) saveMetaLocked(packs []*bodyPack) error {
+	docs := make([]domain.Document, 0, len(s.docs))
+	for _, d := range s.docs {
+		docs = append(docs, d)
 	}
 	sort.Slice(docs, func(i, j int) bool { return docs[i].ID < docs[j].ID })
-	pm := persistedMeta{
-		Sequence:  seq,
-		Documents: docs,
-		Filenames: filenames,
-		ClassMap:  classMap,
-		BodyPacks: packs,
-	}
-	raw, err := json.Marshal(pm)
-	if err != nil {
-		return nil, domain.WrapError(domain.ErrKindStorage, "marshal documents_meta.json.gz", err)
-	}
-	var gzBuf bytes.Buffer
-	gw, err := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed)
-	if err != nil {
-		return nil, domain.WrapError(domain.ErrKindStorage, "create gzip writer", err)
-	}
-	if _, err := gw.Write(raw); err != nil {
-		_ = gw.Close()
-		return nil, domain.WrapError(domain.ErrKindStorage, "compress documents_meta.json.gz", err)
-	}
-	if err := gw.Close(); err != nil {
-		return nil, domain.WrapError(domain.ErrKindStorage, "close gzip writer", err)
-	}
-	return gzBuf.Bytes(), nil
-}
-
-func (s *Store) saveMetaLocked(packs []*bodyPack) error {
-	raw, err := encodeMetaBytes(s.seq, s.docs, s.filenames, s.classifications, packNames(packs))
+	raw, err := encodeMetaBytes(s.seq, docs, s.filenames, s.classifications, packNames(packs))
 	if err != nil {
 		return err
 	}

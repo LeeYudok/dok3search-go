@@ -236,13 +236,16 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 		cachedSkipReason string
 	}
 
-	metas := make([]fileMeta, 0, len(paths))
-	anyChanged := prevCache == nil
-	for _, absPath := range paths {
+	metas := make([]fileMeta, len(paths))
+	relErrs := make([]error, len(paths))
+	// Asking for the state of every file takes most of the time of a scan that
+	// finds few changes, so it is shared out.
+	eachParallel(len(paths), func(i int) {
+		absPath := paths[i]
 		rel, err := filepath.Rel(absRoot, absPath)
 		if err != nil {
-			res.Skipped = append(res.Skipped, fmt.Sprintf("%s: %v", absPath, err))
-			continue
+			relErrs[i] = err
+			return
 		}
 		relSlash := filepath.ToSlash(rel)
 		docID := src.SourceID + ":" + relSlash
@@ -269,17 +272,22 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 					fm.cachedName = cached.Filename
 					fm.cachedSkipped = cached.Skipped
 					fm.cachedSkipReason = cached.SkipReason
-				} else {
-					anyChanged = true
 				}
-			} else {
-				anyChanged = true
 			}
-		} else {
-			anyChanged = true
 		}
-		metas = append(metas, fm)
+		metas[i] = fm
+	})
+	anyChanged := prevCache == nil
+	known := metas[:0]
+	for i := range metas {
+		if relErrs[i] != nil {
+			res.Skipped = append(res.Skipped, fmt.Sprintf("%s: %v", paths[i], relErrs[i]))
+			continue
+		}
+		anyChanged = anyChanged || !metas[i].cacheHit
+		known = append(known, metas[i])
 	}
+	metas = known
 	if prevCache != nil && len(metas) != len(prevCache) {
 		anyChanged = true
 	}
@@ -311,7 +319,6 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 		ok       bool
 		failed   error
 		skipped  string
-		doc      domain.Document
 		raw      []byte
 		filename string
 		cache    cachedFileEntry
@@ -319,6 +326,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 	}
 
 	slots := make([]parseSlot, len(metas))
+	docs := make([]domain.Document, len(metas)) // of the slots that are ok
 	workers := runtime.GOMAXPROCS(0)
 	if putOriginal != nil {
 		// Workers also wait for the disk; oversubscribe so parsing continues.
@@ -367,9 +375,9 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 				}
 				if fm.cacheHit && existingDoc != nil {
 					if doc, ok := existingDoc(fm.docID); ok {
+						docs[idx] = doc
 						slots[idx] = parseSlot{
 							ok:       true,
-							doc:      doc,
 							filename: fm.cachedName,
 							hasCache: fm.hasStat,
 							cache: cachedFileEntry{
@@ -528,9 +536,9 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 				if putOriginal != nil {
 					keepRaw = nil // already persisted; let the bytes go now
 				}
+				docs[idx] = doc
 				slots[idx] = parseSlot{
 					ok:       true,
-					doc:      doc,
 					raw:      keepRaw,
 					filename: fname,
 					hasCache: fm.hasStat,
@@ -547,7 +555,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 	}
 	wg.Wait()
 
-	res.Docs = make([]domain.Document, 0, len(metas))
+	res.Docs = docs[:0] // at most the i-th document is kept in place i
 	for i := range slots {
 		sl := &slots[i]
 		if sl.failed != nil {
@@ -563,16 +571,41 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 		if !sl.ok {
 			continue
 		}
-		res.Docs = append(res.Docs, sl.doc)
+		id := docs[i].ID
+		res.Docs = append(res.Docs, docs[i])
 		if sl.raw != nil {
-			res.Originals[sl.doc.ID] = sl.raw
+			res.Originals[id] = sl.raw
 		}
-		res.Filenames[sl.doc.ID] = sl.filename
+		res.Filenames[id] = sl.filename
 		if sl.hasCache {
 			res.NextCache[metas[i].relSlash] = sl.cache
 		}
 	}
 	return res, nil
+}
+
+// eachParallel calls fn for 0 to n-1 from several goroutines.
+func eachParallel(n int, fn func(i int)) {
+	const chunk = 256
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	// Most of the time is spent waiting for the file system.
+	for range min(runtime.GOMAXPROCS(0)*2, (n+chunk-1)/chunk) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				from := int(next.Add(chunk)) - chunk
+				if from >= n {
+					return
+				}
+				for i := from; i < min(from+chunk, n); i++ {
+					fn(i)
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func classifyByPath(relSlash, ext, fallback string) (string, *string) {
@@ -896,9 +929,10 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 	anyChanged := mode == domain.IndexJobFull || a.svc.Index().DocCount() == 0
 	// stored marks the sources that still have documents in the store.
 	stored := make(map[string]bool)
-	for _, d := range store.ListDocumentMetas() {
+	store.EachDocumentMeta(func(d *domain.Document) bool {
 		stored[d.SourceID] = true
-	}
+		return true
+	})
 
 	for _, src := range sources {
 		syncedAt[src.SourceID] = uint64(time.Now().UnixMilli())
@@ -948,19 +982,27 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 		if sr.Changed {
 			anyChanged = true
 			rescanned[src.SourceID] = true
-			allDocs = append(allDocs, sr.Docs...)
+			if len(allDocs) == 0 {
+				allDocs = sr.Docs // usually the only source; no second copy
+			} else {
+				allDocs = append(allDocs, sr.Docs...)
+			}
 			for k, v := range sr.Originals {
 				allOriginals[k] = v
 			}
-			for k, v := range sr.Filenames {
-				allFilenames[k] = v
+			if len(allFilenames) == 0 {
+				allFilenames = sr.Filenames
+			} else {
+				for k, v := range sr.Filenames {
+					allFilenames[k] = v
+				}
 			}
 		}
 		nextCache[src.SourceID] = sr.NextCache
 		rec.SkippedFiles = append(rec.SkippedFiles, sr.Skipped...)
 	}
-	for _, d := range allDocs {
-		scannedIDs[d.ID] = true
+	for i := range allDocs {
+		scannedIDs[allDocs[i].ID] = true
 	}
 
 	// keep reports whether a stored document survives into the next generation
@@ -994,12 +1036,10 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 				hasDeletedSource = true
 			}
 			if hasDeletedSource || trigger != "periodic" {
-				for _, d := range store.ListDocumentMetas() {
-					if !keep(d) {
-						anyChanged = true
-						break
-					}
-				}
+				store.EachDocumentMeta(func(d *domain.Document) bool {
+					anyChanged = !keep(*d)
+					return !anyChanged
+				})
 			}
 		}
 	}
@@ -1166,9 +1206,10 @@ func (a *adminRuntime) syncSourcesLocked(trigger string, mode domain.IndexJobMod
 func (a *adminRuntime) setDocumentCountsLocked(counts map[string]int) {
 	if counts == nil {
 		counts = make(map[string]int)
-		for _, d := range a.svc.Store().ListDocumentMetas() {
+		a.svc.Store().EachDocumentMeta(func(d *domain.Document) bool {
 			counts[d.SourceID]++
-		}
+			return true
+		})
 	}
 	for id, s := range a.sources {
 		s.DocumentCount = counts[id]
