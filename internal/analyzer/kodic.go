@@ -74,6 +74,7 @@ type KodicDictionary struct {
 	Words         KodicLexicon
 	unknownByCat  map[uint16][]int
 	spaceCatIndex int
+	spacePenalty  map[string]int32
 }
 
 // KodicMorpheme is one segmented token from Viterbi decoding.
@@ -360,6 +361,12 @@ func (d *KodicDictionary) initDerived() {
 	for i, cat := range d.UnknownCat {
 		d.unknownByCat[cat] = append(d.unknownByCat[cat], i)
 	}
+	d.spacePenalty = make(map[string]int32)
+	for _, p := range d.Penalties {
+		for _, tag := range p.Tags {
+			d.spacePenalty[tag] = p.Cost
+		}
+	}
 	d.spaceCatIndex = -1
 	for i, c := range d.Categories {
 		if c.Name == "SPACE" {
@@ -472,6 +479,19 @@ func (d *KodicDictionary) Segment(text string) []KodicMorpheme {
 	return all
 }
 
+// leftSpacePenalty is the extra cost of a word that follows a space although its
+// part of speech, such as a particle, is written together with the word before.
+func (d *KodicDictionary) leftSpacePenalty(features string) int32 {
+	if len(d.spacePenalty) == 0 {
+		return 0
+	}
+	tag := features
+	if i := strings.IndexAny(features, ",+"); i >= 0 {
+		tag = features[:i]
+	}
+	return d.spacePenalty[tag]
+}
+
 func nextSentenceBreak(text string, start int) int {
 	limit := start + kodicMaxSentence
 	if limit > len(text) {
@@ -515,7 +535,7 @@ func (d *KodicDictionary) segmentSentence(sentence string, baseOffset int) []Kod
 	endsAt := make([][]kodicEdge, n+1)
 	endsAt[0] = []kodicEdge{{pathCost: 0, prevEnd: -1, prevIdx: -1, rightID: 0}}
 
-	addEdge := func(start, end int, leftID, rightID uint16, wordCost int16, unknown bool, wordIdx int) {
+	addEdge := func(start, end int, leftID, rightID uint16, wordCost int32, unknown bool, wordIdx int) {
 		bestCost := kodicPathClamp
 		bestPrev := -1
 		for pi, prev := range endsAt[start] {
@@ -546,9 +566,19 @@ func (d *KodicDictionary) segmentSentence(sentence string, baseOffset int) []Kod
 		if len(endsAt[i]) == 0 {
 			continue
 		}
+		if unicode.IsSpace(runes[i]) {
+			// As in MeCab, the words around a space are connected directly.
+			endsAt[i+1] = append(endsAt[i+1], endsAt[i]...)
+			continue
+		}
+		afterSpace := i > 0 && unicode.IsSpace(runes[i-1])
 		matches := d.lookupPrefix(runes, i)
 		for _, m := range matches {
-			addEdge(i, m.endPos, d.Words.LeftID[m.wordIdx], d.Words.RightID[m.wordIdx], d.Words.Cost[m.wordIdx], false, m.wordIdx)
+			cost := int32(d.Words.Cost[m.wordIdx])
+			if afterSpace {
+				cost += d.leftSpacePenalty(d.Words.Features[m.wordIdx])
+			}
+			addEdge(i, m.endPos, d.Words.LeftID[m.wordIdx], d.Words.RightID[m.wordIdx], cost, false, m.wordIdx)
 		}
 
 		cats := d.charCategories(runes[i])
@@ -578,7 +608,7 @@ func (d *KodicDictionary) segmentSentence(sentence string, baseOffset int) []Kod
 		}
 		emitUnknown := func(end int) {
 			for _, ui := range unkIndices {
-				addEdge(i, end, d.Unknown.LeftID[ui], d.Unknown.RightID[ui], d.Unknown.Cost[ui], true, ui)
+				addEdge(i, end, d.Unknown.LeftID[ui], d.Unknown.RightID[ui], int32(d.Unknown.Cost[ui]), true, ui)
 			}
 		}
 		if group {
@@ -789,7 +819,7 @@ func MergeUserEntries(d *KodicDictionary, user []KodicBuildEntry) *KodicDictiona
 	combined := make([]KodicBuildEntry, 0, len(existing)+len(user))
 	combined = append(combined, existing...)
 	combined = append(combined, user...)
-	return BuildSimpleKodicDictionary(
+	merged := BuildSimpleKodicDictionary(
 		d.Label+"+user",
 		d.Categories,
 		d.Ranges,
@@ -800,6 +830,9 @@ func MergeUserEntries(d *KodicDictionary, user []KodicBuildEntry) *KodicDictiona
 		d.Unknown,
 		combined,
 	)
+	merged.Penalties = d.Penalties
+	merged.initDerived()
+	return merged
 }
 
 func extractTrieEntries(d *KodicDictionary) []KodicBuildEntry {
@@ -863,8 +896,62 @@ func CompileKodicDir(srcDir string) (*KodicDictionary, error) {
 		}
 		wordEntries = append(wordEntries, parsed...)
 	}
+	penalties, err := parseSpacePenalties(srcDir)
+	if err != nil {
+		return nil, err
+	}
 	label := filepath.Base(srcDir)
-	return BuildSimpleKodicDictionary(label, cats, ranges, rightSize, leftSize, matrix, unkCat, unkLex, wordEntries), nil
+	d := BuildSimpleKodicDictionary(label, cats, ranges, rightSize, leftSize, matrix, unkCat, unkLex, wordEntries)
+	d.Penalties = penalties
+	d.initDerived()
+	return d, nil
+}
+
+// parseSpacePenalties reads left-space-penalty-factor of dicrc, a list of
+// "<pos id>,<cost>" pairs, and finds the tags of the ids in pos-id.def. A
+// source without these files has no penalties.
+func parseSpacePenalties(srcDir string) ([]KodicPenaltyRule, error) {
+	rc, err := os.ReadFile(filepath.Join(srcDir, "dicrc"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read dicrc: %w", err)
+	}
+	var pairs []string
+	for line := range strings.Lines(string(rc)) {
+		if key, value, ok := strings.Cut(line, "="); ok && strings.TrimSpace(key) == "left-space-penalty-factor" {
+			pairs = strings.Split(strings.TrimSpace(value), ",")
+		}
+	}
+	if len(pairs) == 0 {
+		return nil, nil
+	}
+	ids, err := os.ReadFile(filepath.Join(srcDir, "pos-id.def"))
+	if err != nil {
+		return nil, fmt.Errorf("read pos-id.def: %w", err)
+	}
+	tags := make(map[string][]string)
+	for line := range strings.Lines(string(ids)) {
+		pattern, id, ok := strings.Cut(strings.TrimSpace(line), " ")
+		// "*" patterns are for words of several parts; their first part has
+		// the same cost as the plain tag.
+		if tag, _, _ := strings.Cut(pattern, ","); ok && tag != "*" {
+			id = strings.TrimSpace(id)
+			tags[id] = append(tags[id], tag)
+		}
+	}
+	var out []KodicPenaltyRule
+	for i := 0; i+1 < len(pairs); i += 2 {
+		cost, err := strconv.ParseInt(strings.TrimSpace(pairs[i+1]), 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("dicrc left-space-penalty-factor: %w", err)
+		}
+		if t := tags[strings.TrimSpace(pairs[i])]; len(t) > 0 {
+			out = append(out, KodicPenaltyRule{Cost: int32(cost), Tags: t})
+		}
+	}
+	return out, nil
 }
 
 func parseCharDef(path string) ([]KodicCategory, []KodicCharRange, map[string]uint16, error) {
@@ -1132,11 +1219,16 @@ func (r *kodicReader) count(minBytesPerItem int) (int, error) {
 }
 
 func (r *kodicReader) str() (string, error) {
-	n, err := r.count(1)
+	// A string is bounded by the bytes that are left, not by the item limit: the
+	// feature text of the full mecab-ko-dic alone is larger than that limit.
+	n, err := r.u32()
 	if err != nil {
 		return "", err
 	}
-	b, err := r.bytes(n)
+	if int64(n) > int64(r.rem()) {
+		return "", errors.New("kodic: string exceeds remaining bytes")
+	}
+	b, err := r.bytes(int(n))
 	if err != nil {
 		return "", err
 	}
