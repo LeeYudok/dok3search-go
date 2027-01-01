@@ -1,0 +1,44 @@
+/* Colours, font and corners of astro-theme-doksam. */
+:root,
+:root[data-theme='light'] {
+  --sl-font: 'Pretendard Variable', Pretendard, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic';
+  --sl-color-accent-low: #e2efeb;
+  --sl-color-accent: #0d6b5b;
+  --sl-color-accent-high: #0a4d42;
+  --sl-color-white: #1c1b19;
+  --sl-color-gray-1: #2b2a27;
+  --sl-color-gray-2: #3c3a36;
+  --sl-color-gray-3: #6d6a63;
+  --sl-color-gray-4: #8d8a82;
+  --sl-color-gray-5: #cfcbc1;
+  --sl-color-gray-6: #e9e6de;
+  --sl-color-gray-7: #f3f1ec;
+  --sl-color-black: #fbfaf7;
+}
+:root[data-theme='dark'] {
+  --sl-color-accent-low: #1b2f2a;
+  --sl-color-accent: #2c8f7b;
+  --sl-color-accent-high: #63cfb6;
+  --sl-color-white: #ecebe6;
+  --sl-color-gray-1: #dddbd4;
+  --sl-color-gray-2: #c3c1b9;
+  --sl-color-gray-3: #9c9a92;
+  --sl-color-gray-4: #5c5a54;
+  --sl-color-gray-5: #3a3935;
+  --sl-color-gray-6: #1f1f1d;
+  --sl-color-black: #151514;
+}
+
+/* Korean text breaks between words, not inside them. */
+h1,
+.sl-markdown-content {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.sl-markdown-content table code {
+  white-space: normal;
+}
+.diagram {
+  margin-block: 1.5rem;
+  overflow-x: auto;
+}

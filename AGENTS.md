@@ -27,9 +27,14 @@ Machine-readable metadata lives in `AGENTS.yaml`. Keep `AGENTS.md` and `AGENTS.y
 ## Frontend (`frontend/`)
 
 - The SPA came from dok3search-rs `f5b89cc` `frontend/` (#31). It talks to the server only through the REST contract, so keep REST changes compatible with it.
-- JavaScript dependencies live only in `frontend/pnpm-lock.yaml`; they never touch `go.mod`. Use `pnpm install --frozen-lockfile` (lock file as-is).
+- JavaScript dependencies live only in `frontend/pnpm-lock.yaml` and `website/pnpm-lock.yaml`; they never touch `go.mod`. Use `pnpm install --frozen-lockfile` (lock file as-is).
 - The in-browser manual sample reads `docs/index.md` (`frontend/src/local-samples.ts`).
 - Verify with `pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend run build && pnpm --dir frontend test` (CI job `frontend`).
+
+## Documentation site (`website/`)
+
+- `docs/*.md` is the only source; `website/scripts/sync.mjs` copies it at build time. A new page also needs a link in `docs/index.md` and an entry in the sidebar of `website/astro.config.mjs`.
+- The site loads nothing from other servers. Verify with `pnpm --dir website install --frozen-lockfile && pnpm --dir website run build` (CI job `docs`), which also checks links and headings.
 
 ## Verification
 

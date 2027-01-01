@@ -51,4 +51,4 @@ curl -sS "$api/index/jobs"
 
 ---
 
-이전 · [내부 구조](architecture.md)　|　다음 · [개발과 검증](development.md)
+이전 · [보안](security.md)　|　다음 · [REST API](rest.md)

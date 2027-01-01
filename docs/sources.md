@@ -58,4 +58,4 @@ PostgreSQL과 MySQL은 `kind`에 `postgres` 또는 `mysql`을 쓴다. `relationa
 
 ---
 
-이전 · [검색과 인용](search.md)　|　다음 · [에이전트 연동](agents.md)
+이전 · [검색과 인용](search.md)　|　다음 · [파일 형식과 OCR](formats.md)

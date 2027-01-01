@@ -15,6 +15,7 @@
 | 에이전트 도구 | [protocol.go](../internal/agent/protocol.go), [agent_test.go](../internal/agent/agent_test.go) | `go test ./internal/agent` |
 | 외부 데이터와 분류 | [connectors](../internal/connectors/), [classifier](../internal/classifier/) | `go test ./internal/connectors ./internal/classifier` |
 | 웹 화면 | [frontend](../frontend/) — dok3search-rs 에서 가져온 SPA, REST 계약으로만 서버와 통신 | `pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend run build && pnpm --dir frontend test` |
+| 문서 사이트 | [website](../website/) | `pnpm --dir website install --frozen-lockfile && pnpm --dir website run build` |
 
 ## 변경 전후에 지킬 조건
 
@@ -57,4 +58,4 @@ API가 바뀌면 [실습](quickstart.md)을 새 임시 폴더에서 반복한다
 
 ---
 
-이전 · [운영과 진단](operations.md)　|　다음 · [홈](index.md)
+이전 · [내부 구조](architecture.md)　|　다음 · [홈](index.md)

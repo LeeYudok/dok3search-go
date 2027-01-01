@@ -62,4 +62,4 @@ printf '실습 디렉터리 %s\n' "$lab"
 
 ---
 
-이전 · [홈](index.md)　|　다음 · [검색과 인용](search.md)
+이전 · [기능 한눈에](features.md)　|　다음 · [검색과 인용](search.md)
