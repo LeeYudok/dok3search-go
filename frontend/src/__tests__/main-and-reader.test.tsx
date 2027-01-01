@@ -172,7 +172,7 @@ describe('HomePage, SearchForm, and SearchPage', () => {
 
 describe('DocumentPage', () => {
   it('renders source code document with CodeDocumentViewer and symbol TOC', async () => {
-    window.history.replaceState({}, '', '/docs/local-markdown%3Asamples%2Fkordoc%2Fsrc%2Futils.ts?q=kordoc&category=code')
+    window.history.replaceState({}, '', '/documents/local-markdown%3Asamples%2Fkordoc%2Fsrc%2Futils.ts?q=kordoc&category=code')
     vi.spyOn(api, 'fetchDocument').mockResolvedValue({
       mode: 'api',
       doc: {
@@ -274,7 +274,7 @@ describe('DocumentPage', () => {
   })
 
   it('renders inline PDF iframe by default and toggles to extracted markdown view', async () => {
-    window.history.replaceState({}, '', '/docs/local-markdown%3ASM7B_guide_ko-KR.pdf')
+    window.history.replaceState({}, '', '/documents/local-markdown%3ASM7B_guide_ko-KR.pdf')
     vi.spyOn(api, 'fetchDocument').mockResolvedValue({
       mode: 'api',
       doc: {

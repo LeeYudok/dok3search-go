@@ -9,7 +9,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const docs = join(root, 'docs')
 const out = join(root, 'website/src/content/docs')
 const repo = 'https://github.com/LeeYudok/dok3search-go'
-const base = (process.env.DOCS_BASE ?? '/dok3search-go').replace(/\/$/, '')
+const base = (process.env.DOCS_BASE ?? '/docs/latest').replace(/\/$/, '')
 
 rmSync(out, { recursive: true, force: true })
 mkdirSync(out, { recursive: true })

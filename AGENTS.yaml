@@ -36,14 +36,14 @@ nodes:
 - {id: bench_cli, type: go-binary, label: 'Synthetic parity and real-corpus Rust vs Go benchmark runner', path: cmd/dok3bench}
 - {id: rulecheck, type: go-tool, label: 'AST zero-dependency and layer rule checker with baseline and mutation tests', path: scripts/go/rulecheck}
 - {id: frontend, type: spa, label: 'Web UI from dok3search-rs f5b89cc (React + Vite, pnpm lock), served from frontend/dist or DOK3_STATIC_DIR', path: frontend}
-- {id: website, type: site, label: 'Documentation site (Astro Starlight) built from docs/*.md', path: website}
+- {id: website, type: site, label: 'Documentation site (Astro Starlight) built from docs/*.md, served at /docs/latest/ from website/dist or DOK3_MANUAL_DIR', path: website}
 - {id: buildcheck, type: go-tool, label: 'Single verification entrypoint for local and CI', path: scripts/go/buildcheck}
 - {id: conformance, type: go-tool, label: 'Black-box REST contract suite against a real server (CI)', path: scripts/go/conformance}
 - {id: scorecard, type: go-tool, label: 'Measures and scores search engines on the same documents and questions', path: scripts/go/scorecard}
 - {id: benchcompare, type: go-tool, label: 'Rust vs Go benchmark on the documents of dok3search-rs', path: scripts/go/benchcompare}
 
 env_keys:
-  dok3search: [DOK3_BIND, DOK3_PORT, DOK3_DATA_DIR, DOK3_STATIC_DIR, DOK3_DESIGN_DIR, DOK3_SOURCE_DIR, DOK3_LIVE_FD, DOK3_LIVE_RG, DOK3_REFRESH_INTERVAL_SECS, DOK3_ENABLE_ADMIN, DOK3_ALLOW_NON_LOOPBACK_BIND, DOK3_ANALYZER_PROFILE, DOK3_DICT_PATH, DOK3_USER_DICT_PATH, DOK3_CLASSIFIER_ENDPOINT, DOK3_CLASSIFIER_MODEL, DOK3_OCR_ENDPOINT, DOK3_OCR_MODEL, DOK3_OCR_API_KEY, DOK3_OCR_PROMPT, DOK3_OCR_CONCURRENCY, DOK3_OCR_TIMEOUT_SECS, DOK3_OCR_MAX_PAGES, DOK3_SYNONYMS_PATH, DOK3_EMBEDDING_ENDPOINT, DOK3_EMBEDDING_MODEL, DOK3_EMBEDDING_API_KEY, DOK3_EMBEDDING_DIMENSIONS, DOK3_EMBEDDING_TIMEOUT_SECS, DOK3_AST_GREP_PATH, DOK3_JQ_PATH, DOK3_YQ_PATH, DOK3_FAST_STARTUP, DOK3_LOG_FILE, DOK3_LOG_MAX_MB, DOK3_LOG_KEEP, DOK3_LOG_REQUESTS, DOK3_AUTH_MODE, DOK3_AUTH_USER_HEADER, DOK3_AUTH_GROUPS_HEADER, DOK3_AUTH_TOKENS, DOK3_MCP_AUTH_TOKENS]
+  dok3search: [DOK3_BIND, DOK3_PORT, DOK3_DATA_DIR, DOK3_STATIC_DIR, DOK3_MANUAL_DIR, DOK3_DESIGN_DIR, DOK3_SOURCE_DIR, DOK3_LIVE_FD, DOK3_LIVE_RG, DOK3_REFRESH_INTERVAL_SECS, DOK3_ENABLE_ADMIN, DOK3_ALLOW_NON_LOOPBACK_BIND, DOK3_ANALYZER_PROFILE, DOK3_DICT_PATH, DOK3_USER_DICT_PATH, DOK3_CLASSIFIER_ENDPOINT, DOK3_CLASSIFIER_MODEL, DOK3_OCR_ENDPOINT, DOK3_OCR_MODEL, DOK3_OCR_API_KEY, DOK3_OCR_PROMPT, DOK3_OCR_CONCURRENCY, DOK3_OCR_TIMEOUT_SECS, DOK3_OCR_MAX_PAGES, DOK3_SYNONYMS_PATH, DOK3_EMBEDDING_ENDPOINT, DOK3_EMBEDDING_MODEL, DOK3_EMBEDDING_API_KEY, DOK3_EMBEDDING_DIMENSIONS, DOK3_EMBEDDING_TIMEOUT_SECS, DOK3_AST_GREP_PATH, DOK3_JQ_PATH, DOK3_YQ_PATH, DOK3_FAST_STARTUP, DOK3_LOG_FILE, DOK3_LOG_MAX_MB, DOK3_LOG_KEEP, DOK3_LOG_REQUESTS, DOK3_AUTH_MODE, DOK3_AUTH_USER_HEADER, DOK3_AUTH_GROUPS_HEADER, DOK3_AUTH_TOKENS, DOK3_MCP_AUTH_TOKENS]
 
 commands:
   verify: 'go run ./scripts/go/buildcheck'

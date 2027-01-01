@@ -22,6 +22,7 @@ type ServerConfig struct {
 	SourceDir            string
 	DataDir              string
 	StaticDir            string
+	ManualDir            string
 	DesignDir            string
 	RefreshIntervalSecs  uint64
 	EnableAdmin          bool
@@ -122,6 +123,7 @@ func LoadConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
 		SourceDir:          strings.TrimSpace(getenv("DOK3_SOURCE_DIR")),
 		DataDir:            strings.TrimSpace(getenv("DOK3_DATA_DIR")),
 		StaticDir:          strings.TrimSpace(getenv("DOK3_STATIC_DIR")),
+		ManualDir:          strings.TrimSpace(getenv("DOK3_MANUAL_DIR")),
 		DesignDir:          strings.TrimSpace(getenv("DOK3_DESIGN_DIR")),
 		DictPath:           strings.TrimSpace(getenv("DOK3_DICT_PATH")),
 		UserDictPath:       strings.TrimSpace(getenv("DOK3_USER_DICT_PATH")),
@@ -243,6 +245,13 @@ func parseStrictBool(raw string, defaultVal bool) (bool, error) {
 	default:
 		return false, fmt.Errorf("expected true/false/1/0, got %q", raw)
 	}
+}
+
+func resolveManualDir(configured string) string {
+	if configured != "" {
+		return configured
+	}
+	return "website/dist"
 }
 
 func resolveStaticDir(configured string) string {
