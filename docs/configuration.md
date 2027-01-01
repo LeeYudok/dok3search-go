@@ -26,7 +26,7 @@
 | `DOK3_ALLOW_NON_LOOPBACK_BIND` | 기본 `false`. 소스 폴더 사용 시 외부 주소 바인딩을 허용한다. 관리자 모드의 제한은 유지된다 |
 | `DOK3_FAST_STARTUP` | 기본 `true`. 색인 복구에 성공하면 백그라운드에서 변경분을 반영한다 |
 | `DOK3_REFRESH_INTERVAL_SECS` | 양수이면 주기적으로 갱신한다. 입력과 데이터 경로가 모두 필요하다 |
-| `DOK3_ANALYZER_PROFILE` | `builtin`, `lindera`, `nori-mixed`, `nori-discard` 중 선택한다. 프로필을 생략하면 기본은 `builtin`이며 사전 경로를 지정한 경우 `nori-mixed`를 사용한다 |
+| `DOK3_ANALYZER_PROFILE` | `builtin`, `lindera`, `nori-mixed`, `nori-discard` 중 선택한다. 프로필을 생략하면 기본은 `builtin`이며 사전 경로를 지정한 경우 `nori-mixed`를 사용한다. 한국어 문장으로 찾으려면 사전과 함께 `nori-discard`를 권한다. [한국어 사전](search.md#한국어-사전으로-찾기)을 참조한다 |
 | `DOK3_DICT_PATH`, `DOK3_USER_DICT_PATH`, `DOK3_SYNONYMS_PATH` | 사전, 사용자 사전, 동의어 파일 경로 |
 | `DOK3_CLASSIFIER_ENDPOINT`, `DOK3_CLASSIFIER_MODEL` | 선택한 분류 서버와 모델. [분류기](../internal/classifier/)는 루프백 또는 RFC 1918 사설 주소의 HTTP만 허용한다 |
 | `DOK3_EMBEDDING_ENDPOINT`, `DOK3_EMBEDDING_MODEL`, `DOK3_EMBEDDING_API_KEY` | `semantic`과 `hybrid` 검색에 쓸 임베딩 서버(OpenAI 호환), 모델 이름, Bearer 키. 비우면 내장 해시 임베딩을 쓴다. 루프백 또는 RFC 1918 사설 주소의 HTTP만 허용한다. [임베딩 모델](search.md#임베딩-모델로-찾기)을 참조한다 |
