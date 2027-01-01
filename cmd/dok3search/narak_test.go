@@ -185,13 +185,18 @@ func TestNarakUpgradeConvertsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.ReadFile(hwp); err != nil { // Windows and root still read it
-		scan("nk 1.3.1")
+		if scan("nk 1.3.1") {
+			t.Error("an unreadable file changes the index on every scan")
+		}
 		if !strings.Contains(converted(), "nk 1.3.0") || cache["a.hwp"].Skipped {
 			t.Fatalf("after a failed read: %q, cache %+v", converted(), cache["a.hwp"])
 		}
 	}
 	if err := os.Chmod(hwp, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if scan("nk 1.3.1"); !strings.Contains(converted(), "nk 1.3.1") {
+		t.Fatalf("after the file can be read again: %q", converted())
 	}
 	if got := cache["b.txt"].Converter; got != "" {
 		t.Fatalf("a file nk does not convert has converter %q", got)
@@ -200,7 +205,7 @@ func TestNarakUpgradeConvertsAgain(t *testing.T) {
 	old := cache["a.hwp"]
 	old.Converter = ""
 	cache["a.hwp"] = old
-	if !scan("nk 1.3.0") {
+	if !scan("nk 1.3.1") {
 		t.Fatal("a file with no recorded release was not converted again")
 	}
 }

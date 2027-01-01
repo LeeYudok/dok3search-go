@@ -75,6 +75,22 @@ func readSourceFile(root *os.Root, absPath, relSlash string) ([]byte, error) {
 	return fs.ReadFile(root.FS(), relSlash)
 }
 
+// canOpenSource reports whether readSourceFile could open the file now.
+func canOpenSource(root *os.Root, absPath, relSlash string) bool {
+	var f fs.File
+	var err error
+	if root == nil {
+		f, err = os.Open(absPath)
+	} else {
+		f, err = root.FS().Open(relSlash)
+	}
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
+}
+
 func collectLocalMarkdownAssets(absRoot, docAbsPath, mdText string, root *os.Root) map[string][]byte {
 	docDir := filepath.Dir(docAbsPath)
 	matches := reMarkdownImage.FindAllStringSubmatch(mdText, -1)
@@ -236,6 +252,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 		cacheHit         bool
 		converter        string
 		outdated         bool // unchanged, but converted by another nk release
+		cachedConverter  string
 		cachedName       string
 		cachedSkipped    bool
 		cachedSkipReason string
@@ -278,9 +295,15 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 				if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == fm.modTimeNano && cached.Size == fm.size && cached.ParserVer == wantVer {
 					fm.cacheHit = fm.converter == "" || cached.Converter == fm.converter
 					fm.outdated = !fm.cacheHit && !cached.Skipped
+					if fm.outdated && !canOpenSource(root, absPath, relSlash) {
+						// Nothing can be converted now. The old release stays on
+						// record, so a later scan tries again.
+						fm.cacheHit, fm.outdated = true, false
+					}
 					if fm.cacheHit {
 						fm.converter = cached.Converter
 					}
+					fm.cachedConverter = cached.Converter
 					fm.cachedName = cached.Filename
 					fm.cachedSkipped = cached.Skipped
 					fm.cachedSkipReason = cached.SkipReason
@@ -409,8 +432,9 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 
 				// keepIndexed leaves a file the index already has as it is when the
 				// new nk release cannot convert it or the file cannot be read now.
-				// It is tried again when nk or the file changes.
-				keepIndexed := func() bool {
+				// The release on record decides when it is tried again: with the new
+				// one when nk or the file changes, with the old one at the next scan.
+				keepIndexed := func(converter string) bool {
 					if !fm.outdated || existingDoc == nil {
 						return false
 					}
@@ -429,7 +453,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 							DocID:       fm.docID,
 							Filename:    fm.cachedName,
 							ParserVer:   wantVer,
-							Converter:   fm.converter,
+							Converter:   converter,
 						},
 					}
 					return true
@@ -437,7 +461,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 
 				raw, err := readSourceFile(root, fm.absPath, fm.relSlash)
 				if err != nil {
-					if keepIndexed() {
+					if keepIndexed(fm.cachedConverter) {
 						continue
 					}
 					reason := fmt.Sprintf("%s: %v", fm.relSlash, err)
@@ -459,7 +483,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 				var parsed domain.ParsedDocument
 				if fm.outdated {
 					parsed, err = convertWithNarak(reg, nkBin, fm.relSlash, raw)
-					if err != nil && keepIndexed() {
+					if err != nil && keepIndexed(fm.converter) {
 						continue
 					}
 				}
