@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A minimal HTTP server around the tantivy Python package, for run.py only.
+"""A minimal HTTP server around the tantivy Python package, for scripts/go/scorecard only.
 
     tantivy_server.py PORT DATA_DIR
 

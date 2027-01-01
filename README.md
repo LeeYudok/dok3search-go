@@ -86,7 +86,7 @@ set DOK3_OCR_MODEL=qwen2.5-vl-7b-instruct
 
 ## Supported Platforms
 
-Every CI run verifies `buildcheck` and the REST conformance suite (`scripts/check-conformance.py`) across:
+Every CI run verifies `buildcheck` and the REST conformance suite (`go run ./scripts/go/conformance`) across:
 
 | Platform | Target | CI Jobs |
 | --- | --- | --- |
