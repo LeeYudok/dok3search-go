@@ -142,4 +142,4 @@ curl -sS "$base/acp" --json '{"action":"fetch","url":"runbook.md","max_chars":20
 
 ---
 
-이전 · [소스와 색인](sources.md)　|　다음 · [REST API](rest.md)
+이전 · [파일 형식과 OCR](formats.md)　|　다음 · [컨테이너 배포](deploy.md)

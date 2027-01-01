@@ -2,7 +2,7 @@
 
 Pure Go, zero-dependency (`CGO_ENABLED=0`, empty `go.mod` `require`) air-gapped document and code search backend compatible with the [`dok3search-rs`](https://github.com/LeeYudok/dok3search-rs) REST API. The web UI (SPA) ships in [`frontend/`](frontend/), taken from dok3search-rs `f5b89cc`, so one repository builds both the server and the UI.
 
-**[한국어 매뉴얼](docs/index.md)** · [Quick start](docs/quickstart.md) · [REST API](docs/rest.md) · [MCP / ACP / A2A](docs/agents.md)
+**[한국어 매뉴얼](docs/index.md)** ([사이트로 보기](website/README.md)) · [Quick start](docs/quickstart.md) · [REST API](docs/rest.md) · [MCP / ACP / A2A](docs/agents.md)
 
 ## Why Pure Go + Zero Dependencies?
 
@@ -90,7 +90,7 @@ Every CI run verifies `buildcheck` and the REST conformance suite (`go run ./scr
 
 | Platform | Target | CI Jobs |
 | --- | --- | --- |
-| Ubuntu (Linux) | `linux/amd64` | `buildcheck`, `conformance`, `manual`, `frontend`, `image` (container build) |
+| Ubuntu (Linux) | `linux/amd64` | `buildcheck`, `conformance`, `manual`, `frontend`, `docs`, `image` (container build) |
 | Rocky Linux 9.8 (container) | `linux/amd64` | `rocky` (both checks) |
 | Windows | `windows/amd64` | `buildcheck`, `conformance` |
 | macOS | `darwin/arm64` | `buildcheck`, `conformance` |

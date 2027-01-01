@@ -2,6 +2,8 @@
 .jj
 bin
 frontend/node_modules
+website/node_modules
+website/dist
 frontend/dist
 **/target
 **/*.test

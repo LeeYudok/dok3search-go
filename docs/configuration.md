@@ -110,4 +110,4 @@ curl -sS "$api/auth/me" -H "Authorization: Bearer ${REST_KEY:?}"
 
 ---
 
-이전 · [REST API](rest.md)　|　다음 · [내부 구조](architecture.md)
+이전 · [컨테이너 배포](deploy.md)　|　다음 · [보안](security.md)

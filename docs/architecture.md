@@ -57,4 +57,4 @@ flowchart TD
 
 ---
 
-이전 · [설정과 권한](configuration.md)　|　다음 · [운영과 진단](operations.md)
+이전 · [REST API](rest.md)　|　다음 · [개발과 검증](development.md)

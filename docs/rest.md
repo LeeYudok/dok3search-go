@@ -122,4 +122,4 @@ REST 오류 본문의 `error.code`와 `error.message`를 기록한다. 400은 �
 
 ---
 
-이전 · [에이전트 연동](agents.md)　|　다음 · [설정과 권한](configuration.md)
+이전 · [운영과 진단](operations.md)　|　다음 · [내부 구조](architecture.md)

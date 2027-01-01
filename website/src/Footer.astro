@@ -1,0 +1,35 @@
+---
+import Footer from '@astrojs/starlight/components/Footer.astro'
+---
+
+<Footer><slot /></Footer>
+
+<script>
+  // Diagrams are drawn in the browser; only pages that have one load the code.
+  const blocks = document.querySelectorAll<HTMLElement>('pre[data-language="mermaid"]')
+  if (blocks.length > 0) {
+    const { default: mermaid } = await import('mermaid')
+    const dark = document.documentElement.dataset.theme === 'dark'
+    const color = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: dark,
+        fontFamily: getComputedStyle(document.body).fontFamily,
+        primaryColor: color('--sl-color-accent-low'),
+        primaryBorderColor: color('--sl-color-accent'),
+        primaryTextColor: color('--sl-color-white'),
+        lineColor: color('--sl-color-gray-3'),
+      },
+    })
+    for (const [i, pre] of blocks.entries()) {
+      const text = [...pre.querySelectorAll('.ec-line')].map((l) => l.textContent?.replace(/\n$/, '') ?? '').join('\n')
+      const { svg } = await mermaid.render(`diagram-${i}`, text || (pre.textContent ?? ''))
+      const figure = document.createElement('div')
+      figure.className = 'diagram not-content'
+      figure.innerHTML = svg
+      ;(pre.closest('.expressive-code') ?? pre).replaceWith(figure)
+    }
+  }
+</script>
