@@ -38,7 +38,7 @@ flowchart TD
 | 문서와 섹션 | [GetDocument와 GetSection](../internal/search/service.go) → [Store](../internal/storage/store.go) | 접근 범위, 리비전, 인용 위치 |
 | MCP 도구 | [HandleMessageFor](../internal/agent/mcp.go) → [Service](../internal/search/service.go) | 도구 인수와 공개 범위 |
 
-검색은 허용된 문서와 필터를 바탕으로 후보를 고른다. 키워드 검색은 BM25, 식별자 검색은 단어 경계, 벡터 검색은 유사도를 사용한다. `hybrid`는 키워드와 벡터 점수를 결합한다. 순위가 예상과 다르면 [점수 계산](../internal/index/search.go)부터 확인한다.
+검색은 허용된 문서와 필터를 바탕으로 후보를 고른다. 키워드 검색은 BM25, 식별자 검색은 단어 경계, 벡터 검색은 유사도를 사용한다. `hybrid`는 키워드와 벡터 점수를 결합한다. 순위가 예상과 다르면 [점수 계산](../internal/index/keyword.go)부터 확인한다.
 
 ## 영속 데이터의 역할
 

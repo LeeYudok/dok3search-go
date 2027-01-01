@@ -42,19 +42,43 @@ type docBodyContent struct {
 	Sections []StoredSection
 }
 
-func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine, verifyCRC bool) (*segment, error) {
+// checkSegmentFile compares the file with its CRC32 footer. It reads through a
+// small buffer: checking the mapped file would leave all of it in the
+// process's resident memory.
+func checkSegmentFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return domain.WrapError(domain.ErrKindIndex, "open index segment", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return domain.WrapError(domain.ErrKindIndex, "stat index segment", err)
+	}
+	if info.Size() < segHeaderSize+4 {
+		return domain.NewError(domain.ErrKindIndex, "index segment truncated")
+	}
+	sum := crc32.NewIEEE()
+	if _, err := io.CopyBuffer(sum, io.LimitReader(f, info.Size()-4), make([]byte, 1<<20)); err != nil {
+		return domain.WrapError(domain.ErrKindIndex, "read index segment", err)
+	}
+	var want [4]byte
+	if _, err := io.ReadFull(f, want[:]); err != nil {
+		return domain.WrapError(domain.ErrKindIndex, "read index segment", err)
+	}
+	if sum.Sum32() != binary.LittleEndian.Uint32(want[:]) {
+		return domain.NewError(domain.ErrKindIndex, "index segment CRC32 checksum mismatch")
+	}
+	return nil
+}
+
+// openSegmentBytes reads a segment whose checksum is already verified.
+func openSegmentBytes(raw []byte, unmap func() error, eng *analyzer.Engine) (*segment, error) {
 	if len(raw) < segHeaderSize+4 {
 		return nil, domain.NewError(domain.ErrKindIndex, "index segment truncated")
 	}
 	if !bytes.Equal(raw[:8], indexMagicV3[:]) {
 		return nil, domain.NewError(domain.ErrKindIndex, "invalid index segment magic")
-	}
-	if verifyCRC {
-		body := raw[:len(raw)-4]
-		wantCRC := binary.LittleEndian.Uint32(raw[len(raw)-4:])
-		if crc32.ChecksumIEEE(body) != wantCRC {
-			return nil, domain.NewError(domain.ErrKindIndex, "index segment CRC32 checksum mismatch")
-		}
 	}
 
 	dataLen := uint64(len(raw) - 4)

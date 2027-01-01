@@ -148,11 +148,15 @@ func snapshotOf(meta domain.SearchSnapshotMeta, eng *analyzer.Engine, parts []pa
 }
 
 func openSegmentFile(root, file string, eng *analyzer.Engine) (*segment, error) {
-	raw, unmap, err := mapFileReadOnly(filepath.Join(root, filepath.FromSlash(file)))
+	path := filepath.Join(root, filepath.FromSlash(file))
+	if err := checkSegmentFile(path); err != nil {
+		return nil, err
+	}
+	raw, unmap, err := mapFileReadOnly(path)
 	if err != nil {
 		return nil, err
 	}
-	g, err := openSegmentBytes(raw, unmap, eng, true)
+	g, err := openSegmentBytes(raw, unmap, eng)
 	if err != nil {
 		if unmap != nil {
 			_ = unmap()

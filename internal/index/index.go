@@ -85,14 +85,6 @@ type StoredDoc struct {
 	HasSections      bool
 }
 
-type scoreScratch struct {
-	scores []float64
-	seen   []uint32
-	dirty  []uint32
-	pairs  []uint32 // postings buffer of scoreTerm
-	gen    uint32
-}
-
 // tryAcquire registers a reader unless the snapshot is already released.
 func (s *Snapshot) tryAcquire() bool {
 	for {
