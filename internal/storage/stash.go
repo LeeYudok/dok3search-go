@@ -70,12 +70,17 @@ func (r *packReader) read(d *domain.Document, pack *bodyPack, ref bodyRef) error
 		r.order = append(r.order, key)
 	}
 	r.mu.Unlock()
-	b.once.Do(func() { b.entries, b.err = readBodyPackBlock(pack.path, pack.start, pack.offsets, ref.blockIdx) })
+	b.once.Do(func() {
+		b.entries, b.err = readBodyPackBlock(pack.path, pack.version, pack.start, pack.offsets, ref.blockIdx)
+	})
 	if b.err != nil {
 		return b.err
 	}
 	if i := int(ref.entryIdx); i < len(b.entries) && b.entries[i].ID == d.ID {
-		e := &b.entries[i]
+		e, err := b.entries[i].unpack(r.store.originals.text)
+		if err != nil {
+			return err
+		}
 		d.Body, d.Markdown, d.Sections = e.Body, e.Markdown, e.Sections
 		return nil
 	}
@@ -127,7 +132,7 @@ func (s *Store) NewBodyStash() (*BodyStash, error) {
 
 // Put moves d's body, Markdown and sections to the stash.
 func (b *BodyStash) Put(d *domain.Document) error {
-	comp, err := encodeBodyBlock([]storedBodyEntry{{ID: d.ID, Body: d.Body, Markdown: d.Markdown, Sections: d.Sections}})
+	comp, err := encodeBodyBlock([]storedBodyEntry{{ID: d.ID, Body: d.Body, Markdown: d.Markdown, Sections: d.Sections}}, nil)
 	if err != nil {
 		return err
 	}
@@ -186,14 +191,18 @@ func (b *BodyStash) Load(d *domain.Document) error {
 	if _, err := b.file.ReadAt(comp, ref.off); err != nil {
 		return domain.WrapError(domain.ErrKindStorage, "read body stash", err)
 	}
-	entries, err := decodeBodyBlock(comp)
+	entries, err := decodeBodyBlock(comp, bodyPackV2)
 	if err != nil {
 		return err
 	}
 	if len(entries) != 1 || entries[0].ID != d.ID {
 		return domain.NewError(domain.ErrKindStorage, "body stash is missing document "+d.ID)
 	}
-	d.Body, d.Markdown, d.Sections = entries[0].Body, entries[0].Markdown, entries[0].Sections
+	e, err := entries[0].unpack(nil)
+	if err != nil {
+		return err
+	}
+	d.Body, d.Markdown, d.Sections = e.Body, e.Markdown, e.Sections
 	return nil
 }
 

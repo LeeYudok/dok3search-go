@@ -325,7 +325,10 @@ func (b *builder) analyzeChunk(sh *workerShard, block int) error {
 		}
 		body, sections := b.analyzeDoc(sh, i, &doc)
 		bodies = append(bodies, body)
-		enc := encodeDocSectionsRaw(sections)
+		enc, err := encodeDocSections(sections)
+		if err != nil {
+			return domain.WrapError(domain.ErrKindIndex, "compress index sections", err)
+		}
 		b.secLens[i] = uint32(len(enc))
 		secs = append(secs, enc...)
 	}
@@ -402,7 +405,7 @@ func buildSegment(dir, name string, snapMeta domain.SearchSnapshotMeta, eng *ana
 	shards := make([]workerShard, workers)
 	for w := range workers {
 		for f := range fieldCount {
-			shards[w].fields[f] = newFieldAccum(f == fieldWords)
+			shards[w].fields[f] = newFieldAccum(f)
 		}
 	}
 	// Blocks are handed out in ascending order one at a time: document cost

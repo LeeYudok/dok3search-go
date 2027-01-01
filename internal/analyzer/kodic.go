@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -408,8 +409,8 @@ func (d *KodicDictionary) charCategories(r rune) []uint16 {
 	return nil
 }
 
-func (d *KodicDictionary) lookupPrefix(runes []rune, start int) []kodicMatch {
-	var out []kodicMatch
+// lookupPrefix appends the words that start at start to out.
+func (d *KodicDictionary) lookupPrefix(out []kodicMatch, runes []rune, start int) []kodicMatch {
 	if len(d.TrieLabels) == 0 {
 		return out
 	}
@@ -460,15 +461,58 @@ type kodicMatch struct {
 	wordIdx int
 }
 
+// kodicEdge is a word in the lattice. The edges that end at one position form a
+// list in the order they were added.
 type kodicEdge struct {
-	pathCost int32
-	prevEnd  int
-	prevIdx  int
-	start    int
-	end      int
-	rightID  uint16
-	unknown  bool
-	wordIdx  int
+	pathCost   int32
+	prev, next int32 // edge indexes, -1 for none
+	start, end int32 // rune positions
+	wordIdx    int32
+	rightID    uint16
+	unknown    bool
+}
+
+// kodicLattice is the working memory for one sentence. It is reused, since a
+// dictionary lattice is hundreds of times larger than its sentence.
+type kodicLattice struct {
+	runes       []rune
+	byteOffsets []int32
+	first, last []int32 // edges that end at a position, -1 for none
+	edges       []kodicEdge
+	matches     []kodicMatch
+	path        []int32
+}
+
+var kodicLattices sync.Pool // of *kodicLattice
+
+// reset prepares the lattice for sentence and returns its length in runes.
+func (l *kodicLattice) reset(sentence string) int {
+	l.runes, l.byteOffsets = l.runes[:0], l.byteOffsets[:0]
+	l.first, l.last = append(l.first[:0], 0), append(l.last[:0], 0)
+	// A byte that is not UTF-8 counts as one rune.
+	for pos, r := range sentence {
+		l.runes = append(l.runes, r)
+		l.byteOffsets = append(l.byteOffsets, int32(pos))
+		l.first = append(l.first, -1)
+		l.last = append(l.last, -1)
+	}
+	l.byteOffsets = append(l.byteOffsets, int32(len(sentence)))
+	l.edges = append(l.edges[:0], kodicEdge{prev: -1, next: -1})
+	l.path = l.path[:0]
+	return len(l.runes)
+}
+
+// add appends e to the edges that end at position at.
+func (l *kodicLattice) add(at int, e kodicEdge) {
+	e.next = -1
+	i := int32(len(l.edges))
+	l.edges = append(l.edges, e)
+	if l.first[at] < 0 {
+		l.first[at] = i
+	} else {
+		l.edges[l.last[at]].next = i
+	}
+	l.last[at] = i
 }
 
 // Segment runs Viterbi decoding over text and returns morphemes (whitespace dropped).
@@ -531,62 +575,50 @@ func decodeRuneAt(s string, i int) (rune, int) {
 }
 
 func (d *KodicDictionary) segmentSentence(sentence string, baseOffset int) []KodicMorpheme {
-	runes := []rune(sentence)
-	n := len(runes)
-	if n == 0 {
+	if sentence == "" {
 		return nil
 	}
-	byteOffsets := make([]int, n+1)
-	// Not the length of the runes: a byte that is not UTF-8 counts as one rune
-	// whose own encoding is longer.
-	i := 0
-	for pos := range sentence {
-		byteOffsets[i] = pos
-		i++
+	l, ok := kodicLattices.Get().(*kodicLattice)
+	if !ok {
+		l = &kodicLattice{}
 	}
-	byteOffsets[n] = len(sentence)
-
-	endsAt := make([][]kodicEdge, n+1)
-	endsAt[0] = []kodicEdge{{pathCost: 0, prevEnd: -1, prevIdx: -1, rightID: 0}}
+	defer kodicLattices.Put(l)
+	n := l.reset(sentence)
+	runes := l.runes
 
 	addEdge := func(start, end int, leftID, rightID uint16, wordCost int32, unknown bool, wordIdx int) {
 		bestCost := kodicPathClamp
-		bestPrev := -1
-		for pi, prev := range endsAt[start] {
+		best := int32(-1)
+		for pi := l.first[start]; pi >= 0; pi = l.edges[pi].next {
+			prev := &l.edges[pi]
 			c := int64(prev.pathCost) + int64(d.connectionCost(prev.rightID, leftID)) + int64(wordCost)
 			if c > int64(kodicPathClamp) {
 				c = int64(kodicPathClamp)
 			}
-			if int32(c) < bestCost || bestPrev == -1 {
+			if int32(c) < bestCost || best < 0 {
 				bestCost = int32(c)
-				bestPrev = pi
+				best = pi
 			}
 		}
-		if bestPrev >= 0 {
-			endsAt[end] = append(endsAt[end], kodicEdge{
-				pathCost: bestCost,
-				prevEnd:  start,
-				prevIdx:  bestPrev,
-				start:    start,
-				end:      end,
-				rightID:  rightID,
-				unknown:  unknown,
-				wordIdx:  wordIdx,
-			})
+		if best >= 0 {
+			l.add(end, kodicEdge{pathCost: bestCost, prev: best, start: int32(start), end: int32(end), wordIdx: int32(wordIdx), rightID: rightID, unknown: unknown})
 		}
 	}
 
 	for i := range n {
-		if len(endsAt[i]) == 0 {
+		if l.first[i] < 0 {
 			continue
 		}
 		if unicode.IsSpace(runes[i]) {
 			// As in MeCab, the words around a space are connected directly.
-			endsAt[i+1] = append(endsAt[i+1], endsAt[i]...)
+			for e := l.first[i]; e >= 0; e = l.edges[e].next {
+				l.add(i+1, l.edges[e])
+			}
 			continue
 		}
 		afterSpace := i > 0 && unicode.IsSpace(runes[i-1])
-		matches := d.lookupPrefix(runes, i)
+		l.matches = d.lookupPrefix(l.matches[:0], runes, i)
+		matches := l.matches
 		for _, m := range matches {
 			cost := int32(d.Words.Cost[m.wordIdx])
 			if afterSpace {
@@ -656,42 +688,37 @@ func (d *KodicDictionary) segmentSentence(sentence string, baseOffset int) []Kod
 		}
 	}
 
-	if len(endsAt[n]) == 0 {
+	if l.first[n] < 0 {
 		return nil
 	}
-	bestFinal := 0
+	best := l.first[n]
 	bestCost := kodicPathClamp
-	for idx, e := range endsAt[n] {
-		c := int64(e.pathCost) + int64(d.connectionCost(e.rightID, 0))
-		if int32(c) < bestCost || idx == 0 {
-			bestCost = int32(c)
-			bestFinal = idx
+	for i := best; i >= 0; i = l.edges[i].next {
+		cost := int64(l.edges[i].pathCost) + int64(d.connectionCost(l.edges[i].rightID, 0))
+		if int32(cost) < bestCost || i == l.first[n] {
+			bestCost = int32(cost)
+			best = i
 		}
 	}
-
-	var reversed []kodicEdge
-	curEnd, curIdx := n, bestFinal
-	for curEnd > 0 {
-		e := endsAt[curEnd][curIdx]
-		reversed = append(reversed, e)
-		curEnd, curIdx = e.prevEnd, e.prevIdx
+	for i := best; i >= 0; i = l.edges[i].prev {
+		l.path = append(l.path, i)
 	}
 
-	out := make([]KodicMorpheme, 0, len(reversed))
-	for i := len(reversed) - 1; i >= 0; i-- {
-		e := reversed[i]
-		bStart := byteOffsets[e.start]
-		bEnd := byteOffsets[e.end]
+	out := make([]KodicMorpheme, 0, len(l.path))
+	for i := len(l.path) - 1; i >= 0; i-- {
+		e := l.edges[l.path[i]]
+		bStart := int(l.byteOffsets[e.start])
+		bEnd := int(l.byteOffsets[e.end])
 		surface := sentence[bStart:bEnd]
 		if strings.TrimSpace(surface) == "" {
 			continue
 		}
 		var feat string
 		if e.unknown {
-			if e.wordIdx >= 0 && e.wordIdx < len(d.Unknown.Features) {
+			if e.wordIdx >= 0 && int(e.wordIdx) < len(d.Unknown.Features) {
 				feat = d.Unknown.Features[e.wordIdx]
 			}
-		} else if e.wordIdx >= 0 && e.wordIdx < len(d.Words.Features) {
+		} else if e.wordIdx >= 0 && int(e.wordIdx) < len(d.Words.Features) {
 			feat = d.Words.Features[e.wordIdx]
 		}
 		posTag, kind, expr := parseKodicFeature(feat)
