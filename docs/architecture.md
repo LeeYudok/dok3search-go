@@ -47,7 +47,7 @@ flowchart TD
 | `sources.json`, `source_cursors.json` | 등록한 소스와 DB 수집 위치 |
 | `scan_state.json`, `index_jobs.json` | 이전 파일 상태와 작업 결과 |
 | `documents_meta.json.gz` | 문서 메타데이터와 사용 중인 본문 묶음 목록 |
-| `documents_bodies-*.pack` | [블록 압축 본문](../internal/storage/bodypacks.go). 0.4.1 이하는 `documents_bodies.pack` 하나만 쓴다 |
+| `documents_bodies-*.pack` | [블록 압축 본문](../internal/storage/bodyblock.go). 원본에 있는 글은 원본 안의 위치만 적으므로 `originals/`와 함께 백업한다. 0.4.1 이하는 `documents_bodies.pack` 하나만 쓴다 |
 | `originals/pack-*.dok3` | [원본과 추출한 그림](../internal/storage/originals.go). 0.4.1 이하가 만든 `originals/<앞 두 글자>/<해시>` 파일도 읽는다 |
 | `generation_state.json` | 활성 세대와 복구 상태 |
 | `gen-*/segments.json` | [세대를 이루는 세그먼트와 지워진 문서](../internal/index/generation.go). 다른 세대 폴더의 세그먼트도 가리킨다 |

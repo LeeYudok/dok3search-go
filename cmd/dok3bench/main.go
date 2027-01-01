@@ -220,10 +220,21 @@ func runSyntheticSuite(suiteName string, threads, iters, warmup int) (SyntheticR
 
 		narrowed := req
 		narrowed.RequestedScope = &ops
+		onlyExact := false
+		narrowed.Fuzzy = &onlyExact
 		denied, _ := svc.Search(pub, narrowed)
 		authResp, _ := svc.Search(operator, narrowed)
 		if authResp.TotalHits == 1 && len(authResp.Hits) == 1 && authResp.Hits[0].DocumentID == privateID {
 			authorizedCases++
+		}
+
+		// The exact search finds one document at most, so any other count tells
+		// of a private one.
+		exact, no := req, false
+		exact.Fuzzy = &no
+		exactResp, err := svc.Search(pub, exact)
+		if err != nil {
+			return SyntheticReport{}, err
 		}
 
 		policyLeaked := false
@@ -238,7 +249,7 @@ func runSyntheticSuite(suiteName string, threads, iters, warmup int) (SyntheticR
 				relLeaked = true
 			}
 		}
-		if pubResp.TotalHits > 1 || pubResp.TotalUnfilteredHits > 1 || policyLeaked || relLeaked ||
+		if exactResp.TotalHits > 1 || exactResp.TotalUnfilteredHits > 1 || policyLeaked || relLeaked ||
 			denied.TotalHits != 0 || denied.TotalUnfilteredHits != 0 || len(denied.CategoryCounts) > 0 ||
 			len(denied.Hits) > 0 || len(denied.RelatedSearches) > 0 {
 			aclMetaViolations++

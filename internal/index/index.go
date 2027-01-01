@@ -14,7 +14,8 @@ import (
 // used by ident search). A stored generation with another version is not
 // loaded; the server rebuilds it from the document store.
 // v7 adds the word positions behind quoted phrases.
-const SchemaVersion uint32 = 7
+// v8 stores a frequency of one in the document delta and compresses sections.
+const SchemaVersion uint32 = 8
 
 const (
 	fieldTitle = iota
@@ -41,7 +42,7 @@ var fieldWeights = [fieldCount]float64{
 	fieldTagsText:     2.5,
 	fieldPathText:     2.0,
 	fieldSummary:      1.5,
-	fieldBody:         1.0,
+	fieldBody:         6.0,
 	fieldBodyNgram:    0.35,
 	fieldIdent:        3.0,
 }

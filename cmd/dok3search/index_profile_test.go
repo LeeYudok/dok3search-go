@@ -24,6 +24,7 @@ import (
 //
 // Optional DOK3_PROFILE_CPU / DOK3_PROFILE_MEM write pprof profiles, and
 // DOK3_PROFILE_DATA_DIR keeps the generated data directory for inspection.
+// DOK3_PROFILE_DICT names a Korean dictionary to analyze with (nori-discard).
 func TestIndexProfileCorpus(t *testing.T) {
 	corpus := strings.TrimSpace(os.Getenv("DOK3_PROFILE_CORPUS"))
 	if corpus == "" {
@@ -34,6 +35,12 @@ func TestIndexProfileCorpus(t *testing.T) {
 		dataDir = t.TempDir()
 	}
 	eng, err := analyzer.NewBuiltinEngine(), error(nil)
+	if p := os.Getenv("DOK3_PROFILE_DICT"); p != "" {
+		var dict *analyzer.KodicDictionary
+		if dict, err = analyzer.LoadKodicDictionary(p); err == nil {
+			eng, err = analyzer.NewEngine(analyzer.ProfileNoriDiscard, dict, nil)
+		}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

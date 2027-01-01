@@ -27,6 +27,7 @@ var maxPackDocs = 200_000
 
 type bodyPack struct {
 	path    string
+	version byte
 	start   int64
 	offsets []uint32
 	index   map[string]bodyRef
@@ -35,11 +36,11 @@ type bodyPack struct {
 func (p *bodyPack) size() int64 { return int64(p.offsets[len(p.offsets)-1]) }
 
 func openBodyPack(path string) (*bodyPack, error) {
-	idx, offs, start, err := readBodyPackHeader(path)
+	version, idx, offs, start, err := readBodyPackHeader(path)
 	if err != nil {
 		return nil, err
 	}
-	return &bodyPack{path: path, start: start, offsets: offs, index: idx}, nil
+	return &bodyPack{path: path, version: version, start: start, offsets: offs, index: idx}, nil
 }
 
 // openBodyPacks opens the packs named by the metadata (nil: written before the
@@ -101,7 +102,8 @@ func findBody(packs []*bodyPack, id string) (*bodyPack, bodyRef, bool) {
 // stagePacksLocked writes the bodies for a new document set (sorted by ID) and
 // returns the packs it consists of and, of those, the new ones. changed names
 // the documents whose body differs from the current packs; nil means all.
-// Packs that are not larger than the new one, or a third unused, are merged
+// Packs that are not larger than the new one, a third unused, or of the old
+// format are merged
 // into it, so their number grows only logarithmically. Nothing refers to the
 // new files until the metadata is replaced.
 func (s *Store) stagePacksLocked(docs []domain.Document, changed map[string]bool, load func(*domain.Document) error) (packs, added []*bodyPack, err error) {
@@ -134,7 +136,7 @@ func (s *Store) stagePacksLocked(docs []domain.Document, changed map[string]bool
 		bytes += size
 	}
 	for _, p := range order {
-		if (len(p.index)-live[p])*3 > len(p.index) {
+		if (len(p.index)-live[p])*3 > len(p.index) || p.version == bodyPackV1 {
 			merge(p)
 		}
 	}
@@ -158,14 +160,14 @@ func (s *Store) stagePacksLocked(docs []domain.Document, changed map[string]bool
 	build = func(docs []domain.Document) error {
 		if len(docs) <= maxPackDocs {
 			path := filepath.Join(s.root, fmt.Sprintf("documents_bodies-%08d.pack", s.nextPack))
-			tmp, idx, offs, start, err := stageBodyPack(path, docs, load)
+			tmp, idx, offs, start, err := stageBodyPack(path, docs, load, s.originals.text)
 			if err == nil {
 				if err := renameWithRetry(tmp, path); err != nil {
 					_ = os.Remove(tmp)
 					return domain.WrapError(domain.ErrKindStorage, "commit body pack", err)
 				}
 				s.nextPack++
-				added = append(added, &bodyPack{path: path, start: start, offsets: offs, index: idx})
+				added = append(added, &bodyPack{path: path, version: bodyPackV2, start: start, offsets: offs, index: idx})
 				return nil
 			}
 			if !errors.Is(err, errPackTooLarge) || len(docs) < 2 {

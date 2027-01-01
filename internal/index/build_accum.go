@@ -32,6 +32,7 @@ const termOverhead = 64
 // the number of documents.
 type fieldAccum struct {
 	positional bool // hits carry positions, not frequencies
+	presence   bool // no one reads the frequencies, so all are stored as one
 	ids        map[string]uint32
 	terms      []string
 	termBytes  int
@@ -50,8 +51,8 @@ type fieldAccum struct {
 	sorted  []uint32
 }
 
-func newFieldAccum(positional bool) fieldAccum {
-	return fieldAccum{positional: positional, ids: make(map[string]uint32)}
+func newFieldAccum(field int) fieldAccum {
+	return fieldAccum{positional: field == fieldWords, presence: field == fieldBodyNgram || field == fieldIdent, ids: make(map[string]uint32)}
 }
 
 func (fa *fieldAccum) bump(id uint32) {
@@ -100,7 +101,11 @@ func (fa *fieldAccum) addBytes(term []byte) {
 // endDoc flushes the current document's term frequencies and returns its field length.
 func (fa *fieldAccum) endDoc(docID uint32) uint32 {
 	for _, id := range fa.touched {
-		fa.push(id, docID, fa.counts[id])
+		freq := fa.counts[id]
+		if fa.presence {
+			freq = 1
+		}
+		fa.push(id, docID, freq)
 		fa.counts[id] = 0
 	}
 	fa.touched = fa.touched[:0]
@@ -277,13 +282,16 @@ func (c *runCursor) nextDoc() (bool, error) {
 			c.sameDoc(delta)
 			return true, nil
 		}
-		delta >>= 1
+	} else if delta&1 == 1 {
+		c.doc += uint32(delta >> 1)
+		c.val = 1
+		return true, nil
 	}
 	val, err := binary.ReadUvarint(c.r)
 	if err != nil {
 		return false, corruptRun(err)
 	}
-	c.doc += uint32(delta)
+	c.doc += uint32(delta >> 1)
 	c.val = uint32(val)
 	return true, nil
 }
