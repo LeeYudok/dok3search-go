@@ -29,8 +29,11 @@ var narakExtensions = map[string]bool{
 const (
 	narakConvertTimeout = 60 * time.Second
 	narakVersionTimeout = 10 * time.Second
-	maxAssetFileBytes   = 16 << 20 // 16 MiB per extracted image
-	maxAssetTotalBytes  = 64 << 20 // 64 MiB total images per document
+	// narakWaitDelay ends the wait for a child of a killed nk wrapper script that
+	// still holds the output open.
+	narakWaitDelay     = 2 * time.Second
+	maxAssetFileBytes  = 16 << 20 // 16 MiB per extracted image
+	maxAssetTotalBytes = 64 << 20 // 64 MiB total images per document
 )
 
 var allowedImageExtensions = map[string]bool{
@@ -101,7 +104,9 @@ func narakVersion(nkBin string) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), narakVersionTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, nkBin, "--version").Output()
+	cmd := exec.CommandContext(ctx, nkBin, "--version")
+	cmd.WaitDelay = narakWaitDelay
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -116,14 +121,21 @@ func supportsWithNarak(reg *parser.Registry, nkBin, ext string) bool {
 	return nkBin != "" && narakConvertible(ext)
 }
 
+// convertWithNarak converts a document with nk and adds OCR text to PDFs. It does
+// not fall back to the built-in parser.
+func convertWithNarak(reg *parser.Registry, nkBin, filename string, raw []byte) (domain.ParsedDocument, error) {
+	parsed, err := parseWithNarak(nkBin, filename, raw)
+	if err == nil && reg.OCREnabled() && strings.EqualFold(filepath.Ext(filename), ".pdf") {
+		return appendOCRPages(reg, filename, raw, parsed)
+	}
+	return parsed, err
+}
+
 func parseDocumentWithNarak(reg *parser.Registry, nkBin, filename string, raw []byte) (domain.ParsedDocument, error) {
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 	if nkBin != "" && narakConvertible(ext) {
-		parsed, err := parseWithNarak(nkBin, filename, raw)
+		parsed, err := convertWithNarak(reg, nkBin, filename, raw)
 		if err == nil {
-			if ext == "pdf" && reg.OCREnabled() {
-				return appendOCRPages(reg, filename, raw, parsed)
-			}
 			return parsed, nil
 		}
 		if !reg.CanParse(ext) {
@@ -188,6 +200,7 @@ func parseWithNarak(nkBin, filename string, raw []byte) (domain.ParsedDocument, 
 	ctx, cancel := context.WithTimeout(context.Background(), narakConvertTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, nkBin, "convert", "-o", outDir, "-images", inPath)
+	cmd.WaitDelay = narakWaitDelay
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

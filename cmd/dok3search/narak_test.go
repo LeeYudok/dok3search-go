@@ -98,11 +98,13 @@ func writeVersionedNKStub(t *testing.T) (stub, versionFile string) {
 	script := "#!/bin/sh\n" +
 		"v=\"$(dirname \"$0\")/version.txt\"\n" +
 		"if [ \"$1\" = \"--version\" ]; then cat \"$v\"; exit $?; fi\n" +
+		"if grep -q broken \"$v\"; then exit 1; fi\n" +
 		"{ printf '# Doc\\n\\nby '; cat \"$v\" 2>/dev/null; } > \"$3/out.md\"\n"
 	if runtime.GOOS == "windows" {
 		stub += ".cmd"
 		script = "@echo off\r\n" +
 			"if \"%1\"==\"--version\" goto version\r\n" +
+			"findstr broken \"%~dp0version.txt\" >nul && exit /b 1\r\n" +
 			"echo # Doc> \"%~3\\out.md\"\r\n" +
 			"echo.>> \"%~3\\out.md\"\r\n" +
 			"type \"%~dp0version.txt\">> \"%~3\\out.md\" 2>nul\r\n" +
@@ -143,6 +145,9 @@ func TestNarakUpgradeConvertsAgain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if res.Changed {
+			clear(stored) // the index drops documents a changed source no longer has
+		}
 		for _, d := range res.Docs {
 			stored[d.ID] = d
 		}
@@ -163,6 +168,17 @@ func TestNarakUpgradeConvertsAgain(t *testing.T) {
 	if !scan("nk 1.1.0") || !strings.Contains(converted(), "nk 1.1.0") {
 		t.Fatalf("after the upgrade: %q", converted())
 	}
+	// A release that fails on a file must not take the document away.
+	scan("nk 1.2.0 broken")
+	if !strings.Contains(converted(), "nk 1.1.0") || cache["a.hwp"].Skipped {
+		t.Fatalf("after a failed conversion: %q, cache %+v", converted(), cache["a.hwp"])
+	}
+	if scan("nk 1.2.0 broken") {
+		t.Fatal("a failed conversion is repeated on every scan")
+	}
+	if !scan("nk 1.3.0") || !strings.Contains(converted(), "nk 1.3.0") {
+		t.Fatalf("after the fixed release: %q", converted())
+	}
 	if got := cache["b.txt"].Converter; got != "" {
 		t.Fatalf("a file nk does not convert has converter %q", got)
 	}
@@ -170,7 +186,7 @@ func TestNarakUpgradeConvertsAgain(t *testing.T) {
 	old := cache["a.hwp"]
 	old.Converter = ""
 	cache["a.hwp"] = old
-	if !scan("nk 1.1.0") {
+	if !scan("nk 1.3.0") {
 		t.Fatal("a file with no recorded release was not converted again")
 	}
 }

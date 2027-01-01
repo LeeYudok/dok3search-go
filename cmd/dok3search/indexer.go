@@ -235,6 +235,7 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 		hasStat          bool
 		cacheHit         bool
 		converter        string
+		outdated         bool // unchanged, but converted by another nk release
 		cachedName       string
 		cachedSkipped    bool
 		cachedSkipReason string
@@ -274,9 +275,12 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 			fm.modTimeNano = info.ModTime().UnixNano()
 			fm.size = info.Size()
 			if !full && prevCache != nil {
-				if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == fm.modTimeNano && cached.Size == fm.size && cached.ParserVer == wantVer && (fm.converter == "" || cached.Converter == fm.converter) {
-					fm.cacheHit = true
-					fm.converter = cached.Converter
+				if cached, ok := prevCache[relSlash]; ok && cached.ModTimeNano == fm.modTimeNano && cached.Size == fm.size && cached.ParserVer == wantVer {
+					fm.cacheHit = fm.converter == "" || cached.Converter == fm.converter
+					fm.outdated = !fm.cacheHit && !cached.Skipped
+					if fm.cacheHit {
+						fm.converter = cached.Converter
+					}
 					fm.cachedName = cached.Filename
 					fm.cachedSkipped = cached.Skipped
 					fm.cachedSkipReason = cached.SkipReason
@@ -421,7 +425,34 @@ func scanDirectory(src domain.RegisteredSource, live bool, reg *parser.Registry,
 					}
 					continue
 				}
-				parsed, err := parseDocumentWithNarak(reg, nkBin, fm.relSlash, raw)
+				var parsed domain.ParsedDocument
+				if fm.outdated && existingDoc != nil {
+					parsed, err = convertWithNarak(reg, nkBin, fm.relSlash, raw)
+					if err != nil {
+						// The new release fails on a file the index already has: keep
+						// that document, and try again when nk or the file changes.
+						if doc, ok := existingDoc(fm.docID); ok {
+							docs[idx] = doc
+							slots[idx] = parseSlot{
+								ok:       true,
+								filename: fm.cachedName,
+								hasCache: fm.hasStat,
+								cache: cachedFileEntry{
+									ModTimeNano: fm.modTimeNano,
+									Size:        fm.size,
+									DocID:       fm.docID,
+									Filename:    fm.cachedName,
+									ParserVer:   wantVer,
+									Converter:   fm.converter,
+								},
+							}
+							continue
+						}
+						parsed, err = parseDocumentWithNarak(reg, nkBin, fm.relSlash, raw)
+					}
+				} else {
+					parsed, err = parseDocumentWithNarak(reg, nkBin, fm.relSlash, raw)
+				}
 				if err != nil {
 					reason := fmt.Sprintf("%s: %v", fm.relSlash, err)
 					slots[idx] = parseSlot{
