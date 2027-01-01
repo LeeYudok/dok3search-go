@@ -101,3 +101,18 @@ jobs:
       - run: pnpm --dir frontend install --frozen-lockfile
       - run: pnpm --dir frontend run build
       - run: pnpm --dir frontend test
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the container image
+        run: docker build -t dok3search:ci .
+      - name: Run the bundled nk as the image user
+        run: |
+          docker run --rm --entrypoint nk dok3search:ci --version
+          docker run --rm --entrypoint sh dok3search:ci -c \
+            'printf "a,b\n1,2\n" > /tmp/t.csv && nk convert -o /tmp/out /tmp/t.csv && grep -q "|1|2|" /tmp/out/*.md'

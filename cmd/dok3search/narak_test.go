@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LeeYudok/dok3search-go/internal/domain"
 	"github.com/LeeYudok/dok3search-go/internal/parser"
 )
 
@@ -85,6 +86,93 @@ func writeNKStub(t *testing.T) string {
 		t.Fatalf("write stub: %v", err)
 	}
 	return stub
+}
+
+// writeVersionedNKStub is an nk whose --version prints the text of the returned
+// file and fails when the file is gone. Each conversion repeats that text.
+func writeVersionedNKStub(t *testing.T) (stub, versionFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	versionFile = filepath.Join(dir, "version.txt")
+	stub = filepath.Join(dir, "nk")
+	script := "#!/bin/sh\n" +
+		"v=\"$(dirname \"$0\")/version.txt\"\n" +
+		"if [ \"$1\" = \"--version\" ]; then cat \"$v\"; exit $?; fi\n" +
+		"{ printf '# Doc\\n\\nby '; cat \"$v\" 2>/dev/null; } > \"$3/out.md\"\n"
+	if runtime.GOOS == "windows" {
+		stub += ".cmd"
+		script = "@echo off\r\n" +
+			"if \"%1\"==\"--version\" goto version\r\n" +
+			"echo # Doc> \"%~3\\out.md\"\r\n" +
+			"echo.>> \"%~3\\out.md\"\r\n" +
+			"type \"%~dp0version.txt\">> \"%~3\\out.md\" 2>nul\r\n" +
+			"exit /b 0\r\n" +
+			":version\r\n" +
+			"if not exist \"%~dp0version.txt\" exit /b 1\r\n" +
+			"type \"%~dp0version.txt\"\r\n" +
+			"exit /b 0\r\n"
+	}
+	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+		t.Fatalf("write stub: %v", err)
+	}
+	return stub, versionFile
+}
+
+// TestNarakUpgradeConvertsAgain checks that unchanged files are converted again
+// by a new nk release, and only then.
+func TestNarakUpgradeConvertsAgain(t *testing.T) {
+	stub, versionFile := writeVersionedNKStub(t)
+	t.Setenv("DOK3_NARAK_BIN", stub)
+	src := domain.RegisteredSource{SourceID: "s", Label: "s", Path: t.TempDir()}
+	for name, body := range map[string]string{"a.hwp": "fake", "b.txt": "plain"} {
+		if err := os.WriteFile(filepath.Join(src.Path, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var cache map[string]cachedFileEntry
+	stored := map[string]domain.Document{}
+	existing := func(id string) (domain.Document, bool) { d, ok := stored[id]; return d, ok }
+	scan := func(version string) bool {
+		t.Helper()
+		if version == "" {
+			_ = os.Remove(versionFile)
+		} else if err := os.WriteFile(versionFile, []byte(version+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res, err := scanDirectory(src, false, parser.NewRegistry(), nil, cache, false, nil, existing, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range res.Docs {
+			stored[d.ID] = d
+		}
+		cache = res.NextCache
+		return res.Changed
+	}
+	converted := func() string { return stored["s:a.hwp"].Body }
+
+	if !scan("nk 1.0.0") || !strings.Contains(converted(), "nk 1.0.0") {
+		t.Fatalf("first scan: %q", converted())
+	}
+	if scan("nk 1.0.0") {
+		t.Fatal("the same release converted unchanged files again")
+	}
+	if scan("") {
+		t.Fatal("an nk that does not tell its version converted unchanged files again")
+	}
+	if !scan("nk 1.1.0") || !strings.Contains(converted(), "nk 1.1.0") {
+		t.Fatalf("after the upgrade: %q", converted())
+	}
+	if got := cache["b.txt"].Converter; got != "" {
+		t.Fatalf("a file nk does not convert has converter %q", got)
+	}
+	// A cache written before releases were recorded.
+	old := cache["a.hwp"]
+	old.Converter = ""
+	cache["a.hwp"] = old
+	if !scan("nk 1.1.0") {
+		t.Fatal("a file with no recorded release was not converted again")
+	}
 }
 
 func TestParseWithNarakStub(t *testing.T) {

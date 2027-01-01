@@ -28,6 +28,7 @@ var narakExtensions = map[string]bool{
 
 const (
 	narakConvertTimeout = 60 * time.Second
+	narakVersionTimeout = 10 * time.Second
 	maxAssetFileBytes   = 16 << 20 // 16 MiB per extracted image
 	maxAssetTotalBytes  = 64 << 20 // 64 MiB total images per document
 )
@@ -89,6 +90,23 @@ func resolveNarakBin() string {
 		return p
 	}
 	return ""
+}
+
+// narakVersion returns what nk --version prints, so files converted by another
+// release are converted again. It is empty when nk is absent or does not answer;
+// callers then keep what they have instead of converting everything again.
+func narakVersion(nkBin string) string {
+	if nkBin == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), narakVersionTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, nkBin, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(line)
 }
 
 func supportsWithNarak(reg *parser.Registry, nkBin, ext string) bool {
