@@ -13,7 +13,8 @@ import (
 // SchemaVersion matches dok3-index schema v6 (v6 adds the identifier field
 // used by ident search). A stored generation with another version is not
 // loaded; the server rebuilds it from the document store.
-const SchemaVersion uint32 = 6
+// v7 adds the word positions behind quoted phrases.
+const SchemaVersion uint32 = 7
 
 const (
 	fieldTitle = iota
@@ -28,6 +29,8 @@ const (
 	// identifier_exact): maximal runs of ASCII letters, digits, '_' and '$',
 	// lower-cased. Only ident search reads it.
 	fieldIdent
+	// fieldWords holds word positions for quoted phrases (words.go).
+	fieldWords
 	fieldCount
 )
 

@@ -798,7 +798,8 @@ func intersectInto(dst map[uint32]float64, maps []map[uint32]float64) {
 }
 
 // operatorAndPhraseMatchesInDocOrder evaluates the inline operators and quoted
-// phrases for every candidate, visiting candidates in docID order so each
+// phrases for every candidate. Word positions in the index answer almost all
+// phrases; bodies are read only for the rest, in docID order so each
 // compressed 16-document body block is inflated at most once per query (BM25
 // candidates arrive in score order, which scattered block reads). The result is
 // indexed like candidates; nil means the query has no phrases and the caller
@@ -814,10 +815,38 @@ func (s *Snapshot) operatorAndPhraseMatchesInDocOrder(candidates []scoredDoc, op
 	sort.Slice(order, func(a, b int) bool { return candidates[order[a]].docID < candidates[order[b]].docID })
 	ok := make([]bool, len(candidates))
 	var cache bodyBlockCache
+	matches := make([]phraseMatch, 0, len(ops.Phrases))
+	var unindexed []string
+	var indexed []string
+	for _, p := range ops.Phrases {
+		p = normalizePhraseText(p)
+		if m, found := s.findPhrase(p); found {
+			matches = append(matches, m)
+			indexed = append(indexed, p)
+		} else if p != "" {
+			unindexed = append(unindexed, p)
+		}
+	}
+	var read []string
 	for _, ci := range order {
 		c := candidates[ci]
 		doc := &s.Docs[c.docID]
-		ok[ci] = s.matchesOperators(c.docID, doc, ops) && s.matchesPhrases(&cache, c.docID, doc, ops.Phrases)
+		if !s.matchesOperators(c.docID, doc, ops) {
+			continue
+		}
+		read = append(read[:0], unindexed...)
+		possible := true
+		for i, m := range matches {
+			if m.yes[c.docID] {
+				continue
+			}
+			if !m.check[c.docID] {
+				possible = false
+				break
+			}
+			read = append(read, indexed[i])
+		}
+		ok[ci] = possible && s.matchesPhrases(&cache, c.docID, doc, read)
 	}
 	return ok
 }

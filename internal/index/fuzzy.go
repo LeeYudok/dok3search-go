@@ -211,7 +211,7 @@ func (s *Snapshot) matchesPhrases(bc *bodyBlockCache, docID uint32, doc *StoredD
 	if len(phrases) == 0 {
 		return true
 	}
-	quickHaystack := normalizePhraseText(doc.Title + " " + doc.Summary + " " + doc.SnippetSource)
+	quickHaystack := normalizePhraseText(quickText(doc))
 	var fullHaystack string
 	loadedFull := false
 	for _, rawPhrase := range phrases {

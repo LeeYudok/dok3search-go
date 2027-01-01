@@ -236,6 +236,7 @@ func (b *builder) analyzeDoc(sh *workerShard, i int, doc *domain.Document) (stri
 	})
 	endField(fieldIdent)
 	sh.identBuf = identBuf
+	sh.fields[fieldWords].addWords(docID, bodyText, quickText(&sd))
 	return bodyText, storedSections
 }
 
@@ -338,7 +339,7 @@ func buildSnapshot(dir, genID string, epoch, seq uint64, eng *analyzer.Engine, d
 	shards := make([]workerShard, workers)
 	for w := range workers {
 		for f := range fieldCount {
-			shards[w].fields[f] = newFieldAccum()
+			shards[w].fields[f] = newFieldAccum(f == fieldWords)
 		}
 	}
 	// Blocks are handed out in ascending order one at a time: document cost
@@ -377,7 +378,7 @@ func buildSnapshot(dir, genID string, epoch, seq uint64, eng *analyzer.Engine, d
 	var fields [fieldCount]builtField
 	if err := parallel(workers, fieldCount, func(_, f int) error {
 		var err error
-		fields[f], err = mergeRuns(s, runs[f])
+		fields[f], err = mergeRuns(s, runs[f], f == fieldWords)
 		return err
 	}); err != nil {
 		return nil, err
