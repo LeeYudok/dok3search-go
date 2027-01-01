@@ -47,6 +47,7 @@ flowchart TD
 | `sources.json`, `source_cursors.json` | 등록한 소스와 DB 수집 위치 |
 | `scan_state.json`, `index_jobs.json` | 이전 파일 상태와 작업 결과 |
 | `documents_meta.json.gz`, `documents_bodies.pack` | 문서 메타데이터와 [블록 압축 본문](../internal/storage/bodypack.go) |
+| `originals/pack-*.dok3` | [원본과 추출한 그림](../internal/storage/originals.go). 0.4.1 이하가 만든 `originals/<앞 두 글자>/<해시>` 파일도 읽는다 |
 | `generation_state.json` | 활성 세대와 복구 상태 |
 | `DOK3IDX3` | [색인 세그먼트의 저장 형식](../internal/index/persist.go) |
 
