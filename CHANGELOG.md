@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2027-01-02
+
+- MCP 2026-07-28 규격을 엄격하게 검사하는 클라이언트(OpenCode 등)가 `tools/list`에서 연결을 끊던 문제를 고쳤습니다. `tools/list`와 도구 호출 결과에 `resultType`을 넣고, `tools/list`와 `server/discover`에 `ttlMs`와 `cacheScope`를 넣습니다 (#79).
 - 검색 서버가 매뉴얼 사이트를 `/docs/latest/`에서 보여 줍니다. 컨테이너 이미지에 들어 있으며, 직접 실행할 때는 `website/dist`나 `DOK3_MANUAL_DIR`의 사이트를 씁니다 (#91).
 - 웹 화면의 문서 주소를 `/docs/<문서 ID>`에서 `/documents/<문서 ID>`로 바꿨습니다. 옛 주소로 들어오면 새 주소로 넘깁니다 (#91).
 - 매뉴얼을 목차와 검색이 있는 문서 사이트로 만들 수 있습니다(`website/`). 기능 한눈에, 파일 형식과 OCR, 컨테이너 배포, 보안 쪽을 더했습니다 (#89).
