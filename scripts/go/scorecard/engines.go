@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -23,18 +25,23 @@ import (
 const (
 	port  = 31850
 	cores = 4
+	// everything is a limit above the number of documents.
+	everything = 1_000_000
 )
 
 type options struct {
-	engine, src, work, bin, javaHome, evalDir string
-	maxGB                                     float64
-	wait                                      time.Duration
+	engine, src, work, bin, javaHome, evalDir, glossary string
+	maxGB                                               float64
+	wait                                                time.Duration // longest wait for the index and for an update
 }
 
 // engine is one search engine under measurement.
 type engine interface {
-	index() error
-	search(query string) (total int, top []string, err error)
+	launch() error // starts the process on the data that is there
+	index() error  // launches it on an empty directory and adds the documents
+	// search returns the number of matches and the paths of the best ones, as
+	// many as limit unless the engine has a lower limit.
+	search(query string, limit int) (total int, paths []string, err error)
 	update(path, text string) error // may return before the change is visible
 	data() (string, error)          // the directory whose size counts
 }
@@ -54,7 +61,7 @@ type host struct {
 
 func newEngine(h *host) (engine, error) {
 	switch h.engine {
-	case "dok3", "dok3search-rs": // the same API and settings
+	case "dok3", "dok3search-rs":
 		return dok3{h}, nil
 	case "elasticsearch":
 		return elasticsearch{h}, nil
@@ -66,7 +73,37 @@ func newEngine(h *host) (engine, error) {
 	return nil, fmt.Errorf("unknown engine %q", h.engine)
 }
 
-var client = &http.Client{Timeout: 10 * time.Minute}
+var client = &http.Client{Timeout: 10 * time.Minute, Transport: &http.Transport{MaxIdleConnsPerHost: 64}}
+
+// synonyms reads the glossary: Korean words and their English forms. Engines
+// other than dok3, which has it built in, get it as their synonyms.
+func (h *host) synonyms() (map[string][]string, error) {
+	out := map[string][]string{}
+	if h.glossary == "" {
+		return out, nil
+	}
+	raw, err := os.ReadFile(h.glossary)
+	if err != nil {
+		return nil, err
+	}
+	for line := range strings.Lines(string(raw)) {
+		if ko, en, ok := strings.Cut(strings.TrimSpace(line), " = "); ok && !strings.HasPrefix(ko, "#") {
+			out[strings.TrimSuffix(ko, "~")] = strings.Fields(en)
+		}
+	}
+	return out, nil
+}
+
+// synonymRules writes the glossary in the Solr format, which Elasticsearch
+// reads too.
+func (h *host) synonymRules() ([]string, error) {
+	words, err := h.synonyms()
+	rules := []string{}
+	for _, ko := range slices.Sorted(maps.Keys(words)) {
+		rules = append(rules, ko+" => "+strings.Join(append([]string{ko}, words[ko]...), ", "))
+	}
+	return rules, err
+}
 
 // send makes a request and decodes the JSON answer into out unless it is nil.
 func (h *host) send(method, path, contentType string, body []byte, out any) error {
@@ -86,7 +123,7 @@ func (h *host) send(method, path, contentType string, body []byte, out any) erro
 		return err
 	}
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("%s %.80s: HTTP %d %.400s", method, path, resp.StatusCode, raw)
+		return fmt.Errorf("%s %.80s: HTTP %d %.2000s", method, path, resp.StatusCode, raw)
 	}
 	if out == nil {
 		return nil
@@ -108,7 +145,7 @@ func (h *host) call(method, path string, body, out any) error {
 // start runs the engine in its own process group and waits until it answers.
 func (h *host) start(env []string, ready string, args ...string) error {
 	logPath := filepath.Join(h.work, "engine.log")
-	log, err := os.Create(logPath)
+	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
@@ -120,12 +157,13 @@ func (h *host) start(env []string, ready string, args ...string) error {
 	if err := h.cmd.Start(); err != nil {
 		return err
 	}
-	h.done = make(chan struct{})
+	done, cmd := make(chan struct{}), h.cmd
+	h.done = done
 	go func() {
-		_ = h.cmd.Wait()
-		close(h.done)
+		_ = cmd.Wait()
+		close(done)
 	}()
-	go h.watch()
+	go h.watch(cmd.Process.Pid, done)
 	for began := time.Now(); time.Since(began) < h.wait; {
 		if h.call("GET", ready, nil, nil) == nil {
 			return nil
@@ -144,8 +182,8 @@ func (h *host) start(env []string, ready string, args ...string) error {
 }
 
 // watch records the memory of the process group and enforces the limit.
-func (h *host) watch() {
-	group := strconv.Itoa(h.cmd.Process.Pid)
+func (h *host) watch(pid int, done chan struct{}) {
+	group := strconv.Itoa(pid)
 	for {
 		out, _ := exec.Command("ps", "-axo", "pgid=,rss=").Output()
 		var rss int64
@@ -156,12 +194,12 @@ func (h *host) watch() {
 			}
 		}
 		h.peak.Store(max(h.peak.Load(), rss))
-		if float64(rss) > h.maxGB*1e9 {
+		if rss > int64(h.maxGB*1e9) {
 			h.over.Store(true)
-			h.signal(syscall.SIGKILL)
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
 		}
 		select {
-		case <-h.done:
+		case <-done:
 			return
 		case <-time.After(300 * time.Millisecond):
 		}
@@ -169,6 +207,12 @@ func (h *host) watch() {
 }
 
 func (h *host) signal(s syscall.Signal) { _ = syscall.Kill(-h.cmd.Process.Pid, s) }
+
+// crash kills the engine without a warning.
+func (h *host) crash() {
+	h.signal(syscall.SIGKILL)
+	<-h.done
+}
 
 func (h *host) stop() {
 	if h.done == nil {
@@ -231,25 +275,31 @@ func (h *host) eachBatch(fn func([]record) error) error {
 // dok3 is dok3search-go or its Rust edition, dok3search-rs (Tantivy).
 type dok3 struct{ *host }
 
-func (e dok3) index() error {
+func (e dok3) index() error { return e.launch() }
+
+func (e dok3) launch() error {
 	return e.start([]string{"DOK3_BIND=127.0.0.1", fmt.Sprintf("DOK3_PORT=%d", port), "DOK3_SOURCE_DIR=" + e.src,
 		"DOK3_DATA_DIR=" + filepath.Join(e.work, "data"), "DOK3_ENABLE_ADMIN=true", fmt.Sprintf("GOMAXPROCS=%d", cores),
 		fmt.Sprintf("TOKIO_WORKER_THREADS=%d", cores), fmt.Sprintf("RAYON_NUM_THREADS=%d", cores)}, "/health")
 }
 
-func (e dok3) search(q string) (int, []string, error) {
-	var r struct {
-		Total int `json:"total_hits"`
-		Hits  []struct {
-			Path string `json:"sample_path"`
-		} `json:"hits"`
-	}
-	err := e.call("POST", "/api/v1/search", object{"query": q, "limit": 10}, &r)
+func (e dok3) search(q string, limit int) (int, []string, error) {
 	top := []string{}
-	for _, h := range r.Hits {
-		top = append(top, h.Path)
+	for page := 1; ; page++ {
+		var r struct {
+			Total int `json:"total_hits"`
+			Hits  []struct {
+				Path string `json:"sample_path"`
+			} `json:"hits"`
+		}
+		err := e.call("POST", "/api/v1/search", object{"query": q, "limit": min(limit, 100), "page": page}, &r)
+		for _, h := range r.Hits {
+			top = append(top, h.Path)
+		}
+		if err != nil || len(top) >= min(limit, r.Total) || len(r.Hits) == 0 {
+			return r.Total, top, err
+		}
 	}
-	return r.Total, top, err
 }
 
 func (e dok3) update(path, text string) error {
@@ -263,20 +313,34 @@ func (e dok3) data() (string, error) { return filepath.Join(e.work, "data"), nil
 
 type elasticsearch struct{ *host }
 
-func (e elasticsearch) index() error {
-	if err := e.start([]string{fmt.Sprintf("ES_JAVA_OPTS=-Xms2g -Xmx2g -XX:ActiveProcessorCount=%d", cores)}, "/_cluster/health?wait_for_status=yellow",
+func (e elasticsearch) launch() error {
+	return e.start([]string{fmt.Sprintf("ES_JAVA_OPTS=-Xms2g -Xmx2g -XX:ActiveProcessorCount=%d", cores)}, "/_cluster/health?wait_for_status=yellow",
 		fmt.Sprintf("-Ehttp.port=%d", port), "-Ehttp.host=127.0.0.1", "-Etransport.host=127.0.0.1", "-Ediscovery.type=single-node",
 		"-Expack.security.enabled=false", "-Expack.ml.enabled=false", "-Eingest.geoip.downloader.enabled=false", fmt.Sprintf("-Enode.processors=%d", cores),
-		"-Epath.data="+filepath.Join(e.work, "data"), "-Epath.logs="+filepath.Join(e.work, "logs"), "-Ecluster.routing.allocation.disk.threshold_enabled=false"); err != nil {
+		"-Epath.data="+filepath.Join(e.work, "data"), "-Epath.logs="+filepath.Join(e.work, "logs"), "-Ecluster.routing.allocation.disk.threshold_enabled=false")
+}
+
+func (e elasticsearch) index() error {
+	if err := e.launch(); err != nil {
+		return err
+	}
+	rules, err := e.synonymRules()
+	if err != nil {
 		return err
 	}
 	e.began = time.Now() // the server starts empty: time only the indexing
 	stored := object{"type": "text", "index": false}
 	if err := e.call("PUT", "/docs", object{
-		"settings": object{"number_of_shards": 1, "number_of_replicas": 0},
+		"settings": object{"number_of_shards": 1, "number_of_replicas": 0, "index.max_result_window": everything,
+			"analysis": object{
+				// ko_query is the built-in analyzer nori with the synonyms.
+				"analyzer": object{"ko_query": object{"type": "custom", "tokenizer": "nori_tokenizer",
+					"filter": []string{"nori_part_of_speech", "nori_readingform", "lowercase", "glossary"}}},
+				"filter": object{"glossary": object{"type": "synonym_graph", "synonyms": rules, "lenient": true}},
+			}},
 		"mappings": object{"properties": object{
 			"path": object{"type": "keyword"}, "title": stored, "headings": stored,
-			"body": object{"type": "text", "analyzer": "standard", "fields": object{"ko": object{"type": "text", "analyzer": "nori"}}},
+			"body": object{"type": "text", "analyzer": "standard", "fields": object{"ko": object{"type": "text", "analyzer": "nori", "search_analyzer": "ko_query"}}},
 		}},
 	}, nil); err != nil {
 		return err
@@ -310,7 +374,7 @@ func (e elasticsearch) index() error {
 	return e.call("POST", "/docs/_refresh", nil, nil)
 }
 
-func (e elasticsearch) search(q string) (int, []string, error) {
+func (e elasticsearch) search(q string, limit int) (int, []string, error) {
 	kind := "best_fields"
 	if strings.HasPrefix(q, `"`) {
 		kind = "phrase"
@@ -325,7 +389,7 @@ func (e elasticsearch) search(q string) (int, []string, error) {
 			} `json:"hits"`
 		} `json:"hits"`
 	}
-	err := e.call("POST", "/docs/_search", object{"size": 10, "track_total_hits": true, "_source": []string{"path"},
+	err := e.call("POST", "/docs/_search", object{"size": limit, "track_total_hits": true, "_source": []string{"path"},
 		"query": object{"multi_match": object{"query": strings.Trim(q, `"`), "type": kind, "fields": []string{"body", "body.ko"}}}}, &r)
 	top := []string{}
 	for _, h := range r.Hits.Hits {
@@ -346,15 +410,19 @@ type solr struct{ *host }
 
 var solrCacheRE = regexp.MustCompile(`<(queryResultCache|filterCache)\b[^>]*?/>`)
 
+func (e solr) launch() error {
+	return e.start([]string{"JAVA_HOME=" + e.javaHome, "SOLR_JAVA_HOME=" + e.javaHome, fmt.Sprintf("SOLR_OPTS=-XX:ActiveProcessorCount=%d", cores),
+		"SOLR_LOGS_DIR=" + filepath.Join(e.work, "logs"), "SOLR_PID_DIR=" + e.work}, "/solr/admin/info/system",
+		"start", "-f", "--user-managed", "-p", strconv.Itoa(port), "--solr-home", filepath.Join(e.work, "data"), "-m", "2g")
+}
+
 func (e solr) index() error {
 	home := filepath.Join(e.work, "data")
 	sets := filepath.Join(filepath.Dir(filepath.Dir(e.bin)), "server", "solr")
 	if err := os.CopyFS(home, os.DirFS(sets)); err != nil {
 		return err
 	}
-	if err := e.start([]string{"JAVA_HOME=" + e.javaHome, "SOLR_JAVA_HOME=" + e.javaHome, fmt.Sprintf("SOLR_OPTS=-XX:ActiveProcessorCount=%d", cores),
-		"SOLR_LOGS_DIR=" + filepath.Join(e.work, "logs"), "SOLR_PID_DIR=" + e.work}, "/solr/admin/info/system",
-		"start", "-f", "--user-managed", "-p", strconv.Itoa(port), "--solr-home", home, "-m", "2g"); err != nil {
+	if err := e.launch(); err != nil {
 		return err
 	}
 	e.began = time.Now()
@@ -374,6 +442,13 @@ func (e solr) index() error {
 	if err := os.WriteFile(file, solrCacheRE.ReplaceAll(xml, nil), 0o644); err != nil {
 		return err
 	}
+	rules, err := e.synonymRules()
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(conf, "glossary.txt"), []byte(strings.Join(rules, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
 	analyzer := func(tokenizer string, filters ...string) object {
 		list := []object{}
 		for _, f := range filters {
@@ -384,6 +459,14 @@ func (e solr) index() error {
 	fieldType := func(name string, a object) object {
 		return object{"name": name, "class": "solr.TextField", "positionIncrementGap": "100", "analyzer": a}
 	}
+	korean := fieldType("t_ko", nil)
+	delete(korean, "analyzer")
+	korean["indexAnalyzer"] = analyzer("korean", "koreanPartOfSpeechStop", "koreanReadingForm", "lowercase")
+	query := analyzer("korean", "koreanPartOfSpeechStop", "koreanReadingForm", "lowercase")
+	if len(rules) > 0 {
+		query["filters"] = append(query["filters"].([]object), object{"name": "synonymGraph", "synonyms": "glossary.txt", "tokenizerFactory": "solr.KoreanTokenizerFactory"})
+	}
+	korean["queryAnalyzer"] = query
 	for _, step := range []struct {
 		method, path string
 		body         any
@@ -392,7 +475,7 @@ func (e solr) index() error {
 		{"POST", "/solr/docs/config", object{"set-user-property": object{"update.autoCreateFields": "false"}}},
 		{"POST", "/solr/docs/schema", object{
 			"add-field-type": []object{fieldType("t_std", analyzer("standard", "lowercase")),
-				fieldType("t_ko", analyzer("korean", "koreanPartOfSpeechStop", "koreanReadingForm", "lowercase"))},
+				korean},
 		}},
 		{"POST", "/solr/docs/schema", object{
 			"add-field": []object{
@@ -419,9 +502,9 @@ func (e solr) index() error {
 
 var solrSpecialRE = regexp.MustCompile(`[+\-!(){}\[\]^~*?:\\/&|]`)
 
-func (e solr) search(q string) (int, []string, error) {
+func (e solr) search(q string, limit int) (int, []string, error) {
 	v := url.Values{"q": {solrSpecialRE.ReplaceAllString(q, `\$0`)}, "defType": {"edismax"}, "qf": {"body body_ko"}, "fl": {"path"},
-		"rows": {"10"}, "q.op": {"OR"}, "lowercaseOperators": {"false"}}
+		"rows": {strconv.Itoa(limit)}, "q.op": {"OR"}, "lowercaseOperators": {"false"}}
 	var r struct {
 		Response struct {
 			Found int      `json:"numFound"`
@@ -476,9 +559,17 @@ func (e meilisearch) do(method, path string, body any) error {
 	return e.wait(t)
 }
 
+func (e meilisearch) launch() error {
+	return e.start(nil, "/health", "--http-addr", fmt.Sprintf("127.0.0.1:%d", port), "--db-path", filepath.Join(e.work, "data"),
+		"--no-analytics", "--max-indexing-memory", "4GiB", "--max-indexing-threads", strconv.Itoa(cores), "--env", "development")
+}
+
 func (e meilisearch) index() error {
-	if err := e.start(nil, "/health", "--http-addr", fmt.Sprintf("127.0.0.1:%d", port), "--db-path", filepath.Join(e.work, "data"),
-		"--no-analytics", "--max-indexing-memory", "4GiB", "--max-indexing-threads", strconv.Itoa(cores), "--env", "development"); err != nil {
+	if err := e.launch(); err != nil {
+		return err
+	}
+	words, err := e.synonyms()
+	if err != nil {
 		return err
 	}
 	e.began = time.Now()
@@ -486,7 +577,7 @@ func (e meilisearch) index() error {
 		return err
 	}
 	if err := e.do("PATCH", "/indexes/docs/settings", object{"searchableAttributes": []string{"title", "headings", "path", "body"},
-		"pagination": object{"maxTotalHits": 100000}}); err != nil {
+		"synonyms": words, "pagination": object{"maxTotalHits": everything}}); err != nil {
 		return err
 	}
 	var tasks []meiliTask
@@ -506,12 +597,12 @@ func (e meilisearch) index() error {
 	return nil
 }
 
-func (e meilisearch) search(q string) (int, []string, error) {
+func (e meilisearch) search(q string, limit int) (int, []string, error) {
 	var r struct {
 		Total int      `json:"totalHits"`
 		Hits  []record `json:"hits"`
 	}
-	err := e.call("POST", "/indexes/docs/search", object{"q": q, "page": 1, "hitsPerPage": 10, "attributesToRetrieve": []string{"path"}}, &r)
+	err := e.call("POST", "/indexes/docs/search", object{"q": q, "page": 1, "hitsPerPage": limit, "attributesToRetrieve": []string{"path"}}, &r)
 	top := []string{}
 	for _, h := range r.Hits {
 		top = append(top, h.Path)

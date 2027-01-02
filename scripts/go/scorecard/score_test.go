@@ -3,27 +3,42 @@
 package main
 
 import (
-	"slices"
+	"math"
 	"testing"
 )
 
 func TestPoints(t *testing.T) {
-	count, limited := scoreRow{weight: 10, count: true}, scoreRow{weight: 10, enough: 5}
+	share, limited, relative := scoreRow{weight: 10, share: true}, scoreRow{weight: 10, enough: 5}, scoreRow{weight: 5}
 	for _, c := range []struct {
-		row    scoreRow
-		values []float64
-		want   float64
+		row           scoreRow
+		v, best, want float64
 	}{
-		{count, []float64{7, 8, 3}, 10},
-		{count, []float64{4, 8, 3}, 5},
-		{count, []float64{0, 0, 0}, 10},
-		{limited, []float64{4, 0.02}, 10},
-		{limited, []float64{10, 2, 50}, 2},
-		{scoreRow{weight: 5}, []float64{1.2, 1}, 5},
-		{scoreRow{weight: 5}, []float64{2, 1}, 2.5},
+		{share, 0.7, 0, 7},
+		{share, 0, 0, 0},
+		{limited, 4, 0.02, 10},
+		{limited, 10, 2, 5},
+		{limited, math.Inf(1), 2, 0},
+		{relative, 1.2, 1, 5},
+		{relative, 2, 1, 2.5},
 	} {
-		if got := c.row.points(c.values); got != c.want {
-			t.Errorf("%v: %g points, want %g", c.values, got, c.want)
+		if got := c.row.points(c.v, c.best); got != c.want {
+			t.Errorf("%v: %g points, want %g", c.v, got, c.want)
+		}
+	}
+	total := 0.0
+	for _, row := range scoreRows() {
+		total += row.weight
+	}
+	if total != 100 {
+		t.Errorf("the weights add up to %g", total)
+	}
+}
+
+func TestKoreanWord(t *testing.T) {
+	w := newKoreanWord("설정")
+	for text, want := range map[string]bool{"설정": true, "기본 설정을 바꾼다": true, "설정(config)": true, "재설정": false, "설정값": false} {
+		if got := w.re.MatchString(text); got != want {
+			t.Errorf("%q: got %v, want %v", text, got, want)
 		}
 	}
 }
@@ -38,12 +53,5 @@ func TestPhraseAccepts(t *testing.T) {
 	}
 	if !p.accepts(1, []string{"a"}) || !p.accepts(3, []string{"a", "b"}) || p.accepts(1, []string{"d"}) || p.accepts(9, []string{"a"}) || p.accepts(0, nil) {
 		t.Fatal("wrong judgement")
-	}
-}
-
-func TestOriginals(t *testing.T) {
-	got := originals([]string{"c000/a/x.md", "c002/a/x.md", "b/y.md", "c001/b/y.md", "c000/c.md"})
-	if want := []string{"a/x.md", "b/y.md", "c.md"}; !slices.Equal(got, want) {
-		t.Errorf("originals = %v, want %v", got, want)
 	}
 }

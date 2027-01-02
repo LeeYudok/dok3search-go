@@ -1,0 +1,61 @@
+# split	kind	query	gold
+dev	identifier	autovacuum_vacuum_scale_factor	postgresql18/runtime-config-vacuum.md|postgresql18/routine-vacuuming.md|postgresql18/sql-createtable.md
+dev	identifier	rerere.enabled	git/man/git-rerere.md
+dev	identifier	surefire.rerunFailingTestsCount	maven/plugins/maven-surefire-plugin/test-mojo.md|maven/plugins/maven-surefire-plugin/examples/rerun-failing-tests.md
+dev	identifier	svn:externals	subversion/svnbook/svn.advanced.externals.md|subversion/svnbook/svn.ref.properties.md
+dev	identifier	pg_stat_statements.track	postgresql18/pgstatstatements.md
+dev	identifier	idle_in_transaction_session_timeout	postgresql18/runtime-config-client.md
+dev	identifier	receive.denyCurrentBranch	git/man/git-push.md|git/man/githooks.md|git/man/user-manual.md
+dev	identifier	shamefully-hoist	pnpm/docs/cli/install.md
+dev	identifier	toHaveScreenshot	playwright/test-snapshots.md|playwright/api/class-pageassertions.md|playwright/api/class-locatorassertions.md
+dev	identifier	full_scan_threshold	qdrant/documentation/manage-data/indexing.md|qdrant/documentation/manage-data/collections.md|qdrant/documentation/search-design/vector-search-filtering.md|qdrant/documentation/ops-configuration/configuration.md
+dev	identifier	TemporaryFolder rule	junit4/api/org/junit/rules/TemporaryFolder.md
+dev	identifier	-fsanitize=undefined	gcc/gcc/Instrumentation-Options.md
+dev	error	SQLSTATE 40P01	postgresql18/mvcc-serialization-failure-handling.md|postgresql18/errcodes-appendix.md
+dev	error	ERR_PNPM_PEER_DEP_ISSUES	pnpm/docs/errors.md
+dev	error	error E0502	rust/error_codes/E0502.md
+dev	error	svn: E155015	subversion/svnbook/svn.tour.cycle.md|subversion/svnbook/svn.tour.treeconflicts.md
+dev	error	ERROR: could not serialize access due to concurrent update	postgresql18/transaction-iso.md
+dev	error	ERR_REQUIRE_ESM	node26/errors.md|vite/guide/troubleshooting.md
+dev	error	error[E0277]: the trait bound is not satisfied	rust/error_codes/E0277.md
+dev	error	E0382 use of moved value	rust/error_codes/E0382.md
+dev	error	SC2086	shellcheck/wiki/SC2086.md|shellcheck/wiki/Checks.md
+dev	error	Could not resolve dependencies for project	maven/run-maven/index.md
+dev	error	OOMKilled	podman/man/podman-container-inspect.1.md|litellm/docs/troubleshoot.md
+dev	error	push rejected non-fast-forward	git/man/git-push.md
+dev	natural	how to keep only some directories checked out in a large git repository	git/man/git-sparse-checkout.md|git/man/technical/sparse-checkout.md|git/man/technical/scalar.md
+dev	natural	prevent SQL injection in a web application	owasp/SQL_Injection_Prevention_Cheat_Sheet.md|owasp/Query_Parameterization_Cheat_Sheet.md|owasp/Injection_Prevention_Cheat_Sheet.md
+dev	natural	run containers without root privileges	podman/rootless.md|podman/tutorials/rootless_tutorial.md
+dev	natural	store passwords safely in a database	owasp/Password_Storage_Cheat_Sheet.md
+dev	natural	find which commit introduced a bug	git/man/git-bisect.md|git/man/git-bisect-lk2009.md
+dev	natural	take a consistent backup of a PostgreSQL database	postgresql18/app-pgdump.md|postgresql18/backup-dump.md|postgresql18/backup.md|postgresql18/app-pgbasebackup.md|postgresql18/continuous-archiving.md
+dev	natural	exclude a transitive dependency in Maven	maven/guides/introduction/introduction-to-optional-and-excludes-dependencies.md|maven/guides/introduction/introduction-to-dependency-mechanism.md
+dev	natural	intercept network requests in a browser test	playwright/network.md|playwright/mock.md
+dev	natural	stop my site from being embedded in an iframe	owasp/Clickjacking_Defense_Cheat_Sheet.md
+dev	natural	run a test with many different inputs in JUnit 4	junit4/wiki/Parameterized-tests.md|junit4/api/org/junit/runners/Parameterized.md
+dev	natural	share code between packages in a monorepo	pnpm/docs/workspaces.md
+dev	natural	make queries faster by splitting a huge table into smaller pieces	postgresql18/ddl-partitioning.md
+dev	korean	git에서 이전 커밋으로 되돌리는 방법	git/man/git-revert.md|git/man/git-reset.md
+dev	korean	PostgreSQL 느린 쿼리 실행 계획 보는 방법	postgresql18/using-explain.md|postgresql18/sql-explain.md
+dev	korean	타입스크립트 제네릭 사용법	typescript/handbook-v2/Type-Manipulation/Generics.md|typescript/handbook-v1/Generics.md
+dev	korean	podman 컨테이너를 systemd로 자동 시작	podman/man/podman-systemd.unit.5.md|podman/man/podman-generate-systemd.1.md
+dev	korean	러스트 소유권 개념	rust/book/ch04-01-what-is-ownership.md|rust/book/ch04-00-understanding-ownership.md
+dev	korean	메이븐 빌드 생명주기	maven/guides/introduction/introduction-to-the-lifecycle.md
+dev	korean	크로스 사이트 스크립팅 방어	owasp/Cross_Site_Scripting_Prevention_Cheat_Sheet.md|owasp/DOM_based_XSS_Prevention_Cheat_Sheet.md
+dev	korean	세션 관리 보안	owasp/Session_Management_Cheat_Sheet.md
+dev	korean	배열에서 조건에 맞는 요소만 골라내는 JavaScript 함수	mdn/JavaScript/Reference/Global_Objects/Array/filter.md
+dev	korean	PostgreSQL 인덱스 종류	postgresql18/indexes-types.md
+dev	korean	플레이라이트 로그인 상태 재사용	playwright/auth.md
+dev	korean	파일 업로드 취약점 막기	owasp/File_Upload_Cheat_Sheet.md
+dev	phrase	"dependency mediation"	*
+dev	phrase	"dead tuples"	*
+dev	phrase	"merge conflict"	*
+dev	phrase	"connection pool"	*
+dev	phrase	"logical replication slot"	*
+dev	phrase	"continuous batching"	*
+dev	phrase	"write-ahead log"	*
+dev	phrase	"rootless containers"	*
+dev	phrase	"borrow checker"	*
+dev	phrase	"peer dependencies"	*
+dev	phrase	"exponential backoff"	*
+dev	phrase	"default value"	*
