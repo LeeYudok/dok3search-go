@@ -5,13 +5,13 @@
 // repository root:
 //
 //	scorecard run -engine dok3 -src DOCS -work NEW_DIR -bin PATH -out FILE
-//	scorecard grow -src DOCS -out NEW_DIR -n 100000
-//	scorecard score DOK3.json OTHER.json...
+//	scorecard score FILE...
 //
 // The engines are dok3, dok3search-rs, elasticsearch, solr and meilisearch.
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -26,7 +26,7 @@ import (
 	"time"
 )
 
-var kinds = []string{"identifier", "error", "natural", "korean", "phrase"}
+var kinds = []string{"identifier", "error", "natural", "ko_en", "ko_ko", "typo", "phrase"}
 
 type question struct {
 	split, kind, query string
@@ -45,37 +45,62 @@ type answer struct {
 	Top    []string `json:"top"`
 }
 
-type result struct {
-	Engine      string   `json:"engine"`
-	Documents   int      `json:"documents"`
-	IndexS      float64  `json:"index_s"`
-	IndexPeakGB float64  `json:"index_peak_gb"`
-	DiskGB      float64  `json:"disk_gb"`
-	KeywordP95  float64  `json:"keyword_p95_ms"`
-	PhraseP95   float64  `json:"phrase_p95_ms"`
-	UpdateS     float64  `json:"update_s"`
-	PeakGB      float64  `json:"peak_gb"`
-	Questions   []answer `json:"questions"`
+// wordAnswer is the result of searching a Korean word: Truth documents have it,
+// Found were found and Both is the number of those that have it.
+type wordAnswer struct {
+	Word  string `json:"word"`
+	Truth int    `json:"truth"`
+	Found int    `json:"found"`
+	Both  int    `json:"both"`
 }
 
-func (r result) correct(split, kind string) int {
-	n := 0
+type result struct {
+	Engine      string       `json:"engine"`
+	Documents   int          `json:"documents"`
+	IndexS      float64      `json:"index_s"`
+	IndexPeakGB float64      `json:"index_peak_gb"`
+	DiskGB      float64      `json:"disk_gb"`
+	KeywordP95  float64      `json:"keyword_p95_ms"`
+	PhraseP95   float64      `json:"phrase_p95_ms"`
+	UpdateS     float64      `json:"update_s"`
+	PeakGB      float64      `json:"peak_gb"`
+	BusyP95     float64      `json:"busy_p95_ms"`
+	BusyPerS    float64      `json:"busy_per_s"`
+	RestartS    float64      `json:"restart_s"`
+	Kept        bool         `json:"kept"`
+	Questions   []answer     `json:"questions"`
+	Words       []wordAnswer `json:"words"`
+}
+
+// correct returns the numbers of correct answers and of questions.
+func (r result) correct(split, kind string) (hits, asked int) {
 	for _, q := range r.Questions {
-		if q.Hit && q.Split == split && q.Kind == kind {
-			n++
+		if q.Split == split && q.Kind == kind {
+			asked++
+			if q.Hit {
+				hits++
+			}
 		}
 	}
-	return n
+	return hits, asked
+}
+
+// recall is the mean share of the documents with a word that were found,
+// precision the mean share of the found documents that have it.
+func (r result) recall() (recall, precision float64) {
+	for _, w := range r.Words {
+		recall += float64(w.Both) / float64(max(w.Truth, 1)) / float64(len(r.Words))
+		precision += float64(w.Both) / float64(max(w.Found, 1)) / float64(len(r.Words))
+	}
+	return recall, precision
 }
 
 func main() {
-	err := fmt.Errorf("usage: scorecard run|grow|score (see eval/scorecard/README.md)")
+	err := fmt.Errorf("usage: scorecard run|score (see eval/scorecard/README.md)")
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "run":
 			err = run(os.Args[2:])
-		case "grow":
-			err = grow(os.Args[2:])
 		case "score":
 			err = score(os.Args[2:])
 		}
@@ -194,8 +219,10 @@ func run(args []string) (err error) {
 	fl.StringVar(&o.bin, "bin", "", "the engine's executable")
 	fl.StringVar(&o.javaHome, "java-home", "", "JDK for Solr")
 	fl.StringVar(&o.evalDir, "eval", "eval/scorecard", "directory of questions.tsv")
+	fl.StringVar(&o.glossary, "glossary", "", "glossary for the synonyms of elasticsearch, solr and meilisearch")
 	fl.Float64Var(&o.maxGB, "max-gb", 8, "stop the engine above this much memory")
 	fl.DurationVar(&o.wait, "wait", 30*time.Minute, "longest wait for the index and for an update")
+	name := fl.String("name", "", "name in the result (default: the engine)")
 	out := fl.String("out", "", "result file")
 	_ = fl.Parse(args)
 	for _, p := range []*string{&o.src, &o.work, &o.bin, &o.evalDir} {
@@ -206,21 +233,28 @@ func run(args []string) (err error) {
 			return err
 		}
 	}
-	questions, err := readQuestions(filepath.Join(o.evalDir, "questions.tsv"))
+	var questions []question
+	for _, file := range []string{"dev.tsv", "questions.tsv"} {
+		list, err := readQuestions(filepath.Join(o.evalDir, file))
+		if err != nil {
+			return err
+		}
+		questions = append(questions, list...)
+	}
+	words, err := readWords(filepath.Join(o.evalDir, "words.txt"))
 	if err != nil {
 		return err
 	}
 	if err := os.Mkdir(o.work, 0o755); err != nil {
 		return err
 	}
-	client.Timeout = o.wait
 	h := &host{options: o}
 	e, err := newEngine(h)
 	if err != nil {
 		return err
 	}
 
-	res := result{Engine: o.engine}
+	res := result{Engine: cmp.Or(*name, o.engine)}
 	phrases := map[string]*phrase{}
 	for _, q := range questions {
 		if q.kind == "phrase" {
@@ -232,6 +266,11 @@ func run(args []string) (err error) {
 		lower := strings.ToLower(text)
 		for _, p := range phrases {
 			p.add(path, lower)
+		}
+		for _, w := range words {
+			if w.re.MatchString(text) {
+				w.truth[path] = true
+			}
 		}
 		return nil
 	}); err != nil {
@@ -274,7 +313,7 @@ func run(args []string) (err error) {
 	for round := range 4 {
 		for _, q := range questions {
 			began := time.Now()
-			total, top, err := e.search(q.query)
+			total, top, err := e.search(q.query, 10)
 			if err != nil {
 				return err
 			}
@@ -290,16 +329,34 @@ func run(args []string) (err error) {
 					a.Total, a.Strict, a.Loose = total, len(p.strict), len(p.loose)
 					a.Hit = p.accepts(total, top)
 				} else {
-					a.Rank = slices.IndexFunc(originals(top), func(path string) bool { return slices.Contains(q.gold, path) }) + 1
+					a.Rank = slices.IndexFunc(top, func(path string) bool { return slices.Contains(q.gold, path) }) + 1
 					a.Hit = a.Rank > 0 && a.Rank <= 3
 				}
 				res.Questions = append(res.Questions, a)
 			}
 		}
 	}
-	res.KeywordP95, res.PhraseP95 = p95(keywordMS), p95(phraseMS)
+	res.KeywordP95 = p95(keywordMS)
+	res.PhraseP95 = p95(phraseMS)
+	if res.BusyP95, res.BusyPerS, err = busy(e, questions); err != nil {
+		return err
+	}
+	for _, w := range words {
+		_, found, err := e.search(w.text, everything)
+		if err != nil {
+			return err
+		}
+		a := wordAnswer{Word: w.text, Truth: len(w.truth), Found: len(found)}
+		for _, path := range found {
+			if w.truth[path] {
+				a.Both++
+			}
+		}
+		res.Words = append(res.Words, a)
+	}
 
 	var updates []float64
+	var last string
 	for n := range 3 {
 		word := fmt.Sprintf("probeword%dx%d", n, time.Now().Unix())
 		began := time.Now()
@@ -307,7 +364,7 @@ func run(args []string) (err error) {
 			return err
 		}
 		for {
-			_, top, err := e.search(word)
+			_, top, err := e.search(word, 10)
 			if err != nil {
 				return err
 			}
@@ -320,26 +377,27 @@ func run(args []string) (err error) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		updates = append(updates, time.Since(began).Seconds())
+		last = word
+	}
+	if res.RestartS, res.Kept, err = restart(h, e, last, probe); err != nil {
+		return err
 	}
 	slices.Sort(updates)
 	res.UpdateS = round(updates[1], 2)
 	res.PeakGB = round(float64(h.peak.Load())/1e9, 2)
 
+	return write(res, *out)
+}
+
+func write(res result, path string) error {
 	raw, err := json.MarshalIndent(res, "", " ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(*out, append(raw, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(path, append(raw, '\n'), 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("%s: %d documents, index %gs %gGB, disk %gGB, p95 keyword %gms phrase %gms, update %gs, peak %gGB\n",
-		res.Engine, res.Documents, res.IndexS, res.IndexPeakGB, res.DiskGB, res.KeywordP95, res.PhraseP95, res.UpdateS, res.PeakGB)
-	for _, split := range []string{"dev", "test"} {
-		fmt.Print(split)
-		for _, k := range kinds {
-			fmt.Printf(" %s=%d", k, res.correct(split, k))
-		}
-		fmt.Println()
-	}
+	fmt.Printf("%s: %d documents, index %gs %gGB, disk %gGB, p95 keyword %gms phrase %gms busy %gms, update %gs, restart %gs kept %v, peak %gGB\n",
+		res.Engine, res.Documents, res.IndexS, res.IndexPeakGB, res.DiskGB, res.KeywordP95, res.PhraseP95, res.BusyP95, res.UpdateS, res.RestartS, res.Kept, res.PeakGB)
 	return nil
 }
