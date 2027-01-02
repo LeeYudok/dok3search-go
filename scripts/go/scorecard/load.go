@@ -3,11 +3,9 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"math/rand"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -110,35 +108,4 @@ func restart(h *host, e engine, word, path string) (float64, bool, error) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-}
-
-// grow writes ten copies of the documents. In each copy, 5% of the words get the
-// number of the copy, so that the copies differ and the vocabulary grows.
-func grow(args []string) error {
-	fl := flag.NewFlagSet("grow", flag.ExitOnError)
-	src, out := fl.String("src", "", "directory of Markdown documents"), fl.String("out", "", "new directory")
-	_ = fl.Parse(args)
-	if err := os.Mkdir(*out, 0o755); err != nil {
-		return err
-	}
-	return eachDocument(*src, func(path, text string) error {
-		for c := range 10 {
-			rng := rand.New(rand.NewSource(int64(c)<<32 + int64(len(path)*31+len(text))))
-			mark := fmt.Sprintf("c%d", c)
-			changed := wordRE.ReplaceAllStringFunc(text, func(w string) string {
-				if rng.Intn(20) == 0 {
-					return w + mark
-				}
-				return w
-			})
-			file := filepath.Join(*out, mark, filepath.FromSlash(path))
-			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-				return err
-			}
-			if err := os.WriteFile(file, []byte(changed), 0o644); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
 }

@@ -39,7 +39,6 @@ func scoreRows() []scoreRow {
 		scoreRow{name: "keyword_p95_ms", weight: 5, enough: 100, value: func(r result) float64 { return r.KeywordP95 }},
 		scoreRow{name: "phrase_p95_ms", weight: 5, enough: 100, value: func(r result) float64 { return r.PhraseP95 }},
 		scoreRow{name: "busy_p95_ms", weight: 7, enough: 100, value: func(r result) float64 { return r.BusyP95 }},
-		scoreRow{name: "large_p95_ms", weight: 5, enough: 100, value: func(r result) float64 { return r.LargeP95 }},
 		scoreRow{name: "update_s", weight: 3, enough: 5, value: func(r result) float64 { return r.UpdateS }},
 		scoreRow{name: "index_peak_gb", weight: 5, value: func(r result) float64 { return r.IndexPeakGB }},
 		scoreRow{name: "index_s", weight: 5, value: func(r result) float64 { return r.IndexS }},
@@ -57,8 +56,6 @@ func scoreRows() []scoreRow {
 // points scores a value; best is the best value of all engines.
 func (row scoreRow) points(v, best float64) float64 {
 	switch {
-	case math.IsInf(v, 1):
-		return 0
 	case row.share:
 		return row.weight * v
 	case row.enough > 0:
@@ -74,7 +71,6 @@ func score(paths []string) error {
 		return fmt.Errorf("score needs result files")
 	}
 	var results []result
-	large := map[string]float64{}
 	for _, p := range paths {
 		raw, err := os.ReadFile(p)
 		if err != nil {
@@ -84,20 +80,10 @@ func score(paths []string) error {
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
-		if r.Large {
-			large[r.Engine] = r.KeywordP95
-		} else {
-			results = append(results, r)
-		}
+		results = append(results, r)
 	}
 	head, line := "| 항목 | 배점 |", "|---|---:|"
-	for i := range results {
-		r := &results[i]
-		// Not measured, or stopped at the memory limit.
-		r.LargeP95 = math.Inf(1)
-		if v, ok := large[r.Engine]; ok {
-			r.LargeP95 = v
-		}
+	for _, r := range results {
 		head += " " + r.Engine + " |"
 		line += "---:|"
 	}
@@ -113,18 +99,15 @@ func score(paths []string) error {
 			v := row.value(r)
 			got := row.points(v, best)
 			totals[i] += got
-			switch {
-			case math.IsInf(v, 1):
-				fmt.Printf(" 실패 (0) |")
-			case row.share:
+			if row.share {
 				fmt.Printf(" %.0f%% (%.1f) |", v*100, got)
-			default:
+			} else {
 				fmt.Printf(" %g (%.1f) |", v, got)
 			}
 		}
 		fmt.Println()
 	}
-	fmt.Print("| 합계 | 100 |")
+	fmt.Print("| 합계 | 95 |")
 	for _, t := range totals {
 		fmt.Printf(" %.1f |", t)
 	}

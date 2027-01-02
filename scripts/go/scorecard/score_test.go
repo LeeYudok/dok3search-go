@@ -2,10 +2,7 @@
 
 package main
 
-import (
-	"math"
-	"testing"
-)
+import "testing"
 
 func TestPoints(t *testing.T) {
 	share, limited, relative := scoreRow{weight: 10, share: true}, scoreRow{weight: 10, enough: 5}, scoreRow{weight: 5}
@@ -17,7 +14,6 @@ func TestPoints(t *testing.T) {
 		{share, 0, 0, 0},
 		{limited, 4, 0.02, 10},
 		{limited, 10, 2, 5},
-		{limited, math.Inf(1), 2, 0},
 		{relative, 1.2, 1, 5},
 		{relative, 2, 1, 2.5},
 	} {
@@ -29,7 +25,7 @@ func TestPoints(t *testing.T) {
 	for _, row := range scoreRows() {
 		total += row.weight
 	}
-	if total != 100 {
+	if total != 95 {
 		t.Errorf("the weights add up to %g", total)
 	}
 }

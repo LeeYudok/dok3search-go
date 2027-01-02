@@ -5,8 +5,6 @@
 // repository root:
 //
 //	scorecard run -engine dok3 -src DOCS -work NEW_DIR -bin PATH -out FILE
-//	scorecard grow -src DOCS -out NEW_DIR
-//	scorecard run -large -src NEW_DIR ... (after grow)
 //	scorecard score FILE...
 //
 // The engines are dok3, dok3search-rs, elasticsearch, solr and meilisearch.
@@ -57,24 +55,21 @@ type wordAnswer struct {
 }
 
 type result struct {
-	Engine      string  `json:"engine"`
-	Large       bool    `json:"large,omitempty"`
-	Documents   int     `json:"documents"`
-	IndexS      float64 `json:"index_s"`
-	IndexPeakGB float64 `json:"index_peak_gb"`
-	DiskGB      float64 `json:"disk_gb"`
-	KeywordP95  float64 `json:"keyword_p95_ms"`
-	PhraseP95   float64 `json:"phrase_p95_ms"`
-	UpdateS     float64 `json:"update_s"`
-	PeakGB      float64 `json:"peak_gb"`
-	BusyP95     float64 `json:"busy_p95_ms"`
-	BusyPerS    float64 `json:"busy_per_s"`
-	RestartS    float64 `json:"restart_s"`
-	Kept        bool    `json:"kept"`
-	// KeywordP95 of the run on the tenfold documents, filled in by score.
-	LargeP95  float64      `json:"-"`
-	Questions []answer     `json:"questions"`
-	Words     []wordAnswer `json:"words"`
+	Engine      string       `json:"engine"`
+	Documents   int          `json:"documents"`
+	IndexS      float64      `json:"index_s"`
+	IndexPeakGB float64      `json:"index_peak_gb"`
+	DiskGB      float64      `json:"disk_gb"`
+	KeywordP95  float64      `json:"keyword_p95_ms"`
+	PhraseP95   float64      `json:"phrase_p95_ms"`
+	UpdateS     float64      `json:"update_s"`
+	PeakGB      float64      `json:"peak_gb"`
+	BusyP95     float64      `json:"busy_p95_ms"`
+	BusyPerS    float64      `json:"busy_per_s"`
+	RestartS    float64      `json:"restart_s"`
+	Kept        bool         `json:"kept"`
+	Questions   []answer     `json:"questions"`
+	Words       []wordAnswer `json:"words"`
 }
 
 // correct returns the numbers of correct answers and of questions.
@@ -101,13 +96,11 @@ func (r result) recall() (recall, precision float64) {
 }
 
 func main() {
-	err := fmt.Errorf("usage: scorecard run|grow|score (see eval/scorecard/README.md)")
+	err := fmt.Errorf("usage: scorecard run|score (see eval/scorecard/README.md)")
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "run":
 			err = run(os.Args[2:])
-		case "grow":
-			err = grow(os.Args[2:])
 		case "score":
 			err = score(os.Args[2:])
 		}
@@ -230,7 +223,6 @@ func run(args []string) (err error) {
 	fl.Float64Var(&o.maxGB, "max-gb", 8, "stop the engine above this much memory")
 	fl.DurationVar(&o.wait, "wait", 30*time.Minute, "longest wait for the index and for an update")
 	name := fl.String("name", "", "name in the result (default: the engine)")
-	large := fl.Bool("large", false, "measure only the indexing and the keyword search")
 	out := fl.String("out", "", "result file")
 	_ = fl.Parse(args)
 	for _, p := range []*string{&o.src, &o.work, &o.bin, &o.evalDir} {
@@ -262,7 +254,7 @@ func run(args []string) (err error) {
 		return err
 	}
 
-	res := result{Engine: cmp.Or(*name, o.engine), Large: *large}
+	res := result{Engine: cmp.Or(*name, o.engine)}
 	phrases := map[string]*phrase{}
 	for _, q := range questions {
 		if q.kind == "phrase" {
@@ -272,9 +264,6 @@ func run(args []string) (err error) {
 	if err := eachDocument(o.src, func(path, text string) error {
 		res.Documents++
 		lower := strings.ToLower(text)
-		if *large {
-			return nil
-		}
 		for _, p := range phrases {
 			p.add(path, lower)
 		}
@@ -323,9 +312,6 @@ func run(args []string) (err error) {
 	var keywordMS, phraseMS []float64
 	for round := range 4 {
 		for _, q := range questions {
-			if *large && q.kind == "phrase" {
-				continue
-			}
 			began := time.Now()
 			total, top, err := e.search(q.query, 10)
 			if err != nil {
@@ -351,10 +337,6 @@ func run(args []string) (err error) {
 		}
 	}
 	res.KeywordP95 = p95(keywordMS)
-	if *large {
-		res.PeakGB = round(float64(h.peak.Load())/1e9, 2)
-		return write(res, *out)
-	}
 	res.PhraseP95 = p95(phraseMS)
 	if res.BusyP95, res.BusyPerS, err = busy(e, questions); err != nil {
 		return err
