@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   analyzeSearchText,
   ApiRequestError,
+  clearAdminToken,
   createSource,
   deleteSource,
   fetchClassification,
@@ -10,7 +11,9 @@ import {
   fetchRecommendations,
   fetchSearch,
   fetchSources,
+  getAdminToken,
   isSourceCodePath,
+  setAdminToken,
   triggerIndexJob,
   updateClassification,
 } from '../api'
@@ -194,5 +197,99 @@ describe('api client', () => {
     expect((await fetchIndexJobs()).activeEpoch).toBe(1)
     expect((await triggerIndexJob({ mode: 'full' })).jobId).toBe('job-2')
     expect((await analyzeSearchText({ text: 'rust', splitIdentifiers: true, charNgrams: true })).terms).toEqual(['rust'])
+  })
+
+  it('sends the admin token only on admin requests', async () => {
+    setAdminToken('tok-123')
+    const classification = {
+      document_id: 'doc-1',
+      summary: 'sum',
+      category: 'code',
+      tags: ['ts'],
+      keywords: ['X'],
+      source: 'manual',
+      manual_locked: false,
+      updated_at_ms: 1000,
+      content_hash: 'abc',
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ sources: [] }))
+      .mockResolvedValueOnce(jsonResponse({ jobs: [], active_epoch: 1 }))
+      .mockResolvedValueOnce(jsonResponse(classification))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          query: 'x',
+          page: 1,
+          limit: 15,
+          total_hits: 0,
+          total_pages: 0,
+          total_unfiltered_hits: 0,
+          category_counts: [],
+          related_searches: [],
+          hits: [],
+          snapshot: { generation_id: 'gen-1', epoch: 1 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          id: 'doc-1',
+          title: 'Doc',
+          summary: 'sum',
+          source: 'src',
+          tag: 'tag',
+          category: 'guide',
+          body: 'body',
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse(classification))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          profile: 'builtin',
+          analyzer_version: 1,
+          normalized_query_terms: [],
+          terms: [],
+          char_ngrams: [],
+        }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await fetchSources()
+    await fetchIndexJobs()
+    await updateClassification('doc-1', { resetToRule: true })
+    await fetchSearch({ query: 'x', category: '', page: 1, limit: 15 }, new AbortController().signal)
+    await fetchDocument('doc-1', new AbortController().signal)
+    await fetchClassification('doc-1')
+    await analyzeSearchText({ text: 'x' })
+
+    const headerOf = (index: number) =>
+      new Headers(fetchMock.mock.calls[index]?.[1]?.headers).get('X-Admin-Token')
+    expect(headerOf(0)).toBe('tok-123')
+    expect(headerOf(1)).toBe('tok-123')
+    expect(headerOf(2)).toBe('tok-123')
+    expect(headerOf(3)).toBeNull()
+    expect(headerOf(4)).toBeNull()
+    expect(headerOf(5)).toBeNull()
+    expect(headerOf(6)).toBeNull()
+    clearAdminToken()
+    expect(getAdminToken()).toBe('')
+  })
+
+  it('tolerates sessionStorage throwing', () => {
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    expect(getAdminToken()).toBe('')
+    expect(() => setAdminToken('tok')).not.toThrow()
+    expect(() => clearAdminToken()).not.toThrow()
+    getItem.mockRestore()
+    setItem.mockRestore()
+    removeItem.mockRestore()
   })
 })

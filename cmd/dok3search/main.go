@@ -293,7 +293,7 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 	}
 
 	var adminPorts api.AdminPorts
-	if cfg.EnableAdmin {
+	if cfg.EnableAdmin || cfg.AdminToken != "" {
 		adminPorts = adminRT
 	}
 
@@ -303,6 +303,7 @@ func runServer(ctx context.Context, cfg ServerConfig, onListen func(addr string)
 		DefaultPrincipal: defaultPrincipal,
 		Mode:             mode,
 		Auth:             cfg.Auth,
+		AdminToken:       cfg.AdminToken,
 		StaticDir:        staticDir,
 		ManualDir:        resolveManualDir(cfg.ManualDir),
 		Admin:            adminPorts,

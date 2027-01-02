@@ -26,6 +26,7 @@ type ServerConfig struct {
 	DesignDir            string
 	RefreshIntervalSecs  uint64
 	EnableAdmin          bool
+	AdminToken           string
 	AllowNonLoopbackBind bool
 	AnalyzerProfile      analyzer.Profile
 	DictPath             string
@@ -131,6 +132,7 @@ func LoadConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
 		ASTGrepPath:        strings.TrimSpace(getenv("DOK3_AST_GREP_PATH")),
 		ClassifierEndpoint: strings.TrimSpace(getenv("DOK3_CLASSIFIER_ENDPOINT")),
 		ClassifierModel:    strings.TrimSpace(getenv("DOK3_CLASSIFIER_MODEL")),
+		AdminToken:         strings.TrimSpace(getenv("DOK3_ADMIN_TOKEN")),
 		FastStartup:        true,
 		AnalyzerProfile:    analyzer.ProfileBuiltin,
 	}
@@ -205,6 +207,9 @@ func LoadConfigFromEnv(getenv func(string) string) (ServerConfig, error) {
 
 // Validate enforces bind and mode invariants matching dok3search.
 func (c ServerConfig) Validate() error {
+	if c.AdminToken != "" && len(c.AdminToken) < 32 {
+		return fmt.Errorf("DOK3_ADMIN_TOKEN must be at least 32 bytes")
+	}
 	if c.EnableAdmin {
 		if err := validateIPv4Loopback(c.Bind, "DOK3_ENABLE_ADMIN"); err != nil {
 			return err

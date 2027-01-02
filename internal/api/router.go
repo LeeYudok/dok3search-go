@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +46,7 @@ type Config struct {
 	DefaultPrincipal domain.Principal
 	Mode             string
 	Auth             auth.Config
+	AdminToken       string
 	StaticDir        string
 	ManualDir        string // the built documentation site
 	Admin            AdminPorts
@@ -234,14 +237,34 @@ func (s *server) resolvePrincipal(r *http.Request) (domain.Principal, error) {
 
 func (s *server) requireAdmin(requireJSON bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		p, err := s.resolvePrincipal(r)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		if !p.IsAdmin {
-			writeError(w, domain.NewError(domain.ErrKindForbidden, "admin privileges required"))
-			return
+		p, authErr := s.resolvePrincipal(r)
+		allowed := authErr == nil && p.IsAdmin
+		if !allowed {
+			if s.cfg.AdminToken == "" {
+				if authErr != nil {
+					writeError(w, authErr)
+					return
+				}
+				writeError(w, domain.NewError(domain.ErrKindForbidden, "admin privileges required"))
+				return
+			}
+			token := r.Header.Get("X-Admin-Token")
+			if token == "" {
+				if authErr != nil {
+					writeError(w, authErr)
+					return
+				}
+				writeAdminTokenError(w, "admin_token_required", "admin token required")
+				return
+			}
+			if !adminTokenMatches(token, s.cfg.AdminToken) {
+				if authErr != nil {
+					writeError(w, authErr)
+					return
+				}
+				writeAdminTokenError(w, "invalid_admin_token", "invalid admin token")
+				return
+			}
 		}
 		if err := validateAdminOrigin(r); err != nil {
 			writeError(w, err)
@@ -256,6 +279,21 @@ func (s *server) requireAdmin(requireJSON bool, next http.HandlerFunc) http.Hand
 		}
 		next(w, r)
 	}
+}
+
+func writeAdminTokenError(w http.ResponseWriter, code, message string) {
+	writeJSON(w, http.StatusUnauthorized, apiErrorEnvelope{
+		Error: apiErrorBody{Code: code, Message: message},
+	})
+}
+
+func adminTokenMatches(got, want string) bool {
+	if got == "" || want == "" {
+		return false
+	}
+	gotDigest := sha256.Sum256([]byte(got))
+	wantDigest := sha256.Sum256([]byte(want))
+	return subtle.ConstantTimeCompare(gotDigest[:], wantDigest[:]) == 1
 }
 
 func validateAdminOrigin(r *http.Request) error {
@@ -776,8 +814,11 @@ func (s *server) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 }
 
 type deleteSourceResponse struct {
-	SourceID string `json:"source_id"`
-	Deleted  bool   `json:"deleted"`
+	SourceID         string  `json:"source_id"`
+	Deleted          bool    `json:"deleted"`
+	DeletedDocuments int     `json:"deleted_documents"`
+	ActiveGeneration *string `json:"active_generation"`
+	ActiveEpoch      uint64  `json:"active_epoch"`
 }
 
 func (s *server) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
@@ -786,11 +827,24 @@ func (s *server) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	documents := 0
+	for _, src := range s.cfg.Admin.ListSources() {
+		if src.SourceID == id {
+			documents = src.DocumentCount
+		}
+	}
 	if err := s.cfg.Admin.DeleteSource(id); err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, deleteSourceResponse{SourceID: id, Deleted: true})
+	active := s.cfg.Admin.ListIndexJobs()
+	writeJSON(w, http.StatusOK, deleteSourceResponse{
+		SourceID:         id,
+		Deleted:          true,
+		DeletedDocuments: documents,
+		ActiveGeneration: active.ActiveGeneration,
+		ActiveEpoch:      active.ActiveEpoch,
+	})
 }
 
 func (s *server) handleAPINotFound(w http.ResponseWriter, _ *http.Request) {

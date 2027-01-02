@@ -24,6 +24,7 @@
 | `DOK3_STATIC_DIR` | 웹 화면을 제공할 정적 파일 경로. 비우면 작업 폴더의 `frontend/dist`(빌드는 [개발과 검증](development.md))를 쓴다 |
 | `DOK3_MANUAL_DIR` | `/docs/latest/`에서 보여 줄 매뉴얼 사이트 경로. 비우면 작업 폴더의 `website/dist`([만드는 방법](../website/README.md))를 쓴다 |
 | `DOK3_ENABLE_ADMIN` | 기본 `false`. 켜면 IPv4 루프백 주소가 필요하다 |
+| `DOK3_ADMIN_TOKEN` | 관리자 토큰. 비우면 기능을 끈다. 32바이트 이상이어야 하며 바인딩 주소와 관계없이 쓸 수 있다. 요청은 `X-Admin-Token` 헤더로 보낸다 |
 | `DOK3_ALLOW_NON_LOOPBACK_BIND` | 기본 `false`. 소스 폴더 사용 시 외부 주소 바인딩을 허용한다. 관리자 모드의 제한은 유지된다 |
 | `DOK3_FAST_STARTUP` | 기본 `true`. 색인 복구에 성공하면 백그라운드에서 변경분을 반영한다 |
 | `DOK3_REFRESH_INTERVAL_SECS` | 양수이면 주기적으로 갱신한다. 입력과 데이터 경로가 모두 필요하다 |
@@ -77,10 +78,16 @@
 
 ## REST 인증
 
-`DOK3_AUTH_MODE`의 기본값은 `public`이다. 이 모드에서 관리 기능을 켜면 기본 호출자가 `local-admin`이 된다. 여러 사용자가 접근하는 환경에서는 호출자별 권한을 확인한다.
+`DOK3_AUTH_MODE`의 기본값은 `public`이다. 이 모드에서 `DOK3_ENABLE_ADMIN=true`를 켜면 기본 호출자가 `local-admin`이 된다. `DOK3_ADMIN_TOKEN`만 정하면 기본 호출자는 익명 공개로 남는다. 여러 사용자가 접근하는 환경에서는 호출자별 권한을 확인한다.
 
 - `bearer`는 `DOK3_AUTH_TOKENS`에서 `token:subject:scope1,scope2[:admin]` 형식을 읽는다. 여러 항목은 세미콜론으로 구분한다. 클라이언트는 `Authorization: Bearer` 뒤에 토큰을 보낸다.
 - `trusted_header`는 `DOK3_AUTH_USER_HEADER`와 `DOK3_AUTH_GROUPS_HEADER`를 읽는다. 기본 헤더는 `X-Auth-User`와 `X-Auth-Groups`다. 신뢰하는 프록시가 이 값을 덮어쓰는 환경에서 사용한다.
+
+### 관리자 토큰
+
+`DOK3_ENABLE_ADMIN=true`는 IPv4 루프백 주소에서만 켤 수 있다. 컨테이너처럼 모든 주소에서 요청을 받는 서버에서는 `DOK3_ADMIN_TOKEN`으로 관리 기능을 연다. 값은 `openssl rand -hex 32`로 만든다. 32바이트보다 짧으면 서버가 시작하지 않으며, 오류에 값을 남기지 않는다.
+
+관리 화면(`/admin`)은 토큰을 묻는다. API는 `X-Admin-Token` 헤더로 보낸다. 토큰이 없으면 `admin_token_required`, 틀리면 `invalid_admin_token` 코드로 401을 돌려준다. 토큰은 검색과 문서 조회의 권한을 바꾸지 않는다.
 
 ## REST와 HTTP 에이전트 인증 실습
 
