@@ -1,211 +1,301 @@
 # split	kind	query	gold
-test	identifier	proxy_next_upstream	nginx/http/ngx_http_proxy_module.md|nginx/stream/ngx_stream_proxy_module.md
-test	identifier	idle_in_transaction_session_timeout	postgresql18/runtime-config-client.md
-test	identifier	autovacuum_vacuum_scale_factor	postgresql18/runtime-config-vacuum.md|postgresql18/sql-createtable.md
-test	identifier	maxSwallowSize	tomcat9/config/http.md
-test	identifier	RemoteIpValve	tomcat9/config/valve.md
-test	identifier	StampedLock	java8/api/java/util/concurrent/locks/StampedLock.md|java11/api/java/util/concurrent/locks/StampedLock.md|java25/api/java/util/concurrent/locks/StampedLock.md
-test	identifier	MaybeUninit	rust/std/mem/union.MaybeUninit.md|rust/reference/special-types-and-traits.md
-test	identifier	functools.singledispatch	python3.14/ko/library/functools.md
-test	identifier	scroll-snap-type	mdn/CSS/Reference/Properties/scroll-snap-type.md
-test	identifier	useSyncExternalStore	react18/reference/react/useSyncExternalStore.md|react19/reference/react/useSyncExternalStore.md
-test	identifier	hookTimeout	vitest4/config/hooktimeout.md|vitest5/config/hooktimeout.md|vitest4/guide/cli.md|vitest5/guide/cli.md|vitest4/guide/cli-generated.md|vitest5/guide/cli-generated.md
-test	identifier	shamefullyHoist	pnpm/docs/settings/node-modules.md
-test	identifier	podman auto-update	podman/man/podman-auto-update.1.md
-test	identifier	git rerere	git/man/git-rerere.md
-test	identifier	-fstack-protector-strong	gcc/gcc/Instrumentation-Options.md
-test	identifier	AsyncLocalStorage	node26/async_context.md
-test	identifier	hnsw_ef	qdrant/documentation/search/search.md|qdrant/documentation/ops-optimization/optimize.md|qdrant/documentation/search-tuning/candidate-depth.md|qdrant/documentation/faq/qdrant-fundamentals.md
-test	identifier	exactOptionalPropertyTypes	typescript/tsconfig/options/exactOptionalPropertyTypes.md|typescript/release-notes/TypeScript-4.4.md|typescript/project-config/Compiler-Options.md
-test	identifier	maven.test.skip	maven/plugins/maven-surefire-plugin/test-mojo.md|maven/plugins/maven-surefire-plugin/examples/skipping-tests.md|maven/plugins/maven-failsafe-plugin/integration-test-mojo.md|maven/plugins/maven-failsafe-plugin/verify-mojo.md|maven/plugins/maven-failsafe-plugin/examples/skipping-tests.md|maven/plugins/maven-compiler-plugin/testCompile-mojo.md|maven/plugins/maven-jar-plugin/test-jar-mojo.md|maven/plugins/maven-resources-plugin/testResources-mojo.md
-test	identifier	stopImmediatePropagation	jquery2/event.stopImmediatePropagation.md
-test	identifier	storageState	playwright/api/class-browsercontext.md|playwright/api/class-testoptions.md|playwright/auth.md
-test	identifier	allowed_fails	litellm/docs/routing.md|litellm/docs/router/learn/reliability.md|litellm/docs/router/api_reference/configuration.md
-test	identifier	trustedDependencies	bun/pm/lifecycle.md|bun/guides/install/trusted.md
-test	identifier	exclude-newer	uv/docs/reference/settings.md|uv/docs/concepts/resolution.md
-test	identifier	generateStaticParams	nextjs13/app/api-reference/functions/generate-static-params.md|nextjs16/app/api-reference/functions/generate-static-params.md
-test	identifier	DEFAULT_ACTIONS_URL	forgejo/admin/config-cheat-sheet.md|forgejo/admin/actions/index.md|forgejo-runner/admin/index.md
-test	identifier	TemporaryFolder	junit4/api/org/junit/rules/TemporaryFolder.md|junit4/wiki/Rules.md
-test	identifier	derby.locks.waitTimeout	derby/ref/rrefproper46141.md|derby/devguide/cdevconcepts16400.md
-test	identifier	svn:externals	subversion/svnbook/svn.advanced.externals.md|subversion/svnbook/svn.ref.properties.md
-test	identifier	line-clamp	tailwind4/utilities/overflow.md
-test	error	FATAL: no pg_hba.conf entry for host	postgresql18/client-authentication-problems.md
-test	error	ERROR: could not serialize access due to concurrent update	postgresql18/transaction-iso.md|postgresql18/mvcc-serialization-failure-handling.md
-test	error	could not create semaphores: No space left on device	postgresql18/server-start.md|postgresql18/kernel-resources.md
-test	error	database is not accepting commands that assign new transaction IDs to avoid wraparound data loss	postgresql18/routine-vacuuming.md
-test	error	error[E0382]: borrow of moved value	rust/error_codes/E0382.md|rust/book/ch04-01-what-is-ownership.md|rust/book/ch16-01-threads.md|rust/book/ch16-03-shared-state.md
-test	error	cannot borrow as mutable more than once at a time	rust/error_codes/E0499.md|rust/book/ch04-02-references-and-borrowing.md|rust/book/ch20-01-unsafe-rust.md
-test	error	TypeError: Converting circular structure to JSON	mdn/JavaScript/Reference/Errors/Cyclic_object_value.md|mdn/JavaScript/Reference/Global_Objects/JSON/stringify.md
-test	error	ReferenceError: Cannot access before initialization	mdn/JavaScript/Reference/Errors/Cant_access_lexical_declaration_before_init.md
-test	error	could not build the server_names_hash, you should increase server_names_hash_bucket_size	nginx/http/server_names.md
-test	error	ERROR XSDB6: Another instance of Derby may have already booted the database	derby/devguide/cdevdvlp20458.md|derby/ref/rrefproperlogboottrace.md|derby/ref/rrefexcept71493.md
-test	error	40XL1 A lock could not be obtained within the time requested	derby/ref/rrefexcept71493.md|derby/ref/rrefproper46141.md|derby/devguide/cdevconcepts32861.md
-test	error	ERR_REQUIRE_ESM	node26/errors.md
-test	error	listen EADDRINUSE: address already in use	node26/net.md|node26/errors.md
-test	error	Hooks can only be called inside the body of a function component	react18/warnings/invalid-hook-call-warning.md|react19/warnings/invalid-hook-call-warning.md
-test	error	Text content does not match server-rendered HTML	nextjs13/errors/react-hydration-error.md|nextjs16/errors/react-hydration-error.md
-test	error	useSearchParams() should be wrapped in a suspense boundary	nextjs16/errors/missing-suspense-with-csr-bailout.md|nextjs16/app/api-reference/functions/use-search-params.md
-test	error	ERR_PNPM_OUTDATED_LOCKFILE	pnpm/docs/errors.md
-test	error	http: server gave HTTP response to HTTPS client	podman/troubleshooting.md
-test	error	there might not be enough IDs available in the namespace	podman/troubleshooting.md
-test	error	RuntimeError: NCCL error: unhandled system error	vllm/usage/troubleshooting.md
-test	error	TypeError: Failed to fetch dynamically imported module	vite/guide/troubleshooting.md|vite/guide/build.md
-test	error	ENOSPC: System limit for number of file watchers reached	vite/guide/troubleshooting.md
-test	error	context_length_exceeded	litellm/docs/errors/openai/context_length_exceeded.md|litellm/docs/errors/index.md
-test	error	Cannot connect to the Docker daemon at unix:///var/run/docker.sock	forgejo-runner/admin/docker-access.md|forgejo/admin/actions/docker-access.md
-test	error	Uncaught Error: Maximum update depth exceeded	zustand/reference/migrations/migrating-to-v5.md
-test	error	The forked VM terminated without properly saying goodbye	maven/plugins/maven-surefire-plugin/faq.md|maven/plugins/maven-failsafe-plugin/faq.md
-test	error	java.lang.UnsupportedClassVersionError	java8/api/java/lang/UnsupportedClassVersionError.md|java11/api/java/lang/UnsupportedClassVersionError.md|java25/api/java/lang/UnsupportedClassVersionError.md
-test	error	svn: working copy locked	subversion/site/faq.md|subversion/svnbook/svn.ref.svn.c.cleanup.md|subversion/svnbook/svn.tour.cleanup.md|subversion/svnbook/svn.advanced.locking.md
-test	error	Error: strict mode violation	playwright/locators.md|playwright/api/class-locator.md
-test	error	SC2086: Double quote to prevent globbing and word splitting	shellcheck/wiki/SC2086.md
-test	natural	how can I find out which session is blocking my query	postgresql18/functions-info.md|postgresql18/view-pg-locks.md
-test	natural	restore the database to the moment before someone deleted rows	postgresql18/continuous-archiving.md|postgresql18/runtime-config-wal.md
-test	natural	limit how many requests a single client can send per second	nginx/http/ngx_http_limit_req_module.md
-test	natural	stop error pages from revealing which server version we run	tomcat9/security-howto.md|tomcat9/config/valve.md
-test	natural	why is my returned error not nil when the pointer was nil	go/official/doc/faq.md
-test	natural	process a huge text file line by line without loading it all	java8/api/java/nio/file/Files.md|java11/api/java/nio/file/Files.md|java25/api/java/nio/file/Files.md|java8/api/java/io/BufferedReader.md|java11/api/java/io/BufferedReader.md|java25/api/java/io/BufferedReader.md
-test	natural	let several threads safely update the same counter	rust/book/ch16-03-shared-state.md|rust/std/sync/struct.Mutex.md|rust/std/sync/poison/struct.Mutex.md|rust/std/sync/nonpoison/struct.Mutex.md
-test	natural	how do I cancel an HTTP request that is still running in the browser	mdn/API/Fetch_API/Using_Fetch.md|mdn/API/AbortController.md|mdn/API/AbortController/abort.md|mdn/API/AbortSignal.md
-test	natural	put a box in the middle of its parent horizontally and vertically	mdn/CSS/How_to/Layout_cookbook/Center_an_element.md
-test	natural	clear a form's state when the user switches to another profile	react18/learn/you-might-not-need-an-effect.md|react19/learn/you-might-not-need-an-effect.md|react18/learn/preserving-and-resetting-state.md|react19/learn/preserving-and-resetting-state.md
-test	natural	run some setup code once when the web server boots	nextjs13/app/building-your-application/optimizing/instrumentation.md|nextjs13/pages/building-your-application/optimizing/instrumentation.md|nextjs16/app/guides/instrumentation.md|nextjs16/pages/guides/instrumentation.md|nextjs16/app/api-reference/file-conventions/instrumentation.md|nextjs16/pages/api-reference/file-conventions/instrumentation.md
-test	natural	forward API calls to my backend from the frontend dev server	vite/config/server-options.md
-test	natural	make a test believe today is a different day	vitest4/guide/mocking/dates.md|vitest5/guide/mocking/dates.md|vitest4/api/vi.md|vitest5/api/vi.md|vitest4/guide/mocking.md|vitest5/guide/mocking.md
-test	natural	force one version of a package that my dependencies pull in	pnpm/docs/settings/dependency-resolution.md
-test	natural	how do I start a container automatically when the machine boots	podman/man/podman-systemd.unit.5.md|podman/man/podman-generate-systemd.1.md
-test	natural	undo my last commit but keep the changes	git/man/git-reset.md
-test	natural	put unfinished work aside to fix something urgent on another branch	git/man/git-stash.md
-test	natural	remove my build machine's directory paths from compiled binaries	gcc/gcc/Overall-Options.md|gcc/gcc/Debugging-Options.md|gcc/gcc/Preprocessor-Options.md|gcc/cpp/Invocation.md
-test	natural	serve several fine-tuned adapters on top of one base model	vllm/features/lora.md
-test	natural	return fake API data to the page during an end-to-end test	playwright/mock.md|playwright/network.md|playwright/api/class-route.md
-test	natural	keep an unwanted indirect jar out of my build	maven/guides/introduction/introduction-to-optional-and-excludes-dependencies.md|maven/guides/introduction/introduction-to-dependency-mechanism.md|maven/pom.md
-test	natural	which algorithm should I use to hash user passwords	owasp/Password_Storage_Cheat_Sheet.md
-test	natural	firewall rule disappears after reboot, how do I keep it	rocky9/guides/security/firewalld.md|rocky9/guides/security/firewalld-beginners.md|rocky9/man/firewall-cmd.1.md
-test	natural	stop a crashing service from being restarted over and over	rocky9/systemd-252/systemd.unit.md|rocky9/systemd-252/systemd.service.md
-test	natural	how to roll back a revision that is already in the repository	subversion/svnbook/svn.branchmerge.basicmerging.md|subversion/site/faq.md|subversion/cli/svn/svn-merge.md
-test	natural	use all CPU cores to handle requests on one port	node26/cluster.md
-test	natural	I edited the wrong commit, how do I move those changes out	jj/FAQ.md
-test	natural	why does my similarity search return fewer rows after adding an index	pgvector/README.md
-test	natural	save only some fields of the store to local storage	zustand/reference/integrations/persisting-store-data.md|zustand/reference/middlewares/persist.md
-test	natural	combine two YAML files so the second overrides the first	yq/doc/operators/multiply-merge.md|yq/README.md
-test	phrase	"connection timeout"	-
-test	phrase	"garbage collection"	-
-test	phrase	"copy-on-write"	-
-test	phrase	"zero-downtime"	-
-test	phrase	"exponential backoff"	-
-test	phrase	"race condition"	-
-test	phrase	"read-only mode"	-
-test	phrase	"least recently used"	-
-test	phrase	"case-insensitive comparison"	-
-test	phrase	"thread-safe"	-
-test	phrase	"fully qualified name"	-
-test	phrase	"self-signed certificate"	-
-test	phrase	"environment variables"	-
-test	phrase	"out of the box"	-
-test	phrase	"single source of truth"	-
-test	phrase	"shallow clone"	-
-test	phrase	"dead code elimination"	-
-test	phrase	"foreign key constraint"	-
-test	phrase	"write-ahead log"	-
-test	phrase	"two-factor authentication"	-
-test	phrase	"symbolic link"	-
-test	phrase	"hash collision"	-
-test	phrase	"round-robin"	-
-test	phrase	"man-in-the-middle"	-
-test	phrase	"last-modified time"	-
-test	phrase	"regular expression"	-
-test	phrase	"가비지 수거"	-
-test	phrase	"컨텍스트 관리자"	-
-test	phrase	"타입 매개변수"	-
-test	phrase	"환경 변수"	-
-test	ko_en	파일 업로드하면 413 에러가 나는데 용량 제한은 어디서 늘리나요	nginx/http/ngx_http_core_module.md
-test	ko_en	같은 아이피에서 초당 요청이 너무 많이 올 때 속도 제한 걸기	nginx/http/ngx_http_limit_req_module.md
-test	ko_en	데이터를 대량 삭제했는데도 테이블 용량이 줄지 않아요. 디스크 공간 회수하는 방법	postgresql18/routine-vacuuming.md|postgresql18/sql-vacuum.md
-test	ko_en	실수로 테이블을 날려서 디비를 한 시간 전 상태로 복구하고 싶다	postgresql18/continuous-archiving.md|postgresql18/runtime-config-wal.md
-test	ko_en	느린 쿼리만 로그에 남기려면	postgresql18/runtime-config-logging.md|postgresql18/auto-explain.md
-test	ko_en	톰캣 서버 두 대가 로그인 세션을 공유하게 하려면	tomcat9/cluster-howto.md|tomcat9/config/cluster.md|tomcat9/config/cluster-manager.md
-test	ko_en	애플리케이션이 반납하지 않은 커넥션을 풀에서 자동 회수하는 설정	tomcat9/jdbc-pool.md|tomcat9/jndi-datasource-examples-howto.md|tomcat9/jndi-resources-howto.md
-test	ko_en	리셋을 잘못해서 사라진 커밋 되살리는 방법	git/man/git-reflog.md|git/man/user-manual.md
-test	ko_en	어느 커밋부터 버그가 생겼는지 빨리 찾고 싶어요	git/man/git-bisect.md|git/man/git-bisect-lk2009.md|git/man/user-manual.md
-test	ko_en	서버를 재부팅해도 컨테이너가 자동으로 다시 뜨게 하려면 어떻게 하나요	podman/man/podman-systemd.unit.5.md|podman/man/podman-generate-systemd.1.md|podman/man/podman-run.1.md|podman/man/podman-create.1.md|podman/man/podman-update.1.md|rocky9/gemstones/containers/podman.md|rocky9/guides/containers/podman_guide.md
-test	ko_en	리눅스 방화벽 포트 영구적으로 열기	rocky9/guides/security/firewalld.md|rocky9/guides/security/firewalld-beginners.md|rocky9/man/firewall-cmd.1.md
-test	ko_en	랜카드 두 장을 하나로 묶어서 이중화하는 명령	rocky9/man/nmcli-examples.7.md|rocky9/gemstones/network/RL9_network_manager.md
-test	ko_en	운영 중인 자바 프로세스에서 힙 덤프 뜨기	java8/tools/jmap.md|java11/tools/jmap.md|java25/tools/jmap.md|java11/tools/jcmd.md|java25/tools/jcmd.md
-test	ko_en	스레드 풀 대기열이 가득 차면 새로 들어온 작업은 어떻게 되나요	java8/api/java/util/concurrent/ThreadPoolExecutor.md|java11/api/java/util/concurrent/ThreadPoolExecutor.md|java25/api/java/util/concurrent/ThreadPoolExecutor.md
-test	ko_en	사내 프록시를 거쳐서 메이븐 라이브러리 내려받기	maven/guides/mini/guide-proxies.md|maven/settings.md|maven/ref/maven-settings/settings.md
-test	ko_en	딸려 들어오는 하위 의존성 하나만 빼고 싶다	maven/guides/introduction/introduction-to-optional-and-excludes-dependencies.md|maven/guides/introduction/introduction-to-dependency-mechanism.md|maven/pom.md
-test	ko_en	브라우저 테스트마다 로그인하지 않고 한 번 로그인한 상태를 재사용하는 방법	playwright/auth.md
-test	ko_en	단위 테스트에서 오늘 날짜를 원하는 날로 고정	vitest4/guide/mocking/dates.md|vitest5/guide/mocking/dates.md|vitest4/guide/mocking.md|vitest5/guide/mocking.md|vitest4/api/vi.md|vitest5/api/vi.md
-test	ko_en	컴포넌트 하나가 에러를 던져도 화면 전체가 사라지지 않게 막으려면	react18/reference/react/Component.md|react19/reference/react/Component.md
-test	ko_en	외부 주소의 이미지를 넣었더니 호스트가 설정되지 않았다고 나와요	nextjs13/errors/next-image-unconfigured-host.md|nextjs16/errors/next-image-unconfigured-host.md|nextjs13/app/api-reference/components/image.md|nextjs13/pages/api-reference/components/image.md|nextjs16/app/api-reference/components/image.md|nextjs16/pages/api-reference/components/image.md|nextjs13/app/building-your-application/optimizing/images.md|nextjs13/pages/building-your-application/optimizing/images.md|nextjs16/app/getting-started/images.md|nextjs16/pages/getting-started/images.md
-test	ko_en	모노레포 안의 여러 패키지가 쓰는 라이브러리 버전을 한 곳에서 관리	pnpm/docs/catalogs.md
-test	ko_en	벡터 검색 서버가 메모리를 너무 많이 먹는데 줄일 방법이 있나요	qdrant/documentation/manage-data/quantization.md|qdrant/documentation/ops-optimization/optimize.md|qdrant/documentation/search-tuning/when-your-collection-outgrows-ram.md|qdrant/documentation/ops-configuration/memory-tiers.md|qdrant/documentation/operate-and-maintain/memory-tiers.md
-test	ko_en	언어 모델이 GPU 한 장에 안 들어갈 때 여러 장에 나눠 올리는 법	vllm/serving/parallelism_scaling.md|vllm/configuration/optimization.md
-test	ko_en	팀마다 한 달에 쓸 수 있는 모델 호출 비용 한도 걸기	litellm/docs/proxy/team_budgets.md
-test	ko_en	회원 비밀번호를 디비에 저장할 때 어떤 해시를 써야 안전한가요	owasp/Password_Storage_Cheat_Sheet.md
-test	ko_en	사내 npm 저장소에 없는 패키지는 외부에서 받아 캐시해 두게 하고 싶다	verdaccio/docs/uplinks.md|verdaccio/docs/linking.md|verdaccio/docs/config.md|verdaccio/docs/packages.md
-test	ko_en	프런트 개발 서버로 들어온 API 요청을 백엔드로 넘기기	vite/config/server-options.md
-test	ko_en	쉘 스크립트에서 공백이 들어간 파일 이름이 여러 개로 쪼개지는 문제	shellcheck/wiki/SC2086.md|shellcheck/wiki/SC2046.md|shellcheck/wiki/SC2044.md|shellcheck/wiki/SC2045.md|shellcheck/wiki/SC2068.md|shellcheck/wiki/SC2048.md
-test	ko_en	이미 해제한 메모리를 건드리는 버그를 실행 중에 잡아 주는 컴파일 옵션	gcc/gcc/Instrumentation-Options.md
-test	ko_en	스크롤하다가 특정 요소가 화면에 보이는 순간을 감지하려면	mdn/API/IntersectionObserver.md|mdn/API/IntersectionObserver/IntersectionObserver.md|mdn/API/IntersectionObserver/observe.md
-test	ko_ko	모듈 두 개가 서로를 불러오다가 오류가 나는데 어떻게 풀어야 하나요	python3.14/ko/faq/programming.md
-test	ko_ko	함수 인자 기본값으로 빈 리스트를 줬더니 이전 호출 값이 남아 있어요	python3.14/ko/faq/programming.md|python3.14/ko/tutorial/controlflow.md
-test	ko_ko	다 쓰고 나면 저절로 지워지는 임시 폴더 만들기	python3.14/ko/library/tempfile.md
-test	ko_ko	메모리가 계속 늘어나는데 어느 줄에서 할당하는지 추적하는 방법	python3.14/ko/library/tracemalloc.md
-test	ko_ko	UTC로 저장된 시각을 서울 시간으로 바꾸려면	python3.14/ko/library/zoneinfo.md|python3.14/ko/library/datetime.md
-test	ko_ko	외부 명령을 실행하고 출력 결과를 변수에 담고 싶다	python3.14/ko/library/subprocess.md
-test	ko_ko	소수 0.1을 세 번 더하면 왜 0.3이 아닌가요	python3.14/ko/tutorial/floatingpoint.md|python3.14/ko/faq/design.md|python3.14/ko/library/decimal.md
-test	ko_ko	윈도우와 리눅스에서 한글 텍스트 파일이 똑같이 읽히게 열기	python3.14/ko/tutorial/inputoutput.md
-test	ko_ko	점수는 내림차순, 이름은 오름차순으로 한꺼번에 정렬하려면	python3.14/ko/howto/sorting.md
-test	ko_ko	프로젝트마다 패키지를 따로 설치해서 버전 충돌을 피하는 방법	python3.14/ko/tutorial/venv.md|python3.14/ko/library/venv.md|python3.14/ko/installing/index.md
-test	ko_ko	정규식이 너무 길게 잡히는데 가장 짧게 일치시키려면	python3.14/ko/howto/regex.md|python3.14/ko/library/re.md
-test	ko_ko	파이썬은 스레드를 늘려도 왜 코어를 하나만 쓰나요	python3.14/ko/faq/library.md|python3.14/ko/glossary.md
-test	ko_ko	백그라운드로 돌린 고루틴이 끝날 때까지 기다리기	go/effective-go/concurrency.md|go/official/doc/effective_go.md
-test	ko_ko	함수가 중간에 반환돼도 열어 둔 파일이 꼭 닫히게 하려면	go/effective-go/functions.md|go/spec/Statements/defer_statements.md|go/official/doc/effective_go.md|go/official/ref/spec.md
-test	ko_ko	맵에 키가 없는 것과 값이 0인 것을 구분하는 방법	go/effective-go/data.md|go/spec/Expressions/index_expressions.md|go/official/doc/effective_go.md|go/official/ref/spec.md
-test	ko_ko	아직 안 쓰는 임포트 때문에 컴파일이 안 되는데 잠깐 넘어가고 싶다	go/effective-go/the_blank_identifier.md|go/official/doc/effective_go.md|go/official/doc/faq.md
-test	ko_ko	요청 하나에서 패닉이 나도 서버 전체가 죽지 않게	go/effective-go/errors.md|go/spec/Built-in functions/handling_panics.md|go/official/doc/effective_go.md|go/official/ref/spec.md
-test	ko_ko	슬라이스에 값을 추가하다 용량이 모자라면 어떻게 되나요	go/spec/Built-in functions/appending_to_and_copying_slices.md|go/effective-go/data.md|go/official/doc/effective_go.md|go/official/ref/spec.md
-test	ko_ko	패키지 전역 변수는 어떤 순서로 초기화되나요	go/spec/Program initialization and execution/package_initialization.md|go/official/ref/spec.md
-test	ko_ko	저장소 하나에 모듈을 여러 개 두고 같이 개발하는 구성	go/official/ko/monorepo.md|go/official/doc/tutorial/workspaces.md
-test	ko_ko	다른 패키지에서 쓸 수 있게 이름을 공개하는 규칙	go/spec/Declarations and scope/exported_identifiers.md|go/effective-go/names.md|go/official/doc/effective_go.md|go/official/ref/spec.md
-test	ko_ko	에이전트가 셸 명령을 실행하기 전에 항상 나한테 물어보게 하기	opencode/ko/permissions.md
-test	ko_ko	회사 프록시와 사설 인증서 환경에서 접속이 안 될 때 설정	opencode/ko/network.md
-test	ko_ko	대화가 너무 길어지면 앞부분을 자동으로 요약해 주나요	opencode/ko/compaction.md
-test	ko_ko	방금 인공지능이 고친 코드를 수정 전으로 되돌리고 싶어요	opencode/ko/snapshots.md
-test	ko_ko	에이전트가 파일을 고칠 때마다 코드 스타일 자동 정리	opencode/ko/formatters.md
-test	ko_ko	직원별 월 사용 금액 상한을 정하려면	opencode/ko/console/budgets.md
-test	ko_ko	퇴사자 계정이 사내 계정 시스템과 연동돼 자동으로 빠지게 하는 방법	opencode/ko/console/scim.md
-test	ko_ko	터미널 화면에서 쓰는 단축키를 내 마음대로 바꾸기	opencode/ko/cli/keybinds.md
-test	ko_ko	내 컴퓨터에서 돌리는 로컬 모델 연결	opencode/ko/models.md
-test	typo	autovacum	postgresql18/routine-vacuuming.md|postgresql18/runtime-config-vacuum.md
-test	typo	keepalve timeout	nginx/http/ngx_http_core_module.md|nginx/http/ngx_http_upstream_module.md
-test	typo	firewal-cmd	rocky9/man/firewall-cmd.1.md|rocky9/guides/security/firewalld.md|rocky9/guides/security/firewalld-beginners.md
-test	typo	ConcurentHashMap	java8/api/java/util/concurrent/ConcurrentHashMap.md|java11/api/java/util/concurrent/ConcurrentHashMap.md|java25/api/java/util/concurrent/ConcurrentHashMap.md
-test	typo	Promise.allSetled	mdn/JavaScript/Reference/Global_Objects/Promise/allSettled.md
-test	typo	AbortContorller	mdn/API/AbortController.md|mdn/API/AbortController/AbortController.md
-test	typo	useDeferedValue	react18/reference/react/useDeferredValue.md|react19/reference/react/useDeferredValue.md
-test	typo	git rebsae	git/man/git-rebase.md
-test	typo	create tablespce	postgresql18/sql-createtablespace.md|postgresql18/manage-ag-tablespaces.md
-test	typo	snapsot testing	vitest4/guide/snapshot.md|vitest5/guide/snapshot.md|vitest4/guide/learn/snapshots.md|vitest5/guide/learn/snapshots.md
-test	typo	scalar quantizaton	qdrant/documentation/manage-data/quantization.md
-test	typo	lifetime annotatoins	rust/book/ch10-03-lifetime-syntax.md|rust/rust-by-example/scope/lifetime/explicit.md
-test	typo	pnpm worksapce	pnpm/docs/workspaces.md
-test	typo	prefix cachimg	vllm/design/prefix_caching.md|vllm/features/automatic_prefix_caching.md
-test	typo	content securty policy	owasp/Content_Security_Policy_Cheat_Sheet.md|nextjs13/app/building-your-application/configuring/content-security-policy.md|nextjs13/pages/building-your-application/configuring/content-security-policy.md|nextjs16/app/guides/content-security-policy.md|nextjs16/pages/guides/content-security-policy.md
-test	typo	가상환경 만들기	python3.14/ko/library/venv.md|python3.14/ko/tutorial/venv.md
-test	typo	이벤트루프	python3.14/ko/library/asyncio-eventloop.md
-test	typo	첨부파일	opencode/ko/attachments.md
-test	typo	공유메모리	python3.14/ko/library/multiprocessing.shared_memory.md|python3.14/ko/library/multiprocessing.md
-test	typo	타입단언	go/spec/Expressions/type_assertions.md|go/effective-go/interfaces_and_other_types.md
-test	typo	고 루틴	go/effective-go/concurrency.md|go/spec/Statements/go_statements.md
-test	typo	짧은변수 선언	go/spec/Declarations and scope/short_variable_declarations.md
-test	typo	데코레이토	python3.14/ko/glossary.md|python3.14/ko/reference/compound_stmts.md
-test	typo	제네레이터	python3.14/ko/glossary.md|python3.14/ko/howto/functional.md|python3.14/ko/tutorial/classes.md|python3.14/ko/reference/expressions.md
-test	typo	리스트 컴프리핸션	python3.14/ko/tutorial/datastructures.md|python3.14/ko/howto/functional.md
-test	typo	스냅셧 되돌리기	opencode/ko/snapshots.md
-test	typo	포메터 설정	opencode/ko/formatters.md
-test	typo	디스크립타	python3.14/ko/howto/descriptor.md|python3.14/ko/reference/datamodel.md
-test	typo	프로화일러	python3.14/ko/library/profile.md
-test	typo	단추키 변경	opencode/ko/cli/keybinds.md
+test	identifier	worker_rlimit_nofile	nginx/ngx_core_module.md
+test	identifier	client_max_body_size	nginx/http/ngx_http_core_module.md
+test	identifier	hot_standby_feedback	postgresql18/runtime-config-replication.md
+test	identifier	pg_basebackup	postgresql18/app-pgbasebackup.md
+test	identifier	git cherry-pick	git/man/git-cherry-pick.md
+test	identifier	itertools.groupby	python3.14/ko/library/itertools.md
+test	identifier	asyncio.gather	python3.14/ko/library/asyncio-task.md
+test	identifier	go mod tidy	go/official/ref/mod.md
+test	identifier	Rc::downgrade	rust/std/rc/struct.Rc.md
+test	identifier	JreMemoryLeakPreventionListener	tomcat9/config/listeners.md
+test	identifier	-XX:MaxMetaspaceSize	java8/tools/java.md|java11/tools/java.md|java25/tools/java.md
+test	identifier	process.nextTick	node26/process.md
+test	identifier	useOptimistic	react19/reference/react/useOptimistic.md|react18/reference/react/useOptimistic.md
+test	identifier	grid-template-areas	mdn/CSS/Reference/Properties/grid-template-areas.md
+test	identifier	podman unshare	podman/man/podman-unshare.1.md
+test	identifier	forkCount	maven/plugins/maven-surefire-plugin/test-mojo.md|maven/plugins/maven-failsafe-plugin/integration-test-mojo.md
+test	identifier	noUncheckedIndexedAccess	typescript/tsconfig/options/noUncheckedIndexedAccess.md
+test	identifier	optimizeDeps.include	vite/config/dep-optimization-options.md
+test	identifier	pnpm dedupe	pnpm/docs/cli/dedupe.md
+test	identifier	write_consistency_factor	qdrant/documentation/scaling/consistency-guarantees.md
+test	identifier	ltrimstr	jq/manual.md
+test	identifier	SYSCS_UTIL.SYSCS_BACKUP_DATABASE	derby/ref/rrefbackupdbproc.md
+test	identifier	svn switch	subversion/svnbook/svn.ref.svn.c.switch.md
+test	identifier	Assume.assumeTrue	junit4/api/org/junit/Assume.md
+test	identifier	subscribeWithSelector	zustand/reference/middlewares/subscribe-with-selector.md
+test	identifier	vi.mock	vitest5/api/vi.md|vitest4/api/vi.md
+test	identifier	revalidatePath	nextjs16/app/api-reference/functions/revalidatePath.md|nextjs13/app/api-reference/functions/revalidatePath.md
+test	identifier	Bun.serve	bun/runtime/http/server.md
+test	identifier	-Wimplicit-fallthrough	gcc/gcc/Warning-Options.md
+test	identifier	drop_params	litellm/docs/completion/drop_params.md
+test	error	FATAL: could not create any TCP/IP sockets	postgresql18/server-start.md
+test	error	SQLSTATE 53300	postgresql18/errcodes-appendix.md
+test	error	psql: error: connection to server at "localhost" (127.0.0.1), port 5432 failed: Connection refused	postgresql18/server-start.md
+test	error	ERROR 42X05: Table/View 'ORDERS' does not exist.	derby/ref/rrefexcept71493.md
+test	error	ERROR XJ004: Database not found	derby/ref/rrefexcept71493.md
+test	error	error: src refspec main does not match any	git/man/gittutorial.md
+test	error	error: failed to push some refs to	git/man/user-manual.md|git/man/gittutorial.md
+test	error	TypeError: Reduce of empty array with no initial value	mdn/JavaScript/Reference/Errors/Reduce_of_empty_array_with_no_initial_value.md
+test	error	SyntaxError: missing ) after argument list	mdn/JavaScript/Reference/Errors/Missing_parenthesis_after_argument_list.md
+test	error	ERR_MODULE_NOT_FOUND	node26/errors.md
+test	error	ERR_HTTP_HEADERS_SENT	node26/errors.md
+test	error	E0308	rust/error_codes/E0308.md
+test	error	error[E0599]: no method named	rust/error_codes/E0599.md
+test	error	SC2046	shellcheck/wiki/SC2046.md
+test	error	SC1091: Not following	shellcheck/wiki/SC1091.md
+test	error	SC2034: foo appears unused. Verify it or export it.	shellcheck/wiki/SC2034.md
+test	error	ERR_PNPM_UNSUPPORTED_ENGINE	pnpm/docs/errors.md
+test	error	Error: cannot set port bindings on an existing container network namespace	podman/troubleshooting.md
+test	error	Error: creating tmpdir: mkdir /run/user/1000: permission denied	podman/troubleshooting.md
+test	error	Module externalized for browser compatibility	vite/guide/troubleshooting.md
+test	error	Too many files open (OS error 24)	qdrant/documentation/common-errors.md
+test	error	No available memory for the cache blocks	vllm/usage/troubleshooting.md
+test	error	svn: This client is too old to work with working copy	subversion/site/faq.md
+test	error	svnadmin: E125005: Cannot accept non-LF line endings in 'svn:log' property	subversion/site/faq.md
+test	error	Too many re-renders. React limits the number of renders to prevent an infinite loop.	react19/reference/react/useState.md|react19/reference/react/useReducer.md|react18/reference/react/useState.md|react18/reference/react/useReducer.md
+test	error	Objects are not valid as a React child	react19/learn/javascript-in-jsx-with-curly-braces.md|react18/learn/javascript-in-jsx-with-curly-braces.md
+test	error	key_model_access_denied	litellm/docs/proxy/error_reference.md
+test	error	Keystore was tampered with, or password was incorrect	tomcat9/ssl-howto.md
+test	error	Test timeout of 30000ms exceeded.	playwright/test-timeouts.md
+test	error	DynamicServerError	nextjs16/errors/dynamic-server-error.md|nextjs13/errors/dynamic-server-error.md
+test	natural	serve an already compressed copy of a file instead of compressing it on every request	nginx/http/ngx_http_gzip_static_module.md
+test	natural	send a copy of live traffic to a test backend without changing what clients receive	nginx/http/ngx_http_mirror_module.md
+test	natural	ask another service whether a request is permitted before passing it to the backend	nginx/http/ngx_http_auth_request_module.md
+test	natural	enforce uniqueness only among rows that are not flagged as deleted	postgresql18/indexes-partial.md
+test	natural	make each tenant see only its own rows in a shared table	postgresql18/ddl-rowsecurity.md|postgresql18/sql-createpolicy.md
+test	natural	get told by the database when another session changes data instead of polling for it	postgresql18/sql-listen.md|postgresql18/sql-notify.md
+test	natural	have two branches checked out in separate folders from a single clone	git/man/git-worktree.md
+test	natural	carry commits to a machine that has no network access to the repository	git/man/git-bundle.md
+test	natural	delete all the files in my checkout that were never added to version control	git/man/git-clean.md
+test	natural	deploy a new web app version while current users finish their sessions on the old one	tomcat9/config/context.md
+test	natural	write how long each request took into the server's request log	tomcat9/config/valve.md
+test	natural	do a heavy calculation in the background so the main JavaScript thread keeps responding	node26/worker_threads.md
+test	natural	show the updated value right away while the save request is still in flight	react19/reference/react/useOptimistic.md|react18/reference/react/useOptimistic.md
+test	natural	hide part of the interface but keep its state so it comes back instantly	react19/reference/react/Activity.md
+test	natural	make a fully independent copy of an object including everything nested inside it	mdn/API/Window/structuredClone.md
+test	natural	run code whenever an element's dimensions change on the page	mdn/API/ResizeObserver.md
+test	natural	freeze a running container to disk and resume it later on another host	podman/man/podman-container-checkpoint.1.md|podman/man/podman-container-restore.1.md
+test	natural	share a directory over the network so other Linux machines can mount it	rocky9/guides/file_sharing/nfsserver.md
+test	natural	use different configuration values when building for test and for production	maven/guides/mini/guide-building-for-different-environments.md|maven/guides/introduction/introduction-to-profiles.md
+test	natural	create a type where every field of an existing type becomes optional	typescript/reference/Utility-Types.md
+test	natural	fix a bug inside an installed dependency without forking it	pnpm/docs/cli/patch.md|pnpm/docs/cli/patch-commit.md
+test	natural	suggest items similar to ones a user liked and unlike ones they disliked	qdrant/documentation/search/explore.md
+test	natural	two objects point at each other and their memory is never freed	rust/book/ch15-06-reference-cycles.md
+test	natural	find places where two goroutines touch the same variable without synchronization	go/official/doc/articles/race_detector.md
+test	natural	see a step by step recording of what the browser did in a failed test	playwright/trace-viewer.md|playwright/trace-viewer-intro.md
+test	natural	stop attackers from trying leaked username and password lists on our login page	owasp/Credential_Stuffing_Prevention_Cheat_Sheet.md
+test	natural	stop two people from editing the same image file at the same time	subversion/svnbook/svn.advanced.locking.md
+test	natural	run a single Python file that declares its own dependencies	uv/docs/guides/scripts.md
+test	natural	fail a test automatically if it runs longer than a given time	junit4/wiki/Timeout-for-tests.md
+test	natural	only let some of my environment variables reach code that runs in the browser	vite/guide/env-and-mode.md
+test	ko_en	사무실 아이피 대역에서만 관리자 페이지에 들어올 수 있게 막기	nginx/http/ngx_http_access_module.md
+test	ko_en	로드밸런서 뒤에 있을 때 접속 로그에 진짜 사용자 아이피가 찍히게 하려면	nginx/http/ngx_http_realip_module.md
+test	ko_en	웹소켓 연결을 뒤쪽 애플리케이션 서버로 넘겨주는 설정	nginx/http/websocket.md
+test	ko_en	대문자 소문자를 가리지 않고 같은 값으로 취급하는 문자열 컬럼	postgresql18/citext.md
+test	ko_en	운영 중인 큰 테이블에 쓰기를 막지 않고 인덱스를 만드는 방법	postgresql18/sql-createindex.md
+test	ko_en	넣으려는 행의 키가 이미 있으면 오류 대신 기존 행을 갱신하기	postgresql18/sql-insert.md
+test	ko_en	커밋하기 직전에 검사 스크립트가 자동으로 돌게 하고 싶다	git/man/githooks.md
+test	ko_en	다른 저장소를 내 저장소의 하위 폴더로 넣고 특정 커밋에 고정하기	git/man/git-submodule.md|git/man/gitsubmodules.md
+test	ko_en	빌드 결과물 폴더가 변경 목록에 계속 뜨지 않게 무시하기	git/man/gitignore.md
+test	ko_en	톰캣 한 대에서 도메인마다 다른 웹 애플리케이션을 서비스하기	tomcat9/virtual-hosting-howto.md
+test	ko_en	디비 접속 정보를 서버 설정에 두고 애플리케이션은 이름으로 찾아 쓰게 하기	tomcat9/jndi-datasource-examples-howto.md|tomcat9/jndi-resources-howto.md
+test	ko_en	큰 파일을 메모리에 다 올리지 않고 압축해서 다른 파일로 쓰기	node26/zlib.md
+test	ko_en	여러 단계 아래 자식 컴포넌트에 값을 일일이 넘기지 않고 전달하는 방법	react19/learn/passing-data-deeply-with-context.md|react18/learn/passing-data-deeply-with-context.md
+test	ko_en	모달 창을 부모 요소 바깥인 문서 최상단에 그리고 싶다	react19/reference/react-dom/createPortal.md|react18/reference/react-dom/createPortal.md
+test	ko_en	사용자가 다른 탭으로 넘어가서 페이지가 안 보이게 된 순간을 알아내기	mdn/API/Document/visibilitychange_event.md|mdn/API/Document/visibilityState.md
+test	ko_en	숫자를 나라별 통화 형식으로 쉼표와 기호를 붙여 표시하기	mdn/JavaScript/Reference/Global_Objects/Intl/NumberFormat.md|mdn/JavaScript/Reference/Global_Objects/Intl/NumberFormat/NumberFormat.md
+test	ko_en	컨테이너 안에 있는 파일을 호스트로 꺼내 오기	podman/man/podman-cp.1.md
+test	ko_en	비밀번호를 치지 않고 키 파일로 원격 서버에 접속하기	rocky9/guides/security/ssh_public_private_keys.md|rocky9/books/learning_rsync/05_rsync_authentication-free_login.md
+test	ko_en	외부 저장소 대신 사내 저장소에서만 라이브러리를 받도록 돌리기	maven/guides/mini/guide-mirror-settings.md
+test	ko_en	객체 타입의 속성 이름들만 뽑아서 문자열 유니온 타입으로 만들기	typescript/handbook-v2/Type-Manipulation/Keyof-Type-Operator.md
+test	ko_en	다른 프로젝트에서 가져다 쓸 라이브러리 형태로 묶어서 빌드하기	vite/guide/build.md
+test	ko_en	모노레포에서 패키지 하나와 그 의존성만 따로 떼어 배포용 폴더로 만들기	pnpm/docs/cli/deploy.md
+test	ko_en	컬렉션을 통째로 백업 파일로 만들어 다른 서버에서 되살리기	qdrant/documentation/snapshots.md|qdrant/documentation/tutorials-operations/create-snapshot.md
+test	ko_en	널 값이 없는 언어에서 값이 없을 수도 있음을 표현하는 방법	rust/book/ch06-01-defining-an-enum.md
+test	ko_en	디비 연결 풀에서 동시에 열 수 있는 연결 개수 제한하기	go/official/doc/database/manage-connections.md
+test	ko_en	여러 장비에 테스트를 나눠서 돌려 전체 시간을 줄이기	playwright/test-sharding.md
+test	ko_en	비밀번호 찾기 기능을 만들 때 재설정 링크를 안전하게 보내는 방법	owasp/Forgot_Password_Cheat_Sheet.md
+test	ko_en	특정 환경에서만 테스트를 실행하고 아니면 건너뛰기	junit4/wiki/Assumptions-with-assume.md
+test	ko_en	작은 모델이 먼저 초안을 내고 큰 모델이 검증해서 생성 속도를 올리는 기법	vllm/features/speculative_decoding/README.md
+test	ko_en	자바 프로퍼티 파일을 야믈로 바꾸기	yq/doc/usage/properties.md
+test	ko_ko	리스트 안에서 각 값이 몇 번씩 나왔는지 세어서 많이 나온 순으로 보기	python3.14/ko/library/collections.md
+test	ko_ko	로그 파일이 일정 크기를 넘으면 새 파일로 넘기고 옛 파일은 몇 개만 남기기	python3.14/ko/library/logging.handlers.md|python3.14/ko/howto/logging-cookbook.md
+test	ko_ko	터미널에서 암호를 입력받을 때 친 글자가 화면에 보이지 않게 하려면	python3.14/ko/library/getpass.md
+test	ko_ko	하위 폴더까지 통째로 다른 곳에 복사하는 함수	python3.14/ko/library/shutil.md
+test	ko_ko	두 글에서 달라진 줄만 찾아 비교 결과를 만들어 주는 모듈	python3.14/ko/library/difflib.md
+test	ko_ko	짧은 코드 조각이 실행되는 데 걸리는 시간을 정확하게 재는 방법	python3.14/ko/library/timeit.md
+test	ko_ko	대괄호 섹션 아래에 키와 값이 나열된 설정 파일을 읽고 쓰기	python3.14/ko/library/configparser.md
+test	ko_ko	객체를 바이트로 바꿔 파일에 저장했다가 나중에 그대로 되살리기	python3.14/ko/library/pickle.md
+test	ko_ko	쉼표로 구분된 파일을 읽어서 각 행을 열 이름으로 꺼내 쓰기	python3.14/ko/library/csv.md
+test	ko_ko	전체를 정렬하지 않고 가장 작은 값 몇 개만 빠르게 뽑아내기	python3.14/ko/library/heapq.md
+test	ko_ko	긴 문단을 정해진 너비에 맞춰 여러 줄로 나누기	python3.14/ko/library/textwrap.md
+test	ko_ko	압축 파일을 풀지 않고 안에 든 파일 이름 목록만 확인하기	python3.14/ko/library/zipfile.md
+test	ko_ko	리스트를 복사했는데 안쪽 리스트를 바꾸면 원본도 같이 바뀌어요	python3.14/ko/library/copy.md
+test	ko_ko	숫자 목록의 평균과 중앙값과 표준편차 구하기	python3.14/ko/library/statistics.md
+test	ko_ko	동시에 처리하는 요청 개수를 채널로 제한하는 방법	go/effective-go/concurrency.md|go/official/doc/effective_go.md
+test	ko_ko	상속이 없는 언어에서 다른 타입의 메서드를 그대로 가져다 쓰려면	go/effective-go/embedding.md|go/official/doc/effective_go.md
+test	ko_ko	필드 값을 읽는 메서드와 바꾸는 메서드 이름은 보통 어떻게 짓나요	go/effective-go/names.md|go/official/doc/effective_go.md
+test	ko_ko	여는 중괄호를 다음 줄로 내리면 왜 문법 오류가 나나요	go/effective-go/semicolons.md|go/official/doc/effective_go.md
+test	ko_ko	타입이 인터페이스를 구현했는지 컴파일할 때 미리 확인하는 요령	go/effective-go/the_blank_identifier.md|go/official/doc/effective_go.md
+test	ko_ko	여러 채널 가운데 준비된 쪽 하나를 골라 처리하는 문장	go/spec/Statements/select_statements.md|go/official/ref/spec.md
+test	ko_ko	한참 쉬었다가 다시 질문해도 프롬프트 캐시가 만료되지 않게 유지하는 기능	opencode/ko/warming.md
+test	ko_ko	에이전트에게 보낼 수 있는 첨부 파일 크기 한도가 얼마인가요	opencode/ko/attachments.md
+test	ko_ko	자주 쓰는 지시문을 슬래시로 부르는 명령으로 만들어 두기	opencode/ko/commands.md
+test	ko_ko	작업 중인 프로젝트 바깥에 있는 다른 저장소 폴더를 에이전트가 읽게 하려면	opencode/ko/references.md
+test	ko_ko	외부 도구 서버가 느려서 호출이 끊기는데 대기 시간을 늘리고 싶다	opencode/ko/mcp-servers.md
+test	ko_ko	에이전트가 최신 정보를 인터넷에서 찾아보게 하려면	opencode/ko/websearch.md|opencode/ko/console/websearch.md
+test	ko_ko	테일윈드에서 글자를 드래그해도 선택되지 않게 막는 클래스	tailwind4/utilities/user-select.md
+test	ko_ko	테일윈드에서 이미지가 잘리더라도 영역을 꽉 채우게 하는 클래스	tailwind4/utilities/object-fit.md
+test	ko_ko	제이쿼리의 라이브 이벤트 연결 함수가 2 버전에서 동작하지 않는 이유	jquery2/live.md
+test	ko_ko	브라우저 종류를 판별하던 제이쿼리 속성이 2 버전에도 남아 있나요	jquery2/jQuery.browser.md
+test	typo_en	worker_conections	nginx/ngx_core_module.md
+test	typo_en	pg_basebakup	postgresql18/app-pgbasebackup.md
+test	typo_en	materialzed view	postgresql18/sql-creatematerializedview.md|postgresql18/sql-refreshmaterializedview.md|postgresql18/sql-altermaterializedview.md|postgresql18/rules-materializedviews.md
+test	typo_en	chery-pick	git/man/git-cherry-pick.md
+test	typo_en	submodlue	git/man/git-submodule.md|git/man/gitsubmodules.md
+test	typo_en	ownerhsip	rust/book/ch04-01-what-is-ownership.md|rust/book/ch04-00-understanding-ownership.md
+test	typo_en	smart pionters	rust/book/ch15-00-smart-pointers.md
+test	typo_en	AccesLogValve	tomcat9/config/valve.md
+test	typo_en	CompletableFutrue	java8/api/java/util/concurrent/CompletableFuture.md|java11/api/java/util/concurrent/CompletableFuture.md|java25/api/java/util/concurrent/CompletableFuture.md
+test	typo_en	worker_thraeds	node26/worker_threads.md
+test	typo_en	EventEmiter	node26/events.md
+test	typo_en	useTransiton	react19/reference/react/useTransition.md|react18/reference/react/useTransition.md
+test	typo_en	IntersectoinObserver	mdn/API/IntersectionObserver.md
+test	typo_en	localStroage	mdn/API/Window/localStorage.md|mdn/API/Web_Storage_API/Using_the_Web_Storage_API.md
+test	typo_en	podman qaudlet	podman/man/podman-quadlet.1.md|podman/man/podman-systemd.unit.5.md
+test	typo_en	logroate	rocky9/books/admin_guide/17-log.md
+test	typo_en	dependencyManagment	maven/guides/introduction/introduction-to-dependency-mechanism.md
+test	typo_en	discrimnated unions	typescript/handbook-v2/Narrowing.md
+test	typo_en	optimzeDeps	vite/config/dep-optimization-options.md
+test	typo_en	paylaod index	qdrant/documentation/manage-data/indexing.md
+test	typo_en	to_entires	yq/doc/operators/entries.md|jq/manual.md
+test	typo_en	trace veiwer	playwright/trace-viewer.md|playwright/trace-viewer-intro.md
+test	typo_en	mockResolvedVaule	vitest5/api/mock.md|vitest4/api/mock.md
+test	typo_en	useShalow	zustand/reference/hooks/use-shallow.md|zustand/learn/guides/prevent-rerenders-with-use-shallow.md
+test	typo_en	verdaccio uplniks	verdaccio/docs/uplinks.md|pnpm/verdaccio/uplinks.md
+test	typo_en	svn changelsit	subversion/svnbook/svn.advanced.changelists.md|subversion/svnbook/svn.ref.svn.c.changelist.md
+test	typo_en	Paramterized tests	junit4/wiki/Parameterized-tests.md|junit4/api/org/junit/runners/Parameterized.md
+test	typo_en	jj revests	jj/revsets.md
+test	typo_en	clikcjacking	owasp/Clickjacking_Defense_Cheat_Sheet.md
+test	typo_en	revaldiatePath	nextjs16/app/api-reference/functions/revalidatePath.md|nextjs13/app/api-reference/functions/revalidatePath.md
+test	typo_ko	코류틴	python3.14/ko/library/asyncio-task.md
+test	typo_ko	정구식	python3.14/ko/howto/regex.md|python3.14/ko/library/re.md
+test	typo_ko	열거헝	python3.14/ko/library/enum.md
+test	typo_ko	데이터 클레스	python3.14/ko/library/dataclasses.md
+test	typo_ko	새마포어	python3.14/ko/library/threading.md|python3.14/ko/library/multiprocessing.md|python3.14/ko/library/asyncio-sync.md
+test	typo_ko	컨택스트 변수	python3.14/ko/library/contextvars.md|python3.14/ko/c-api/contextvars.md
+test	typo_ko	임포투 시스템	python3.14/ko/reference/import.md
+test	typo_ko	우선숭위 큐	python3.14/ko/library/heapq.md|python3.14/ko/library/queue.md
+test	typo_ko	트렌스포트	python3.14/ko/library/asyncio-protocol.md
+test	typo_ko	중다점	python3.14/ko/library/bdb.md|python3.14/ko/library/pdb.md
+test	typo_ko	스캐줄러	python3.14/ko/library/sched.md
+test	typo_ko	심불릭 링크	python3.14/ko/library/os.md|python3.14/ko/library/shutil.md
+test	typo_ko	유니코두	python3.14/ko/c-api/unicode.md|python3.14/ko/howto/unicode.md
+test	typo_ko	포현식	python3.14/ko/reference/expressions.md
+test	typo_ko	새미콜론	go/effective-go/semicolons.md|go/spec/Lexical elements/semicolons.md
+test	typo_ko	임배딩	go/effective-go/embedding.md|go/spec/Types/interface_types.md
+test	typo_ko	공백 식벌자	go/effective-go/the_blank_identifier.md
+test	typo_ko	슬리이스 식	go/spec/Expressions/slice_expressions.md
+test	typo_ko	합성 리터랄	go/spec/Expressions/composite_literals.md|go/effective-go/data.md
+test	typo_ko	부트스트레핑	go/spec/Built-in functions/bootstrapping.md
+test	typo_ko	모노래포	go/official/ko/monorepo.md
+test	typo_ko	리시보	go/spec/Expressions/method_expressions.md|go/spec/Expressions/method_values.md|go/spec/Declarations and scope/method_declarations.md|go/effective-go/methods.md
+test	typo_ko	워크스패이스	opencode/ko/console/workspaces.md
+test	typo_ko	텔레매트리	opencode/ko/troubleshooting.md
+test	typo_ko	프런트메터	opencode/ko/skills.md|opencode/ko/migrate-v1.md|opencode/ko/agents.md|opencode/ko/commands.md
+test	typo_ko	크래딧 충전	opencode/ko/console/billing.md
+test	typo_ko	마이그래이션	opencode/ko/migrate-v1.md|opencode/ko/build/plugins/migrate-v1.md
+test	typo_ko	내장 애이전트	opencode/ko/agents.md
+test	typo_ko	서브모둘	lazygit/ko/Keybindings_ko.md
+test	typo_ko	채크아웃	lazygit/ko/Keybindings_ko.md
+test	spacing	약한참조	python3.14/ko/library/weakref.md
+test	spacing	참조횟수	python3.14/ko/c-api/refcounting.md|python3.14/ko/c-api/intro.md|python3.14/ko/extending/extending.md
+test	spacing	얕은복사	python3.14/ko/library/copy.md
+test	spacing	파일기술자	python3.14/ko/library/os.md|python3.14/ko/library/select.md
+test	spacing	특수메서드	python3.14/ko/reference/datamodel.md
+test	spacing	다중상속	python3.14/ko/tutorial/classes.md
+test	spacing	자료구조	python3.14/ko/tutorial/datastructures.md
+test	spacing	키워드인자	python3.14/ko/tutorial/controlflow.md
+test	spacing	들여 쓰기	python3.14/ko/reference/lexical_analysis.md
+test	spacing	제로 값	go/spec/Program initialization and execution/the_zero_value.md|go/effective-go/data.md
+test	spacing	타입추론	go/spec/Expressions/type_inference.md
+test	spacing	런타임패닉	go/spec/Run-time panics/README.md|go/spec/Built-in functions/handling_panics.md
+test	spacing	메서드집합	go/spec/Properties of types and values/method_sets.md|go/spec/Types/interface_types.md
+test	spacing	서비스계정	opencode/ko/console/api/index.md
+test	spacing	프롬프트캐싱	opencode/ko/models.md
+test	spacing	결제수단	opencode/ko/console/billing.md
+test	spacing	MCP 타임 아웃	opencode/ko/mcp-servers.md
+test	spacing	커밋 메시지	lazygit/ko/Keybindings_ko.md
+test	spacing	hotstandby	postgresql18/hot-standby.md
+test	spacing	sub query expressions	postgresql18/functions-subquery.md
+test	spacing	git ref log	git/man/git-reflog.md
+test	spacing	back trace	rust/std/backtrace/struct.Backtrace.md|rust/std/backtrace/index.md
+test	spacing	flex box	mdn/CSS/Guides/Flexible_box_layout/Basic_concepts.md|mdn/CSS/Guides/Flexible_box_layout.md
+test	spacing	key frames	mdn/CSS/Reference/At-rules/@keyframes.md|mdn/CSS/Guides/Animations/Using.md
+test	spacing	build life cycle	maven/guides/introduction/introduction-to-the-lifecycle.md
+test	spacing	prebundling	vite/guide/dep-pre-bundling.md
+test	spacing	multi tenancy	qdrant/documentation/manage-data/multitenancy.md|qdrant/documentation/deploy-and-scale/multitenant-search.md
+test	spacing	array list	java8/api/java/util/ArrayList.md|java11/api/java/util/ArrayList.md|java25/api/java/util/ArrayList.md
+test	spacing	guard rails	litellm/docs/proxy/guardrails/quick_start.md
+test	spacing	jj book mark	jj/bookmarks.md
+test	none	zorvaxiquel_thumbrizwoq	-
+test	none	quxelvorp_jazminthuk	-
+test	none	vyrkolduz_pheqwambix	-
+test	none	glorbazwiq_xentuvhyp	-
+test	none	dwimquorvex_kaszlupthi	-
+test	none	brezquiltox_fyhvomjank	-
+test	none	zuqvelMorphixWaj	-
+test	none	kwyzorBlimquextha	-
+test	none	vexuqJolbrynzak	-
+test	none	phyzqorVankwelux	-
+test	none	jomquazTrivyxelb	-
+test	none	xilvorqHuzbynkew	-
+test	none	qorvuxelt.bzymhakwid	-
+test	none	wyxolquenz.frajkuvmip	-
+test	none	hazqwilvox.nurbjeskyt	-
+test	none	tuvqexzorb.kylmwahjif	-
+test	none	zelqwuxand.vorbkyhjim	-
+test	none	mixquorvaz.whelpjybduk	-
+test	none	QZVORXALU-hjkwimbeqt	-
+test	none	XWELQUZARV-nyphkojbit	-
+test	none	kruzwaxqel-vomhybjint	-
+test	none	ZYQUAVOLX-bwerkjhumpd	-
+test	none	vlorquxiz-thejwakbymp	-
+test	none	JUQWEXOLV-zarbnikhymp	-
+test	none	쬵뀷횡퓹쿋	-
+test	none	뷃쾗듋쪏퓔	-
+test	none	횱쁇뜛쿩쮃튭	-
+test	none	꽳뾹쳛퓮굥	-
+test	none	뤯쒙퀣쩗횹 퓷괿쭎뜝캷	-
+test	none	튆쫇꿣뵑쉙	-
+test	phrase	"reverse proxy"	-
+test	phrase	"memory leak"	-
+test	phrase	"type inference"	-
+test	phrase	"stack trace"	-
+test	phrase	"file descriptor"	-
+test	phrase	"health check"	-
+test	phrase	"primary key"	-
+test	phrase	"lazy loading"	-
+test	phrase	"integer overflow"	-
+test	phrase	"pattern matching"	-
+test	phrase	"dry run"	-
+test	phrase	"code splitting"	-
+test	phrase	"hot module replacement"	-
+test	phrase	"undefined behavior"	-
+test	phrase	"graceful shutdown"	-
+test	phrase	"trait object"	-
+test	phrase	"cosine similarity"	-
+test	phrase	"transaction isolation level"	-
+test	phrase	"session cookie"	-
+test	phrase	"case sensitive"	-
+test	phrase	"non blocking"	-
+test	phrase	"end to end"	-
+test	phrase	"long running"	-
+test	phrase	"cross origin"	-
+test	phrase	"key value"	-
+test	phrase	"키워드 인자"	-
+test	phrase	"부동 소수점"	-
+test	phrase	"전역 변수"	-
+test	phrase	"상대 경로"	-
+test	phrase	"작업 디렉터리"	-

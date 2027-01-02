@@ -54,4 +54,4 @@ commands:
   bench_synthetic: 'go run ./cmd/dok3bench -mode synthetic'
   bench_compare: 'go run ./scripts/go/benchcompare'
   conformance: 'go run ./scripts/go/conformance'
-  scorecard: 'go run ./scripts/go/scorecard run|score (eval/scorecard/README.md)'
+  scorecard: 'go run ./scripts/go/scorecard check|run|score (eval/scorecard/README.md)'
