@@ -83,6 +83,8 @@ curl -sS "$api/search/recommendations?q=quartzengine&limit=3"
 | PATCH | `/api/v1/documents/{id}/classification` | 분류 메타데이터 수정 |
 | DELETE | `/api/v1/documents/{id}` | 해당 문서 삭제 |
 
+관리자 전용 경로는 관리자 권한이 있는 호출자만 쓸 수 있다. `DOK3_ADMIN_TOKEN`을 정했으면 `X-Admin-Token` 헤더에 같은 값을 보낸다. 헤더가 없으면 `admin_token_required`, 틀리면 `invalid_admin_token` 코드로 401을 돌려준다. 토큰은 이 표의 경로에만 쓰이며 검색, 문서 조회, `/api/v1/auth/me`에는 쓰지 않는다. Origin과 Content-Type 검사는 그대로 적용한다.
+
 [소스와 색인](sources.md)의 등록 예제부터 실행한다. 문서를 직접 관리하려면 새 ID를 사용한다. 아래 요청은 실습용 문서를 생성하고 태그를 바꾼다.
 
 <!-- check: mutation -->

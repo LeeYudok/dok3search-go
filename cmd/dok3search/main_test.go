@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,6 +50,144 @@ func TestConfigBindGuards(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected DOK3_ENABLE_ADMIN on 0.0.0.0 to fail")
+	}
+}
+
+func TestConfigAdminToken(t *testing.T) {
+	good := strings.Repeat("a", 32)
+
+	t.Run("short token fails without leaking value", func(t *testing.T) {
+		secret := "short-secret-value"
+		_, err := LoadConfigFromEnv(func(k string) string {
+			if k == "DOK3_ADMIN_TOKEN" {
+				return secret
+			}
+			return ""
+		})
+		if err == nil {
+			t.Fatal("expected short DOK3_ADMIN_TOKEN to fail")
+		}
+		if !strings.Contains(err.Error(), "DOK3_ADMIN_TOKEN") {
+			t.Fatalf("error must name DOK3_ADMIN_TOKEN: %v", err)
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("error leaked token value: %v", err)
+		}
+	})
+
+	cases := []struct {
+		name        string
+		bind        string
+		token       string
+		enableAdmin string
+		wantErr     bool
+		wantToken   string
+	}{
+		{"0.0.0.0 with admin token starts", "0.0.0.0", good, "", false, good},
+		{"0.0.0.0 with enable admin and token still fails", "0.0.0.0", good, "true", true, ""},
+		{"admin token is trimmed", "127.0.0.1", "  " + good + "  ", "", false, good},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{
+				"DOK3_BIND":         tc.bind,
+				"DOK3_ADMIN_TOKEN":  tc.token,
+				"DOK3_ENABLE_ADMIN": tc.enableAdmin,
+			}
+			cfg, err := LoadConfigFromEnv(func(k string) string { return env[k] })
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected config error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadConfigFromEnv: %v", err)
+			}
+			if cfg.AdminToken != tc.wantToken {
+				t.Fatalf("AdminToken = %q, want %q", cfg.AdminToken, tc.wantToken)
+			}
+		})
+	}
+}
+
+func TestServerAdminTokenStartsOnAllInterfaces(t *testing.T) {
+	token := strings.Repeat("t", 32)
+	cfg, err := LoadConfigFromEnv(func(k string) string {
+		switch k {
+		case "DOK3_BIND":
+			return "0.0.0.0"
+		case "DOK3_ADMIN_TOKEN":
+			return token
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("LoadConfigFromEnv: %v", err)
+	}
+	cfg.Port = 0
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrCh := make(chan string, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runServer(ctx, cfg, func(addr string) {
+			addrCh <- addr
+		})
+	}()
+
+	var addr string
+	select {
+	case addr = <-addrCh:
+	case err := <-errCh:
+		t.Fatalf("server exited early: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for server listen")
+	}
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatalf("split listen address %q: %v", addr, err)
+	}
+	baseURL := "http://127.0.0.1:" + port
+
+	noToken, err := http.Get(baseURL + "/api/v1/sources")
+	if err != nil {
+		t.Fatalf("GET sources without token: %v", err)
+	}
+	noToken.Body.Close()
+	if noToken.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("sources without token status = %d, want 401", noToken.StatusCode)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, baseURL+"/api/v1/sources", nil)
+	req.Header.Set("X-Admin-Token", token)
+	withToken, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET sources with token: %v", err)
+	}
+	withToken.Body.Close()
+	if withToken.StatusCode != http.StatusOK {
+		t.Fatalf("sources with token status = %d, want 200", withToken.StatusCode)
+	}
+
+	meResp, err := http.Get(baseURL + "/api/v1/auth/me")
+	if err != nil {
+		t.Fatalf("GET auth/me: %v", err)
+	}
+	var me domain.Principal
+	if err := json.NewDecoder(meResp.Body).Decode(&me); err != nil {
+		meResp.Body.Close()
+		t.Fatalf("decode auth/me: %v", err)
+	}
+	meResp.Body.Close()
+	if me.IsAdmin {
+		t.Fatal("default principal must not be admin without DOK3_ENABLE_ADMIN")
+	}
+
+	cancel()
+	if err := <-errCh; err != nil {
+		t.Fatalf("server shutdown error: %v", err)
 	}
 }
 

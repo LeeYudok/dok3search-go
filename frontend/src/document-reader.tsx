@@ -340,8 +340,11 @@ export function DocumentPage({ id, corpora }: { id: string; corpora?: readonly R
   }
 
   function formatClassificationError(err: unknown): string {
+    if (err instanceof ApiRequestError && err.status === 401) {
+      return '관리자 토큰이 필요합니다. 운영 관리 화면에서 토큰을 넣은 뒤 다시 시도하세요.'
+    }
     if (err instanceof ApiRequestError && err.status === 403) {
-      return '관리자 권한이 필요합니다. 서버를 DOK3_ENABLE_ADMIN=true 환경 변수로 실행한 뒤 다시 시도하세요.'
+      return '이 서버는 관리 기능을 막아 두었습니다. 쓰려면 서버에 DOK3_ADMIN_TOKEN을 설정하거나, 127.0.0.1에서 DOK3_ENABLE_ADMIN=true로 실행하세요.'
     }
     return err instanceof Error ? err.message : '분류 수정 중 오류가 발생했습니다.'
   }

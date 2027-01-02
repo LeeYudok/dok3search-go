@@ -7,7 +7,7 @@
 ## 이미지 만들기
 
 ```sh
-docker build -t dok3search:0.9.0 .
+docker build -t dok3search:0.10.0 .
 ```
 
 인터넷이 없는 곳에서는 `nk` 저장소의 미러를 `--build-arg NARAK_REPO=<주소>`로 지정한다. 기반 이미지와 pnpm 패키지, Debian 패키지도 사내에서 받을 수 있어야 한다. 기반 이미지는 해시로 고정했으므로 미러에도 같은 해시가 있어야 한다.
@@ -17,7 +17,7 @@ docker build -t dok3search:0.9.0 .
 ```sh
 docker run -d --name dok3search -p 127.0.0.1:8080:8080 \
   -v "$PWD/documents:/corpus:ro" -v dok3-data:/data \
-  -e DOK3_SOURCE_DIR=/corpus dok3search:0.9.0
+  -e DOK3_SOURCE_DIR=/corpus dok3search:0.10.0
 ```
 
 | 이미지의 값 | 내용 |
@@ -29,7 +29,7 @@ docker run -d --name dok3search -p 127.0.0.1:8080:8080 \
 
 매뉴얼은 검색 화면과 같은 주소의 `/docs/latest/`에서 본다.
 
-컨테이너는 모든 주소에서 요청을 받으므로 관리 기능(`DOK3_ENABLE_ADMIN`)을 켤 수 없다. 문서는 연결한 폴더에서 바꾸고 주기 갱신으로 반영한다. 누구나 접근하는 망에 열기 전에 [보안](security.md)을 확인한다.
+컨테이너는 모든 주소에서 요청을 받으므로 `DOK3_ENABLE_ADMIN`을 켤 수 없다. 대신 `DOK3_ADMIN_TOKEN`을 32바이트 이상으로 정하면 관리 화면을 쓸 수 있다. 브라우저는 입력한 토큰을 탭을 닫을 때까지만 보관한다. 토큰은 암호화하지 않은 헤더로 오가므로 포트를 루프백에만 열거나 TLS 프록시 뒤에 둔다. 문서는 연결한 폴더에서 바꾸고 주기 갱신으로 반영한다. 누구나 접근하는 망에 열기 전에 [보안](security.md)을 확인한다.
 
 ## Kubernetes
 
@@ -53,7 +53,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: dok3search
-          image: registry.example.com/dok3search:0.9.0
+          image: registry.example.com/dok3search:0.10.0
           env:
             - {name: DOK3_SOURCE_DIR, value: /corpus}
             - {name: DOK3_REFRESH_INTERVAL_SECS, value: "300"}

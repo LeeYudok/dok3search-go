@@ -120,6 +120,59 @@ export class ApiRequestError extends Error {
   }
 }
 
+const ADMIN_TOKEN_STORAGE_KEY = 'dok3search.admin-token'
+
+export function getAdminToken(): string {
+  try {
+    return window.sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function setAdminToken(token: string): void {
+  try {
+    window.sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token)
+  } catch {
+    // sessionStorage may be blocked; the token stays unavailable for this call.
+  }
+}
+
+export function clearAdminToken(): void {
+  try {
+    window.sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY)
+  } catch {
+    // ignore blocked storage
+  }
+}
+
+function shouldAttachAdminToken(url: string, method: string | undefined): boolean {
+  const path = url.split(/[?#]/, 1)[0]
+  if (path === '/api/v1/sources' || path.startsWith('/api/v1/sources/')) return true
+  if (path === '/api/v1/index' || path.startsWith('/api/v1/index/')) return true
+  if (!path.startsWith('/api/v1/documents')) return false
+  const verb = (method ?? 'GET').toUpperCase()
+  return verb === 'PUT' || verb === 'PATCH' || verb === 'DELETE'
+}
+
+function withAdminToken(
+  url: string,
+  method: string | undefined,
+  headers?: HeadersInit,
+): HeadersInit | undefined {
+  const token = shouldAttachAdminToken(url, method) ? getAdminToken() : ''
+  if (!token) return headers
+  if (headers instanceof Headers) {
+    const next = new Headers(headers)
+    next.set('X-Admin-Token', token)
+    return next
+  }
+  if (Array.isArray(headers)) {
+    return [...headers.filter(([key]) => key.toLowerCase() !== 'x-admin-token'), ['X-Admin-Token', token]]
+  }
+  return { ...(headers ?? {}), 'X-Admin-Token': token }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -568,9 +621,10 @@ export async function updateClassification(
         reset_to_rule: false,
       }
 
-  const response = await fetch('/api/v1/documents/' + encodeURIComponent(id) + '/classification', {
+  const updateUrl = '/api/v1/documents/' + encodeURIComponent(id) + '/classification'
+  const response = await fetch(updateUrl, {
     method: 'PATCH',
-    headers: { 'content-type': 'application/json' },
+    headers: withAdminToken(updateUrl, 'PATCH', { 'content-type': 'application/json' }),
     body: JSON.stringify(payload),
   })
 
@@ -802,7 +856,8 @@ function parseIndexJobRecord(raw: unknown): IndexJobRecord {
 async function requestAdminJson(url: string, init: RequestInit, fallbackError: string): Promise<unknown> {
   let response: Response
   try {
-    response = await fetch(url, init)
+    const headers = withAdminToken(url, init.method, init.headers)
+    response = await fetch(url, headers === init.headers ? init : { ...init, headers })
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err
     throw new ApiRequestError('백엔드 API 서버에 연결할 수 없습니다.', 503)

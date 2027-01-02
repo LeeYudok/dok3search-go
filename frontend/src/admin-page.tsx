@@ -13,8 +13,11 @@ import {
 import { type FormEvent, useEffect, useState } from 'react'
 import {
   ApiRequestError,
+  clearAdminToken,
   createSource,
   deleteSource,
+  getAdminToken,
+  setAdminToken,
   fetchIndexJobs,
   fetchSources,
   type IndexJobListResponse,
@@ -41,7 +44,7 @@ function formatAdminError(err: unknown): { kind: 'forbidden' | 'unwired' | 'erro
     if (err.status === 403) {
       return {
         kind: 'forbidden',
-        message: '관리자 기능이 비활성화되어 있습니다. DOK3_ENABLE_ADMIN=true 환경 변수로 서버를 실행하세요.',
+        message: '이 서버는 관리 기능을 막아 두었습니다. 쓰려면 서버에 DOK3_ADMIN_TOKEN을 설정하거나, 127.0.0.1에서 DOK3_ENABLE_ADMIN=true로 실행하세요.',
       }
     }
     if (err.status === 400 && err.message.includes('persistent mode')) {
@@ -63,7 +66,10 @@ export function AdminPage({ initialTab = 'sources' }: { initialTab?: AdminTab })
   const [sources, setSources] = useState<RegisteredSource[]>([])
   const [jobsData, setJobsData] = useState<IndexJobListResponse | null>(null)
   const [loading, setLoading] = useState(true)
-  const [accessBanner, setAccessBanner] = useState<{ kind: 'forbidden' | 'unwired' | 'error'; message: string } | null>(null)
+  const [accessBanner, setAccessBanner] = useState<{ kind: 'token' | 'forbidden' | 'unwired' | 'error'; message: string } | null>(null)
+  const [tokenError, setTokenError] = useState<string | null>(null)
+  const [tokenInput, setTokenInput] = useState('')
+  const [hasStoredToken, setHasStoredToken] = useState(() => getAdminToken() !== '')
   const [actionNotice, setActionNotice] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -101,13 +107,41 @@ export function AdminPage({ initialTab = 'sources' }: { initialTab?: AdminTab })
       if (signal?.aborted) return
       setSources(srcResp.sources)
       setJobsData(jobsResp)
+      setTokenError(null)
     } catch (err) {
       if (signal?.aborted) return
       if (err instanceof DOMException && err.name === 'AbortError') return
+      if (err instanceof ApiRequestError && err.status === 401) {
+        if (getAdminToken() !== '') {
+          clearAdminToken()
+          setHasStoredToken(false)
+          setTokenError('토큰이 맞지 않습니다.')
+        }
+        setAccessBanner({ kind: 'token', message: '' })
+        return
+      }
       setAccessBanner(formatAdminError(err))
     } finally {
       if (!signal?.aborted) setLoading(false)
     }
+  }
+
+  async function handleTokenSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const token = tokenInput.trim()
+    if (!token) return
+    setAdminToken(token)
+    setHasStoredToken(true)
+    setTokenInput('')
+    setTokenError(null)
+    await loadAll()
+  }
+
+  function handleClearToken() {
+    clearAdminToken()
+    setHasStoredToken(false)
+    setTokenError(null)
+    void loadAll()
   }
 
   useEffect(() => {
@@ -269,6 +303,11 @@ export function AdminPage({ initialTab = 'sources' }: { initialTab?: AdminTab })
             <h1>운영 관리</h1>
             <p className="admin-subtitle">로컬 문서 소스와 백그라운드 색인 세대를 관리합니다.</p>
           </div>
+          {hasStoredToken && (
+            <button type="button" className="admin-btn" onClick={handleClearToken}>
+              토큰 지우기
+            </button>
+          )}
           <nav className="admin-tabs" aria-label="관리 메뉴">
             <a
               href="/admin/sources"
@@ -307,7 +346,28 @@ export function AdminPage({ initialTab = 'sources' }: { initialTab?: AdminTab })
           <p className="empty" role="status">관리 정보를 불러오는 중입니다.</p>
         )}
 
-        {accessBanner && tab !== 'analyzers' && (
+        {accessBanner && accessBanner.kind === 'token' && tab !== 'analyzers' && (
+          <section className="admin-card" aria-label="관리자 토큰 입력">
+            <form className="admin-form" onSubmit={(event) => void handleTokenSubmit(event)}>
+              <div className="cls-field">
+                <label htmlFor="admin-token">관리자 토큰</label>
+                <input
+                  id="admin-token"
+                  type="password"
+                  autoComplete="off"
+                  value={tokenInput}
+                  onChange={(event) => setTokenInput(event.target.value)}
+                />
+              </div>
+              {tokenError && <p className="cls-error" role="alert">{tokenError}</p>}
+              <div className="cls-actions">
+                <button type="submit" className="admin-btn admin-btn-primary">확인</button>
+              </div>
+            </form>
+          </section>
+        )}
+
+        {accessBanner && accessBanner.kind !== 'token' && tab !== 'analyzers' && (
           <section className="admin-alert" role="alert">
             <WarningCircle size={18} aria-hidden="true" />
             <div>
