@@ -18,18 +18,17 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
-	"unicode/utf16"
-	"unicode/utf8"
 )
 
 const (
-	port   = 31850
-	cores  = 4
-	maxRSS = int64(8e9)
+	port  = 31850
+	cores = 4
 )
 
 type options struct {
 	engine, src, work, bin, javaHome, evalDir string
+	maxGB                                     float64
+	wait                                      time.Duration
 }
 
 // engine is one search engine under measurement.
@@ -55,7 +54,7 @@ type host struct {
 
 func newEngine(h *host) (engine, error) {
 	switch h.engine {
-	case "dok3":
+	case "dok3", "dok3search-rs": // the same API and settings
 		return dok3{h}, nil
 	case "elasticsearch":
 		return elasticsearch{h}, nil
@@ -63,34 +62,15 @@ func newEngine(h *host) (engine, error) {
 		return solr{h}, nil
 	case "meilisearch":
 		return meilisearch{h}, nil
-	case "tantivy":
-		return tantivy{h}, nil
 	}
 	return nil, fmt.Errorf("unknown engine %q", h.engine)
 }
 
 var client = &http.Client{Timeout: 10 * time.Minute}
 
-// asciiJSON escapes everything but ASCII. Python, which serves tantivy, needs up
-// to four bytes for each character of a text that is not plain ASCII, and that
-// would count as the memory of the engine.
-func asciiJSON(raw []byte) []byte {
-	out := make([]byte, 0, len(raw)+len(raw)/8)
-	for _, r := range string(raw) {
-		if r < utf8.RuneSelf {
-			out = append(out, byte(r))
-			continue
-		}
-		for _, u := range utf16.AppendRune(nil, r) {
-			out = fmt.Appendf(out, `\u%04x`, u)
-		}
-	}
-	return out
-}
-
 // send makes a request and decodes the JSON answer into out unless it is nil.
 func (h *host) send(method, path, contentType string, body []byte, out any) error {
-	req, err := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), bytes.NewReader(asciiJSON(body)))
+	req, err := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -146,7 +126,7 @@ func (h *host) start(env []string, ready string, args ...string) error {
 		close(h.done)
 	}()
 	go h.watch()
-	for began := time.Now(); time.Since(began) < 30*time.Minute; {
+	for began := time.Now(); time.Since(began) < h.wait; {
 		if h.call("GET", ready, nil, nil) == nil {
 			return nil
 		}
@@ -176,7 +156,7 @@ func (h *host) watch() {
 			}
 		}
 		h.peak.Store(max(h.peak.Load(), rss))
-		if rss > maxRSS {
+		if float64(rss) > h.maxGB*1e9 {
 			h.over.Store(true)
 			h.signal(syscall.SIGKILL)
 		}
@@ -248,11 +228,13 @@ func (h *host) eachBatch(fn func([]record) error) error {
 	return fn(batch)
 }
 
+// dok3 is dok3search-go or its Rust edition, dok3search-rs (Tantivy).
 type dok3 struct{ *host }
 
 func (e dok3) index() error {
 	return e.start([]string{"DOK3_BIND=127.0.0.1", fmt.Sprintf("DOK3_PORT=%d", port), "DOK3_SOURCE_DIR=" + e.src,
-		"DOK3_DATA_DIR=" + filepath.Join(e.work, "data"), "DOK3_ENABLE_ADMIN=true", fmt.Sprintf("GOMAXPROCS=%d", cores)}, "/health")
+		"DOK3_DATA_DIR=" + filepath.Join(e.work, "data"), "DOK3_ENABLE_ADMIN=true", fmt.Sprintf("GOMAXPROCS=%d", cores),
+		fmt.Sprintf("TOKIO_WORKER_THREADS=%d", cores), fmt.Sprintf("RAYON_NUM_THREADS=%d", cores)}, "/health")
 }
 
 func (e dok3) search(q string) (int, []string, error) {
@@ -542,35 +524,3 @@ func (e meilisearch) update(path, text string) error {
 }
 
 func (e meilisearch) data() (string, error) { return filepath.Join(e.work, "data"), nil }
-
-// tantivy is a library; eval/scorecard/tantivy_server.py puts HTTP around its
-// Python package.
-type tantivy struct{ *host }
-
-func (e tantivy) index() error {
-	if err := e.start(nil, "/", filepath.Join(e.evalDir, "tantivy_server.py"), strconv.Itoa(port), filepath.Join(e.work, "data")); err != nil {
-		return err
-	}
-	e.began = time.Now()
-	if err := e.eachBatch(func(batch []record) error {
-		return e.call("POST", "/add", object{"docs": batch, "commit": false}, nil)
-	}); err != nil {
-		return err
-	}
-	return e.call("POST", "/add", object{"docs": []record{}, "commit": true}, nil)
-}
-
-func (e tantivy) search(q string) (int, []string, error) {
-	var r struct {
-		Total int      `json:"total"`
-		Paths []string `json:"paths"`
-	}
-	err := e.call("POST", "/search", object{"q": q}, &r)
-	return r.Total, r.Paths, err
-}
-
-func (e tantivy) update(path, text string) error {
-	return e.call("POST", "/add", object{"docs": []record{newRecord("probe", path, text)}, "replace": true, "commit": true}, nil)
-}
-
-func (e tantivy) data() (string, error) { return filepath.Join(e.work, "data"), nil }

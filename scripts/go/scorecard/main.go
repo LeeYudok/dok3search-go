@@ -5,10 +5,10 @@
 // repository root:
 //
 //	scorecard run -engine dok3 -src DOCS -work NEW_DIR -bin PATH -out FILE
+//	scorecard grow -src DOCS -out NEW_DIR -n 100000
 //	scorecard score DOK3.json OTHER.json...
 //
-// The engines are dok3, elasticsearch, solr, meilisearch and tantivy, whose
-// -bin is a Python that can import tantivy.
+// The engines are dok3, dok3search-rs, elasticsearch, solr and meilisearch.
 package main
 
 import (
@@ -69,11 +69,13 @@ func (r result) correct(split, kind string) int {
 }
 
 func main() {
-	err := fmt.Errorf("usage: scorecard run|score (see eval/scorecard/README.md)")
+	err := fmt.Errorf("usage: scorecard run|grow|score (see eval/scorecard/README.md)")
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "run":
 			err = run(os.Args[2:])
+		case "grow":
+			err = grow(os.Args[2:])
 		case "score":
 			err = score(os.Args[2:])
 		}
@@ -186,12 +188,14 @@ func p95(v []float64) float64 {
 func run(args []string) (err error) {
 	fl := flag.NewFlagSet("run", flag.ExitOnError)
 	var o options
-	fl.StringVar(&o.engine, "engine", "", "dok3, elasticsearch, solr, meilisearch or tantivy")
+	fl.StringVar(&o.engine, "engine", "", "dok3, dok3search-rs, elasticsearch, solr or meilisearch")
 	fl.StringVar(&o.src, "src", "", "directory of Markdown documents")
 	fl.StringVar(&o.work, "work", "", "new directory for the engine's data")
 	fl.StringVar(&o.bin, "bin", "", "the engine's executable")
 	fl.StringVar(&o.javaHome, "java-home", "", "JDK for Solr")
 	fl.StringVar(&o.evalDir, "eval", "eval/scorecard", "directory of questions.tsv")
+	fl.Float64Var(&o.maxGB, "max-gb", 8, "stop the engine above this much memory")
+	fl.DurationVar(&o.wait, "wait", 30*time.Minute, "longest wait for the index and for an update")
 	out := fl.String("out", "", "result file")
 	_ = fl.Parse(args)
 	for _, p := range []*string{&o.src, &o.work, &o.bin, &o.evalDir} {
@@ -209,6 +213,7 @@ func run(args []string) (err error) {
 	if err := os.Mkdir(o.work, 0o755); err != nil {
 		return err
 	}
+	client.Timeout = o.wait
 	h := &host{options: o}
 	e, err := newEngine(h)
 	if err != nil {
@@ -239,7 +244,7 @@ func run(args []string) (err error) {
 	}
 	defer func() {
 		h.stop()
-		if o.engine == "dok3" {
+		if _, ok := e.(dok3); ok {
 			_ = os.Remove(filepath.Join(o.src, probe))
 		}
 	}()
@@ -285,7 +290,7 @@ func run(args []string) (err error) {
 					a.Total, a.Strict, a.Loose = total, len(p.strict), len(p.loose)
 					a.Hit = p.accepts(total, top)
 				} else {
-					a.Rank = slices.IndexFunc(top, func(path string) bool { return slices.Contains(q.gold, path) }) + 1
+					a.Rank = slices.IndexFunc(originals(top), func(path string) bool { return slices.Contains(q.gold, path) }) + 1
 					a.Hit = a.Rank > 0 && a.Rank <= 3
 				}
 				res.Questions = append(res.Questions, a)
@@ -309,7 +314,7 @@ func run(args []string) (err error) {
 			if slices.Contains(top, probe) {
 				break
 			}
-			if time.Since(began) > 5*time.Minute {
+			if time.Since(began) > o.wait {
 				return fmt.Errorf("the update never became visible")
 			}
 			time.Sleep(50 * time.Millisecond)
