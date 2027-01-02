@@ -3,7 +3,7 @@
 package main
 
 import (
-	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -41,20 +41,9 @@ func TestPhraseAccepts(t *testing.T) {
 	}
 }
 
-func TestASCIIJSON(t *testing.T) {
-	const text = "한글 😀 <a> \\u00e9 é"
-	raw, err := json.Marshal(text)
-	if err != nil {
-		t.Fatal(err)
-	}
-	escaped := asciiJSON(raw)
-	for _, b := range escaped {
-		if b >= 0x80 {
-			t.Fatalf("not ASCII: %s", escaped)
-		}
-	}
-	var got string
-	if err := json.Unmarshal(escaped, &got); err != nil || got != text {
-		t.Fatalf("got %q, %v", got, err)
+func TestOriginals(t *testing.T) {
+	got := originals([]string{"c000/a/x.md", "c002/a/x.md", "b/y.md", "c001/b/y.md", "c000/c.md"})
+	if want := []string{"a/x.md", "b/y.md", "c.md"}; !slices.Equal(got, want) {
+		t.Errorf("originals = %v, want %v", got, want)
 	}
 }

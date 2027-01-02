@@ -1,6 +1,6 @@
 # 검색 엔진 평가표
 
-같은 문서, 같은 질문, 같은 장비에서 Elasticsearch, Solr, Meilisearch, Tantivy와 비교한다. **목표는 모든 항목에서 네 엔진 중 가장 좋은 값보다 좋거나 비슷한 것이다.** 질문, 정답, 배점은 측정 전에 정했다.
+같은 문서, 같은 질문, 같은 장비에서 Elasticsearch, Solr, Meilisearch, dok3search-rs(Tantivy를 쓰는 Rust 판)와 비교한다. **목표는 모든 항목에서 네 엔진 중 가장 좋은 값보다 좋거나 비슷한 것이다.** 질문, 정답, 배점은 측정 전에 정했다.
 
 ## 질문
 
@@ -36,8 +36,7 @@
 - 질문은 고치지 않고 그대로 보낸다. 같은 질문을 되풀이하므로 Solr의 결과 캐시는 끈다.
 - Elasticsearch와 Solr는 본문을 `standard` 분석과 한국어 `nori` 분석으로 검색한다. JVM 힙은 2GB다.
 - Meilisearch는 기본 순위 규칙을 쓴다. 색인 메모리 한도는 4GiB다.
-- Tantivy는 Python 패키지를 작은 HTTP 서버([tantivy_server.py](tantivy_server.py))로 감싸 본문을 기본 분석으로 검색한다. 한국어 분석기는 없다.
-- dok3search-go는 선택 기능을 켜지 않은 기본 요청으로 잰다.
+- dok3search-go와 dok3search-rs는 선택 기능을 켜지 않은 기본 요청으로 잰다.
 - 임베딩 모델은 어느 엔진에도 붙이지 않는다.
 
 비교 엔진의 설정은 한 번 바꿨다. 처음에는 제목 4배, 소제목 2배의 가중치를 줬는데 Elasticsearch가 구문을 뺀 `test` 32개 중 7개만 맞혔다. 설정을 바꿔 가며 `dev`로 비교하니 본문만 검색할 때가 가장 좋았고, `test`도 17개로 올랐다. 그래서 `dev` 점수가 가장 높은 설정으로 바꿨다. Meilisearch는 설정을 바꿔도 점수가 같았다.
@@ -48,12 +47,41 @@
 
 ```sh
 go run ./scripts/go/scorecard run -engine dok3 -src 문서폴더 -work 새폴더 -bin 실행파일 -out dok3.json
-go run ./scripts/go/scorecard score dok3.json elasticsearch.json solr.json meilisearch.json tantivy.json
+go run ./scripts/go/scorecard score dok3.json elasticsearch.json solr.json meilisearch.json dok3search-rs.json
 ```
 
-dok3search-go를 잴 때는 문서 폴더에 `scorecard-probe.md`를 잠시 만들었다가 지운다. Solr에는 `-java-home`이 필요하다. Tantivy의 `-bin`에는 `tantivy` 패키지를 불러올 수 있는 Python을 적는다.
+dok3search-go와 dok3search-rs를 잴 때는 문서 폴더에 `scorecard-probe.md`를 잠시 만들었다가 지운다. Solr에는 `-java-home`이 필요하다. 메모리 제한은 `-max-gb`, 색인과 반영을 기다리는 시간은 `-wait`로 바꾼다.
 
-## 결과 (2027-01-01)
+문서를 늘려 잴 때는 `grow`로 복사본을 만든다. 복사본마다 다른 낱말을 하나씩 넣고, 정답을 볼 때 같은 문서의 복사본은 하나로 센다.
+
+```sh
+go run ./scripts/go/scorecard grow -src 문서폴더 -out 새폴더 -n 100000
+```
+
+## 결과: 10만 건 (2027-01-02)
+
+문서 32,923건을 되풀이해 만든 100,000건, Apple Silicon Mac. dok3search-go는 세 번 재서 키워드 p95가 가운데인 결과를, 다른 엔진은 한 번 잰 값을 적었다. 비교한 버전은 Elasticsearch 9.6.0, Solr 10.1.0, Meilisearch 1.60.2다. dok3search-rs는 색인과 반영을 고친 작업본이며 아직 `main`에 없다.
+
+| 항목 | 배점 | dok3 | elasticsearch | solr | meilisearch | dok3search-rs | 점수 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| identifier | 10 | 7 | 7 | 7 | 7 | 7 | 10.0 |
+| error | 10 | 7 | 7 | 7 | 6 | 7 | 10.0 |
+| natural | 10 | 4 | 3 | 3 | 3 | 3 | 10.0 |
+| korean | 10 | 0 | 0 | 0 | 0 | 0 | 10.0 |
+| phrase | 10 | 8 | 8 | 8 | 8 | 0 | 10.0 |
+| keyword_p95_ms | 10 | 4.17 | 14.39 | 10.51 | 3.75 | 15.71 | 10.0 |
+| phrase_p95_ms | 10 | 32.42 | 6.69 | 7.58 | 0.5 | 21.66 | 10.0 |
+| update_s | 10 | 0.9 | 0.02 | 0.02 | 0.16 | 13.57 | 10.0 |
+| index_peak_gb | 10 | 1.41 | 2.85 | 2.77 | 4.73 | 5.27 | 10.0 |
+| index_s | 5 | 21.5 | 69.3 | 78.1 | 58.5 | 116.4 | 5.0 |
+| disk_gb | 5 | 1.11 | 0.7 | 0.71 | 4.11 | 4.2 | 3.2 |
+| 합계 | 100 | | | | | | 98.2 |
+
+- 아래 32,923건 결과와 점수를 바로 비교하지 않는다. 가장 작고 빠르던 Tantivy 단독이 비교 대상에서 빠져 점수가 올랐다.
+- dok3search-rs는 큰따옴표 구문 검색을 지원하지 않는다. 그래서 phrase가 0이고, phrase_p95_ms는 구문 검색 시간이 아니다.
+- dok3search-rs는 `-max-gb 64`로 쟀다. 측정 전체의 최대 메모리는 5.99GB로 8GB 안이었다.
+
+## 이전 결과: 32,923건, Tantivy 단독 포함 (2027-01-01)
 
 문서 32,923건(229MB), Apple Silicon Mac, 다른 엔진은 한 번씩, dok3search-go는 세 번 재서 키워드 p95가 가운데인 결과를 적었다. 비교한 버전은 Elasticsearch 9.6.0, Solr 10.1.0, Meilisearch 1.60.2, Tantivy 0.27.0이다. dok3search-go는 0.5.0에서 키워드 점수를 해시맵 대신 배열에 더하도록 바꾼 것이다. 번갈아 세 번씩 잰 키워드 p95는 0.5.0이 5.87~5.92ms, 바꾼 뒤가 3.28~3.64ms다. 0.4.1은 구문 검색 p95가 1,498ms, 전체 색인이 118초, 문서 한 건 반영이 5.94초여서 64.9점이었다.
 
