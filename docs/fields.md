@@ -19,7 +19,7 @@
 | `analyzeSearchResponse` | `profile string`, `analyzer_version uint64`, `normalized_query_terms []string`, `terms []string`, `char_ngrams []string` |
 | `deleteDocResponse` | `document_id string`, `deleted bool` |
 | `sourceListResponse` | `sources []domain.RegisteredSource` |
-| `deleteSourceResponse` | `source_id string`, `deleted bool` |
+| `deleteSourceResponse` | `source_id string`, `deleted bool`, `deleted_documents int`, `active_generation *string`, `active_epoch uint64` |
 
 ## [검색과 파일](../internal/domain/search.go)
 

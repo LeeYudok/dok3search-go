@@ -327,3 +327,71 @@ func TestIncrementalNoOpSkipsRebuildAndSeedMode(t *testing.T) {
 		t.Fatalf("unexpected seed docs: %+v", docs)
 	}
 }
+
+// The admin page reads deleted_documents and active_epoch and reports an error
+// when they are missing, although the source is gone.
+func TestDeleteSourceReportsWhatThePageReads(t *testing.T) {
+	srcDir, extraDir := t.TempDir(), t.TempDir()
+	for _, name := range []string{"a.md", "b.md"} {
+		if err := os.WriteFile(filepath.Join(extraDir, name), []byte("# "+name+"\n\n본문\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := map[string]string{"DOK3_SOURCE_DIR": srcDir, "DOK3_DATA_DIR": t.TempDir(), "DOK3_ENABLE_ADMIN": "true", "DOK3_FAST_STARTUP": "false"}
+	cfg, err := LoadConfigFromEnv(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Port = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addrCh, errCh := make(chan string, 1), make(chan error, 1)
+	go func() { errCh <- runServer(ctx, cfg, func(addr string) { addrCh <- addr }) }()
+	var base string
+	select {
+	case addr := <-addrCh:
+		base = "http://" + addr + "/api/v1/sources"
+	case err := <-errCh:
+		t.Fatalf("server exited early: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timeout waiting for server listen")
+	}
+
+	body, err := json.Marshal(map[string]string{"source_id": "extra", "label": "Extra", "path": extraDir, "kind": "local_dir"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := http.Post(base, "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Body.Close()
+	if created.StatusCode >= 300 {
+		t.Fatalf("create status = %d", created.StatusCode)
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, base+"/extra", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var got struct {
+		SourceID         string  `json:"source_id"`
+		DeletedDocuments *int    `json:"deleted_documents"`
+		ActiveEpoch      *uint64 `json:"active_epoch"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || got.SourceID != "extra" || got.DeletedDocuments == nil || *got.DeletedDocuments != 2 || got.ActiveEpoch == nil || *got.ActiveEpoch == 0 {
+		t.Fatalf("delete status = %d, body = %+v", resp.StatusCode, got)
+	}
+	cancel()
+	if err := <-errCh; err != nil {
+		t.Fatalf("server shutdown error: %v", err)
+	}
+}

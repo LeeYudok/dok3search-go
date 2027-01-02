@@ -814,8 +814,11 @@ func (s *server) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 }
 
 type deleteSourceResponse struct {
-	SourceID string `json:"source_id"`
-	Deleted  bool   `json:"deleted"`
+	SourceID         string  `json:"source_id"`
+	Deleted          bool    `json:"deleted"`
+	DeletedDocuments int     `json:"deleted_documents"`
+	ActiveGeneration *string `json:"active_generation"`
+	ActiveEpoch      uint64  `json:"active_epoch"`
 }
 
 func (s *server) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
@@ -824,11 +827,24 @@ func (s *server) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	documents := 0
+	for _, src := range s.cfg.Admin.ListSources() {
+		if src.SourceID == id {
+			documents = src.DocumentCount
+		}
+	}
 	if err := s.cfg.Admin.DeleteSource(id); err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, deleteSourceResponse{SourceID: id, Deleted: true})
+	active := s.cfg.Admin.ListIndexJobs()
+	writeJSON(w, http.StatusOK, deleteSourceResponse{
+		SourceID:         id,
+		Deleted:          true,
+		DeletedDocuments: documents,
+		ActiveGeneration: active.ActiveGeneration,
+		ActiveEpoch:      active.ActiveEpoch,
+	})
 }
 
 func (s *server) handleAPINotFound(w http.ResponseWriter, _ *http.Request) {
