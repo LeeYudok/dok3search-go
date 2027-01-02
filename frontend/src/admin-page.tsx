@@ -304,7 +304,7 @@ export function AdminPage({ initialTab = 'sources' }: { initialTab?: AdminTab })
             <p className="admin-subtitle">로컬 문서 소스와 백그라운드 색인 세대를 관리합니다.</p>
           </div>
           {hasStoredToken && (
-            <button type="button" className="admin-btn" onClick={handleClearToken}>
+            <button type="button" className="admin-btn admin-token-clear" onClick={handleClearToken}>
               토큰 지우기
             </button>
           )}
