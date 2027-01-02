@@ -4,6 +4,7 @@
 // against the others (see eval/scorecard/README.md). Run it from the
 // repository root:
 //
+//	scorecard check -src DOCS
 //	scorecard run -engine dok3 -src DOCS -work NEW_DIR -bin PATH -out FILE
 //	scorecard score FILE...
 //
@@ -22,11 +23,21 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
 
-var kinds = []string{"identifier", "error", "natural", "ko_en", "ko_ko", "typo", "phrase"}
+// kinds are the kinds of questions that are judged, with their points. A ranked
+// kind scores by the rank of the right document, the others by hit or miss.
+var kinds = []struct {
+	name   string
+	weight float64
+	ranked bool
+}{
+	{"identifier", 6, true}, {"error", 6, true}, {"natural", 8, true}, {"ko_en", 7, true}, {"ko_ko", 8, true},
+	{"typo_en", 3, true}, {"typo_ko", 3, true}, {"spacing", 3, true}, {"none", 4, false}, {"phrase", 5, false},
+}
 
 type question struct {
 	split, kind, query string
@@ -70,6 +81,14 @@ type result struct {
 	Kept        bool         `json:"kept"`
 	Questions   []answer     `json:"questions"`
 	Words       []wordAnswer `json:"words"`
+	// Runs is the number of measurements. The values above are the middle ones,
+	// Spread has the smallest and the largest. The questions and words are those
+	// of the first run; Unstable counts the questions another run judged differently.
+	Runs     int                   `json:"runs,omitempty"`
+	Spread   map[string][2]float64 `json:"spread,omitempty"`
+	Unstable int                   `json:"unstable,omitempty"`
+	// Failed tells why the measurement stopped. What is missing scores nothing.
+	Failed string `json:"failed,omitempty"`
 }
 
 // correct returns the numbers of correct answers and of questions.
@@ -85,6 +104,21 @@ func (r result) correct(split, kind string) (hits, asked int) {
 	return hits, asked
 }
 
+// rankScore is the mean over the questions of a kind of 1, 1/2 or 1/3 for the
+// right document in the first, second or third place, and 0 otherwise.
+func (r result) rankScore(kind string) float64 {
+	sum, asked := 0.0, 0
+	for _, q := range r.Questions {
+		if q.Split == "test" && q.Kind == kind {
+			asked++
+			if q.Rank >= 1 && q.Rank <= 3 {
+				sum += 1 / float64(q.Rank)
+			}
+		}
+	}
+	return sum / float64(max(asked, 1))
+}
+
 // recall is the mean share of the documents with a word that were found,
 // precision the mean share of the found documents that have it.
 func (r result) recall() (recall, precision float64) {
@@ -96,9 +130,11 @@ func (r result) recall() (recall, precision float64) {
 }
 
 func main() {
-	err := fmt.Errorf("usage: scorecard run|score (see eval/scorecard/README.md)")
+	err := fmt.Errorf("usage: scorecard check|run|score (see eval/scorecard/README.md)")
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "check":
+			err = check(os.Args[2:])
 		case "run":
 			err = run(os.Args[2:])
 		case "score":
@@ -127,8 +163,8 @@ func readQuestions(path string) ([]question, error) {
 			continue
 		}
 		f := strings.Split(line, "\t")
-		if len(f) != 4 {
-			return nil, fmt.Errorf("%s:%d: want 4 columns", path, n+1)
+		if len(f) != 4 || (f[0] != "dev" && f[0] != "test") || strings.TrimSpace(f[2]) == "" {
+			return nil, fmt.Errorf("%s:%d: want dev or test, a kind, a question and the right documents", path, n+1)
 		}
 		out = append(out, question{f[0], f[1], f[2], strings.Split(f[3], "|")})
 	}
@@ -190,13 +226,21 @@ func newPhrase(query string) *phrase {
 	}
 }
 
-func (p *phrase) add(path, lower string) {
-	if p.wide.MatchString(lower) {
+// add notes which readings find the phrase in the document at path.
+func (p *phrase) add(path string, loose, strict bool) {
+	if loose {
 		p.loose[path] = true
-		if p.narrow.MatchString(lower) {
-			p.strict[path] = true
-		}
 	}
+	if loose && strict {
+		p.strict[path] = true
+	}
+}
+
+// reads tells whether at least one reading and whether every reading finds the
+// phrase in lower.
+func (p *phrase) reads(lower string) (loose, strict bool) {
+	loose = p.wide.MatchString(lower)
+	return loose, loose && p.narrow.MatchString(lower)
 }
 
 func (p *phrase) accepts(total int, top []string) bool {
@@ -208,6 +252,64 @@ func (p *phrase) accepts(total int, top []string) bool {
 func p95(v []float64) float64 {
 	slices.Sort(v)
 	return round(v[max((len(v)*95+99)/100-1, 0)], 2)
+}
+
+// timed are the values that are measured several times.
+var timed = []struct {
+	name string
+	of   func(*result) *float64
+}{
+	{"index_s", func(r *result) *float64 { return &r.IndexS }},
+	{"index_peak_gb", func(r *result) *float64 { return &r.IndexPeakGB }},
+	{"disk_gb", func(r *result) *float64 { return &r.DiskGB }},
+	{"keyword_p95_ms", func(r *result) *float64 { return &r.KeywordP95 }},
+	{"phrase_p95_ms", func(r *result) *float64 { return &r.PhraseP95 }},
+	{"busy_p95_ms", func(r *result) *float64 { return &r.BusyP95 }},
+	{"busy_per_s", func(r *result) *float64 { return &r.BusyPerS }},
+	{"update_s", func(r *result) *float64 { return &r.UpdateS }},
+	{"restart_s", func(r *result) *float64 { return &r.RestartS }},
+	{"peak_gb", func(r *result) *float64 { return &r.PeakGB }},
+}
+
+// combine makes one result of several runs: the middle of each timed value, and
+// the questions of the first run.
+func combine(runs []result) result {
+	res := runs[0]
+	res.Runs, res.Spread = len(runs), map[string][2]float64{}
+	for _, v := range timed {
+		var all []float64
+		for i := range runs {
+			all = append(all, *v.of(&runs[i]))
+		}
+		slices.Sort(all)
+		*v.of(&res) = all[(len(all)-1)/2]
+		res.Spread[v.name] = [2]float64{all[0], all[len(all)-1]}
+	}
+	for n, q := range res.Questions {
+		for _, other := range runs[1:] {
+			if n >= len(other.Questions) || other.Questions[n].Hit != q.Hit || other.Questions[n].Rank != q.Rank {
+				res.Unstable++
+				break
+			}
+		}
+	}
+	for _, other := range runs[1:] {
+		res.Kept = res.Kept && other.Kept
+	}
+	return res
+}
+
+func readAll(evalDir string) ([]question, []*koreanWord, error) {
+	var questions []question
+	for _, file := range []string{"dev.tsv", "questions.tsv"} {
+		list, err := readQuestions(filepath.Join(evalDir, file))
+		if err != nil {
+			return nil, nil, err
+		}
+		questions = append(questions, list...)
+	}
+	words, err := readWords(filepath.Join(evalDir, "words.txt"))
+	return questions, words, err
 }
 
 func run(args []string) (err error) {
@@ -223,6 +325,7 @@ func run(args []string) (err error) {
 	fl.Float64Var(&o.maxGB, "max-gb", 8, "stop the engine above this much memory")
 	fl.DurationVar(&o.wait, "wait", 30*time.Minute, "longest wait for the index and for an update")
 	name := fl.String("name", "", "name in the result (default: the engine)")
+	times := fl.Int("times", 3, "how often to measure; the middle values count")
 	out := fl.String("out", "", "result file")
 	_ = fl.Parse(args)
 	for _, p := range []*string{&o.src, &o.work, &o.bin, &o.evalDir} {
@@ -233,53 +336,65 @@ func run(args []string) (err error) {
 			return err
 		}
 	}
-	var questions []question
-	for _, file := range []string{"dev.tsv", "questions.tsv"} {
-		list, err := readQuestions(filepath.Join(o.evalDir, file))
-		if err != nil {
-			return err
-		}
-		questions = append(questions, list...)
-	}
-	words, err := readWords(filepath.Join(o.evalDir, "words.txt"))
+	questions, words, err := readAll(o.evalDir)
 	if err != nil {
 		return err
+	}
+	c, err := scan(o.src, questions, words)
+	if err != nil {
+		return err
+	}
+	if wrong := c.problems(questions, false); len(wrong) > 0 {
+		return fmt.Errorf("the questions do not fit the documents:\n%s", strings.Join(wrong, "\n"))
 	}
 	if err := os.Mkdir(o.work, 0o755); err != nil {
 		return err
 	}
+
+	var runs []result
+	var failed error
+	for n := range max(*times, 1) {
+		once := o
+		once.work = filepath.Join(o.work, strconv.Itoa(n+1))
+		if err := os.Mkdir(once.work, 0o755); err != nil {
+			return err
+		}
+		res, err := measure(once, questions, words, c)
+		res.Engine = cmp.Or(*name, o.engine)
+		if err != nil {
+			// The directory stays, for its log.
+			failed = err
+			if len(runs) == 0 {
+				runs = append(runs, res)
+			}
+			break
+		}
+		runs = append(runs, res)
+		_ = os.RemoveAll(once.work)
+	}
+	res := combine(runs)
+	if failed != nil {
+		res.Failed = failed.Error()
+	}
+	if err := write(res, *out); err != nil {
+		return err
+	}
+	return failed
+}
+
+// measure indexes the documents in an empty directory and measures the engine
+// once. With an error, the result holds what was measured before it.
+func measure(o options, questions []question, words []*koreanWord, c *corpus) (res result, err error) {
 	h := &host{options: o}
 	e, err := newEngine(h)
 	if err != nil {
-		return err
+		return res, err
 	}
-
-	res := result{Engine: cmp.Or(*name, o.engine)}
-	phrases := map[string]*phrase{}
-	for _, q := range questions {
-		if q.kind == "phrase" {
-			phrases[q.query] = newPhrase(q.query)
-		}
-	}
-	if err := eachDocument(o.src, func(path, text string) error {
-		res.Documents++
-		lower := strings.ToLower(text)
-		for _, p := range phrases {
-			p.add(path, lower)
-		}
-		for _, w := range words {
-			if w.re.MatchString(text) {
-				w.truth[path] = true
-			}
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
+	res.Documents = c.docs
 
 	const probe = "scorecard-probe.md"
 	if _, err := os.Stat(filepath.Join(o.src, probe)); err == nil {
-		return fmt.Errorf("%s already exists in %s", probe, o.src)
+		return res, fmt.Errorf("%s already exists in %s", probe, o.src)
 	}
 	defer func() {
 		h.stop()
@@ -289,13 +404,13 @@ func run(args []string) (err error) {
 	}()
 	h.began = time.Now()
 	if err := e.index(); err != nil {
-		return err
+		return res, err
 	}
 	res.IndexS = round(time.Since(h.began).Seconds(), 1)
 	res.IndexPeakGB = round(float64(h.peak.Load())/1e9, 2)
 	dir, err := e.data()
 	if err != nil {
-		return err
+		return res, err
 	}
 	var size int64
 	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
@@ -315,7 +430,7 @@ func run(args []string) (err error) {
 			began := time.Now()
 			total, top, err := e.search(q.query, 10)
 			if err != nil {
-				return err
+				return res, err
 			}
 			ms := time.Since(began).Seconds() * 1000
 			switch {
@@ -324,27 +439,21 @@ func run(args []string) (err error) {
 			case round > 0:
 				keywordMS = append(keywordMS, ms)
 			default:
-				a := answer{Split: q.split, Kind: q.kind, Query: q.query, Top: top}
-				if p := phrases[q.query]; q.kind == "phrase" {
-					a.Total, a.Strict, a.Loose = total, len(p.strict), len(p.loose)
-					a.Hit = p.accepts(total, top)
-				} else {
-					a.Rank = slices.IndexFunc(top, func(path string) bool { return slices.Contains(q.gold, path) }) + 1
-					a.Hit = a.Rank > 0 && a.Rank <= 3
-				}
-				res.Questions = append(res.Questions, a)
+				res.Questions = append(res.Questions, judge(q, total, top, c.phrases[q.query]))
 			}
 		}
 	}
 	res.KeywordP95 = p95(keywordMS)
-	res.PhraseP95 = p95(phraseMS)
+	if len(phraseMS) > 0 {
+		res.PhraseP95 = p95(phraseMS)
+	}
 	if res.BusyP95, res.BusyPerS, err = busy(e, questions); err != nil {
-		return err
+		return res, err
 	}
 	for _, w := range words {
 		_, found, err := e.search(w.text, everything)
 		if err != nil {
-			return err
+			return res, err
 		}
 		a := wordAnswer{Word: w.text, Truth: len(w.truth), Found: len(found)}
 		for _, path := range found {
@@ -361,32 +470,49 @@ func run(args []string) (err error) {
 		word := fmt.Sprintf("probeword%dx%d", n, time.Now().Unix())
 		began := time.Now()
 		if err := e.update(probe, "# Probe\n\n"+word+"\n"); err != nil {
-			return err
+			return res, err
 		}
 		for {
 			_, top, err := e.search(word, 10)
 			if err != nil {
-				return err
+				return res, err
 			}
 			if slices.Contains(top, probe) {
 				break
 			}
 			if time.Since(began) > o.wait {
-				return fmt.Errorf("the update never became visible")
+				return res, fmt.Errorf("the update never became visible")
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
 		updates = append(updates, time.Since(began).Seconds())
 		last = word
 	}
-	if res.RestartS, res.Kept, err = restart(h, e, last, probe); err != nil {
-		return err
-	}
 	slices.Sort(updates)
 	res.UpdateS = round(updates[1], 2)
+	if res.RestartS, res.Kept, err = restart(h, e, last, probe); err != nil {
+		return res, err
+	}
 	res.PeakGB = round(float64(h.peak.Load())/1e9, 2)
+	return res, nil
+}
 
-	return write(res, *out)
+// judge tells whether an answer is right. p is the phrase of a phrase question.
+func judge(q question, total int, top []string, p *phrase) answer {
+	a := answer{Split: q.split, Kind: q.kind, Query: q.query, Top: top}
+	switch q.kind {
+	case "phrase":
+		a.Total, a.Strict, a.Loose = total, len(p.strict), len(p.loose)
+		a.Hit = p.accepts(total, top)
+	case "none":
+		// Nothing in the documents answers it.
+		a.Total = total
+		a.Hit = total == 0 && len(top) == 0
+	default:
+		a.Rank = slices.IndexFunc(top, func(path string) bool { return slices.Contains(q.gold, path) }) + 1
+		a.Hit = a.Rank > 0 && a.Rank <= 3
+	}
+	return a
 }
 
 func write(res result, path string) error {
@@ -397,7 +523,7 @@ func write(res result, path string) error {
 	if err := os.WriteFile(path, append(raw, '\n'), 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("%s: %d documents, index %gs %gGB, disk %gGB, p95 keyword %gms phrase %gms busy %gms, update %gs, restart %gs kept %v, peak %gGB\n",
-		res.Engine, res.Documents, res.IndexS, res.IndexPeakGB, res.DiskGB, res.KeywordP95, res.PhraseP95, res.BusyP95, res.UpdateS, res.RestartS, res.Kept, res.PeakGB)
+	fmt.Printf("%s: %d runs, %d documents, index %gs %gGB, disk %gGB, p95 keyword %gms phrase %gms busy %gms, update %gs, restart %gs kept %v, peak %gGB, %d questions unstable\n",
+		res.Engine, res.Runs, res.Documents, res.IndexS, res.IndexPeakGB, res.DiskGB, res.KeywordP95, res.PhraseP95, res.BusyP95, res.UpdateS, res.RestartS, res.Kept, res.PeakGB, res.Unstable)
 	return nil
 }
