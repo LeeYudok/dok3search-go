@@ -7,7 +7,7 @@
 ## 이미지 만들기
 
 ```sh
-docker build -t dok3search:0.10.0 .
+docker build -t dok3search:0.10.1 .
 ```
 
 인터넷이 없는 곳에서는 `nk` 저장소의 미러를 `--build-arg NARAK_REPO=<주소>`로 지정한다. 기반 이미지와 pnpm 패키지, Debian 패키지도 사내에서 받을 수 있어야 한다. 기반 이미지는 해시로 고정했으므로 미러에도 같은 해시가 있어야 한다.
@@ -17,7 +17,7 @@ docker build -t dok3search:0.10.0 .
 ```sh
 docker run -d --name dok3search -p 127.0.0.1:8080:8080 \
   -v "$PWD/documents:/corpus:ro" -v dok3-data:/data \
-  -e DOK3_SOURCE_DIR=/corpus dok3search:0.10.0
+  -e DOK3_SOURCE_DIR=/corpus dok3search:0.10.1
 ```
 
 | 이미지의 값 | 내용 |
@@ -53,7 +53,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: dok3search
-          image: registry.example.com/dok3search:0.10.0
+          image: registry.example.com/dok3search:0.10.1
           env:
             - {name: DOK3_SOURCE_DIR, value: /corpus}
             - {name: DOK3_REFRESH_INTERVAL_SECS, value: "300"}

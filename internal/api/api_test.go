@@ -167,6 +167,9 @@ func TestStaticCacheHeadersAndGzipSkip(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<html>ok</html>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(staticDir, "favicon.svg"), []byte("<svg/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(staticDir, "fonts", "test.woff2"), []byte("wOF2fake"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -193,6 +196,18 @@ func TestStaticCacheHeadersAndGzipSkip(t *testing.T) {
 	}
 	if ce := resp.Header.Get("Content-Encoding"); ce != "" {
 		t.Fatalf("expected no gzip for .woff2, got Content-Encoding=%q", ce)
+	}
+
+	// The page names the scripts of its version, so browsers must ask again.
+	for _, path := range []string{"/", "/admin", "/documents/a", "/favicon.svg"} {
+		page, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page.Body.Close()
+		if cc := page.Header.Get("Cache-Control"); page.StatusCode != http.StatusOK || cc != "no-cache" {
+			t.Errorf("%s: status = %d, Cache-Control = %q, want no-cache", path, page.StatusCode, cc)
+		}
 	}
 }
 

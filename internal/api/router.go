@@ -869,6 +869,8 @@ func (s *server) handleSPAFallback(w http.ResponseWriter, r *http.Request) {
 			if st, statErr := root.Stat(cleanPath); statErr == nil && !st.IsDir() {
 				if strings.HasPrefix(cleanPath, "assets/") || strings.HasPrefix(cleanPath, "fonts/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				} else {
+					w.Header().Set("Cache-Control", "no-cache")
 				}
 				http.ServeFileFS(w, r, root.FS(), cleanPath)
 				return
@@ -882,6 +884,9 @@ func (s *server) handleSPAFallback(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// The page names the scripts of its version. Without this, browsers keep an
+	// old page after an upgrade.
+	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeFile(w, r, indexPath)
 }
 
