@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-- 평가 도구가 다음 기준(`eval/scorecard/draft.md`)으로 채점합니다. 정답의 순위로 점수를 주고, 설정마다 세 번 재며, `scorecard check`가 질문을 검사합니다. 새 기준의 결과는 아직 없습니다 (#105).
+- 새 기준으로 아홉 설정을 세 번씩 잰 평가 결과를 넣었습니다. 100점 만점에 dok3search-go 69.2, Solr 63.0, dok3search-rs 62.0, Elasticsearch 61.8, Meilisearch 60.1점입니다. 이전 기준과 결과는 `eval/scorecard/2027-01-02-second.md`로 옮겼습니다 (#108).
+- 평가 도구가 다음 기준(`eval/scorecard/criteria.md`)으로 채점합니다. 정답의 순위로 점수를 주고, 설정마다 세 번 재며, `scorecard check`가 질문을 검사합니다. 새 기준의 결과는 아직 없습니다 (#105).
 - 평가표의 판정용 질문 300개를 새로 만들었습니다. 이전 질문은 개선용으로 옮겼습니다 (#106).
 - 평가표가 정확도를 맞힌 비율 그대로 채점합니다. 질문을 종류마다 30개로 늘리고 한국어 문서, 오타, 재현율, 동시 검색, 강제 종료 뒤 복구를 더했습니다. 95점 만점에 dok3search-go 73.8, dok3search-rs 69.9, Elasticsearch 66.4, Solr 64.9, Meilisearch 61.7점입니다. `scorecard grow`는 없앴습니다 (#84).
 - 평가표에서 Tantivy 대신 dok3search-rs를 재고, 10만 건 결과를 더했습니다 (#100).
